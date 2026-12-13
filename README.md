@@ -1,7 +1,8 @@
 # Agentic Node Interface (ANI)
 
-ANI is an AI agent running on your computer. It can't see any of your files or reach the internet.
-It can only chat with you here. Once it is installed it keeps working with the internet unplugged.
+ANI is a chatbot running on your computer. Right now it can't see any of your files or reach the internet.
+It can only chat with you here. You can give it permission to do more later (that part is coming soon).
+Once it is installed it keeps working with the internet unplugged.
 
 **Where is the AI model?** It is not in this download. The installer fetches Google's Gemma model (Gemma 3n E2B,
 about 3 GB) from Hugging Face while it installs, so you need a working internet connection for the install.
