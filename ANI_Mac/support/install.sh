@@ -1,0 +1,207 @@
+#!/bin/sh
+# Agentic Node Interface (ANI): installs a local chat in Podman (Linux, Raspberry Pi OS, macOS).
+# Normally started by Start_ANI in the folder above. By hand:
+#
+#   sh install.sh            # Gemma 3n E2B (about 3 GB download, needs about 4 GB free RAM)
+#   sh install.sh --small    # Gemma 3 1B instead, for 4 GB boards such as a Raspberry Pi 4 (4 GB)
+#
+# After install, open the chat with Start_ANI, the ANI icon on the desktop, or `ani-chat`. The chat runs with
+# --network none, so it works with the network unplugged. The screen shows a few plain lines; the full detail
+# goes to the install log.
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+
+IMAGE="ghcr.io/ggml-org/llama.cpp:light-b12921"   # official llama.cpp CLI image, amd64 + arm64
+HELPER="docker.io/library/alpine:3.20"            # only used to download + checksum the model into the volume
+VOLUME="ani-models"
+# Earlier versions used a longer volume name (ani-<word>-models). If one is there, its model is reused, not downloaded again.
+old_volume() { podman volume ls -q 2>/dev/null | grep -E '^ani-[a-z]+-models$' | head -n 1; }
+
+say() { printf '\n%s\n' "$*"; }
+SMALL=0
+for a in "$@"; do [ "$a" = "--small" ] && SMALL=1; done
+
+# 0. Friendly checks before changing anything ----------------------------------------------------------------------
+# The ANI_TEST_* variables exist only so the automated tests can pretend to be another system.
+OS=${ANI_TEST_UNAME_S:-$(uname -s)}
+ARCH=${ANI_TEST_UNAME_M:-$(uname -m)}
+stop() { printf '\n%s\n\nNothing was changed on this computer.\n' "$*"; exit 3; }
+case "$OS" in
+  Linux|Darwin) ;;
+  MINGW*|MSYS*|CYGWIN*|Windows*)
+    stop "Hey, this looks like Windows. This installer is for Linux and Mac.
+On Windows, open the ANI_Windows folder from the same download and double-click Start_ANI.cmd instead." ;;
+  *) stop "Hey, this looks like $OS. ANI runs on Linux, macOS and Windows 11 only." ;;
+esac
+case "$ARCH" in
+  x86_64|amd64|aarch64|arm64) ;;
+  armv6*|armv7*|armhf|i386|i686)
+    stop "Hey, this device has a 32-bit processor ($ARCH), for example a Raspberry Pi 2 or 3 running a 32-bit system.
+It is too small for ANI. The minimum is a 64-bit system with 4 GB of memory,
+such as a Raspberry Pi 4 (4 GB) with the small model, or a Raspberry Pi 5." ;;
+  *) stop "Hey, this processor type ($ARCH) is not supported. ANI needs a 64-bit Intel/AMD or ARM processor." ;;
+esac
+if [ -n "${ANI_TEST_MEM_KB:-}" ]; then MEM_KB=$ANI_TEST_MEM_KB
+elif [ "$OS" = "Darwin" ]; then MEM_KB=$(( $(sysctl -n hw.memsize) / 1024 ))
+else MEM_KB=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+fi
+DISK_KB=${ANI_TEST_DISK_KB:-$(df -Pk "$HOME" | awk 'NR==2 {print $4}')}
+MEM_GB=$(( (MEM_KB + 524288) / 1048576 ))
+if [ "$MEM_KB" -lt 3400000 ]; then
+  stop "Hey, this computer has about $MEM_GB GB of memory. ANI needs at least 4 GB
+(it then uses the small model). A Raspberry Pi 4 with 4 GB is the smallest that works."
+fi
+warn() { printf '\n\033[33m%s\033[0m\n' "$*"; }
+if [ "$SMALL" = 0 ] && [ "$MEM_KB" -lt 5600000 ]; then
+  warn "Note: this computer has about $MEM_GB GB of memory, less than the 6 GB the standard model needs.
+Installing the small model instead (Gemma 3 1B). It works, but its answers are simpler."
+  SMALL=1
+fi
+BOARD=${ANI_TEST_BOARD:-}
+if [ -z "$BOARD" ] && [ -r /proc/device-tree/model ]; then BOARD=$(tr -d '\0' < /proc/device-tree/model); fi
+case "$BOARD" in
+  *"Raspberry Pi 4"*|*"Raspberry Pi 3"*)
+    warn "Note: this is a $BOARD. It works, but answers come slowly (a few words per second).
+A Raspberry Pi 5 is recommended." ;;
+esac
+NEED_KB=$([ "$SMALL" = 1 ] && echo 2500000 || echo 5500000)
+if [ "$DISK_KB" -lt "$NEED_KB" ]; then
+  stop "Hey, there is only about $(( DISK_KB / 1048576 )) GB of free disk space. ANI needs about $(( NEED_KB / 1000000 )) GB.
+Free some space and run the installer again."
+fi
+
+if [ "$SMALL" = 1 ]; then
+  REPO="unsloth/gemma-3-1b-it-GGUF"; REV="f0b45be0aac41bd6a100a4b5734cad5f67255bfb"
+  FILE="gemma-3-1b-it-Q4_K_M.gguf"; SHA="8270790f3ab69fdfe860b7b64008d9a19986d8df7e407bb018184caa08798ebd"
+  NAME="Gemma 3 1B (small)"; SIZE=806058272; ABOUT="about 1 GB"
+else
+  REPO="unsloth/gemma-3n-E2B-it-GGUF"; REV="d7bd20d510eff26f3f95260c50f032fee8931a35"
+  FILE="gemma-3n-E2B-it-Q4_K_M.gguf"; SHA="189d42b4303cb1078ea8d00963f437cd6d884069b7ba2ba80b38cd09585dc415"
+  NAME="Gemma 3n E2B"; SIZE=3026881888; ABOUT="about 3 GB"
+fi
+URL="https://huggingface.co/$REPO/resolve/$REV/$FILE"
+[ "${ANI_PREFLIGHT_ONLY:-}" = 1 ] && { echo "Checks passed: $OS $ARCH, $MEM_GB GB memory, $NAME."; exit 0; }
+
+# From here on things change. The screen gets a few plain lines; everything else goes to the log.
+if [ "$OS" = "Darwin" ]; then LOGDIR="$HOME/Library/Logs/ANI"; else LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/ani"; fi
+mkdir -p "$LOGDIR"; LOG="$LOGDIR/install.log"
+{ echo; echo "==== ANI install $(date) : $OS $ARCH, $MEM_GB GB memory, $NAME"; } >> "$LOG"
+note() { echo "-- $*" >> "$LOG"; }
+fail() { printf '\n%s\nNothing is broken; you can simply try again.\nThe details are in: %s\n' "$*" "$LOG"; exit 1; }
+trap 'rc=$?; [ "$rc" = 0 ] || [ "$rc" = 1 ] || printf "\nThe install stopped unexpectedly. The details are in: %s\n" "$LOG"' EXIT
+
+say "Installing ANI (Agentic Node Interface). This needs the internet and can take a while."
+echo "The full install log is kept in: $LOG"
+
+# 1. Podman ------------------------------------------------------------------------------------------------------
+if ! command -v podman >/dev/null 2>&1; then
+  say "Step 1 of 3: Installing Podman, the program that runs ANI (your computer may ask for your password)"
+  note "installing podman"
+  if [ "$OS" = "Darwin" ]; then
+    command -v brew >/dev/null 2>&1 || fail "Homebrew is needed first. Install it from https://brew.sh and start ANI again."
+    brew install podman >> "$LOG" 2>&1 || fail "Podman could not be installed."
+  elif command -v apt-get >/dev/null 2>&1; then { sudo apt-get update && sudo apt-get install -y podman; } >> "$LOG" 2>&1 || fail "Podman could not be installed."
+  elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y podman >> "$LOG" 2>&1 || fail "Podman could not be installed."
+  elif command -v pacman >/dev/null 2>&1; then sudo pacman -S --noconfirm podman >> "$LOG" 2>&1 || fail "Podman could not be installed."
+  else fail "Please install Podman with your system's package manager, then start ANI again."
+  fi
+else
+  say "Step 1 of 3: Podman, the program that runs ANI, is already installed"
+fi
+
+# Rootless Podman needs a subordinate UID/GID range for this user. Debian/Ubuntu/Fedora add one when the user is
+# created; Arch-based distros (Manjaro) do not, and Podman then fails with "no subuid ranges found".
+if [ "$OS" = "Linux" ] && ! grep -q "^$(id -un):" /etc/subuid 2>/dev/null; then
+  note "adding a subordinate UID/GID range for $(id -un)"
+  START=$(awk -F: 'BEGIN{m=100000} {e=$2+$3; if (e>m) m=e} END{print m}' /etc/subuid /etc/subgid 2>/dev/null)
+  sudo usermod --add-subuids "$START-$((START + 65535))" --add-subgids "$START-$((START + 65535))" "$(id -un)" >> "$LOG" 2>&1
+  podman system migrate >> "$LOG" 2>&1
+fi
+
+# Rootless overlay storage needs Linux 5.13+; older kernels (e.g. vendor ARM boards) need fuse-overlayfs instead.
+if [ "$OS" = "Linux" ] && ! command -v fuse-overlayfs >/dev/null 2>&1; then
+  KMAJ=$(uname -r | cut -d. -f1); KMIN=$(uname -r | cut -d. -f2)
+  if [ "$KMAJ" -lt 5 ] || { [ "$KMAJ" -eq 5 ] && [ "$KMIN" -lt 13 ]; }; then
+    note "installing fuse-overlayfs (kernel $(uname -r) is older than 5.13)"
+    if command -v apt-get >/dev/null 2>&1; then sudo apt-get install -y fuse-overlayfs >> "$LOG" 2>&1
+    elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y fuse-overlayfs >> "$LOG" 2>&1
+    elif command -v pacman >/dev/null 2>&1; then sudo pacman -S --noconfirm --needed fuse-overlayfs >> "$LOG" 2>&1
+    fi
+    # Storage created before fuse-overlayfs existed is unusable; reset only if Podman cannot start at all.
+    podman info >/dev/null 2>&1 || podman system reset -f >/dev/null 2>&1 || true
+  fi
+fi
+
+# macOS runs containers in a small Linux VM; the default VM is too small for the model.
+if [ "$OS" = "Darwin" ]; then
+  if ! podman machine inspect >/dev/null 2>&1; then
+    note "creating the Podman VM (6 GB RAM)"
+    podman machine init --memory 6144 --cpus "$(sysctl -n hw.ncpu)" >> "$LOG" 2>&1 || fail "The Podman virtual machine could not be created."
+  fi
+  podman machine start >> "$LOG" 2>&1 || true
+fi
+
+# 2. Chat engine + model -----------------------------------------------------------------------------------------
+say "Step 2 of 3: Getting the chat engine"
+note "pulling $IMAGE and $HELPER"
+podman pull -q "$IMAGE" >> "$LOG" 2>&1 || fail "The chat engine could not be downloaded. Is the internet working?"
+podman pull -q "$HELPER" >> "$LOG" 2>&1 || fail "A helper for the download could not be fetched. Is the internet working?"
+
+say "Step 3 of 3: Getting the AI model, $NAME ($ABOUT, the long part)"
+echo "  Gemma is provided under and subject to the Gemma Terms of Use: https://ai.google.dev/gemma/terms"
+note "model $URL into volume $VOLUME"
+podman volume create "$VOLUME" >/dev/null 2>&1 || true
+# The two small scripts that run inside the containers are kept in the volume, next to the model.
+for f in get_model.sh ani_chat.sh; do
+  podman run --rm -i -v "$VOLUME:/models" "$HELPER" sh -c "tr -d '\\r' > /models/$f" < "$HERE/$f" 2>> "$LOG" \
+    || fail "ANI's files could not be put in place."
+done
+OLD=$(old_volume); [ -n "$OLD" ] && OLD="-v $OLD:/old:ro"
+# shellcheck disable=SC2086
+podman run --rm $OLD -v "$VOLUME:/models" -e FILE="$FILE" -e URL="$URL" -e SHA="$SHA" -e SIZE="$SIZE" \
+  "$HELPER" sh /models/get_model.sh 2>> "$LOG" \
+  || fail "The AI model could not be downloaded. Start ANI again and it carries on from where it stopped."
+
+# 3. Launcher + desktop icon -------------------------------------------------------------------------------------
+BIN="$HOME/.local/bin"; mkdir -p "$BIN"
+cat > "$BIN/ani-chat" <<EOF
+#!/bin/sh
+# Opens the ANI chat. No network inside the container.
+[ "\$(uname -s)" = "Darwin" ] && podman machine start >/dev/null 2>&1
+exec podman run -it --rm --network none -v "$VOLUME:/models:ro" --entrypoint sh "$IMAGE" \\
+  /models/ani_chat.sh "$FILE" "\$@"
+EOF
+chmod +x "$BIN/ani-chat"
+
+if [ "$OS" = "Darwin" ]; then
+  printf '#!/bin/sh\nexec "%s"\n' "$BIN/ani-chat" > "$HOME/Desktop/ANI_Chat.command"
+  chmod +x "$HOME/Desktop/ANI_Chat.command"
+elif [ -d "$HOME/.local/share" ]; then
+  mkdir -p "$HOME/.local/share/applications"
+  cat > "$HOME/.local/share/applications/ani-chat.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=ANI
+Comment=Agentic Node Interface: chat with an AI on this computer (works offline)
+Exec=$BIN/ani-chat
+Terminal=true
+Icon=utilities-terminal
+Categories=Utility;
+EOF
+  if [ -d "$HOME/Desktop" ]; then
+    cp "$HOME/.local/share/applications/ani-chat.desktop" "$HOME/Desktop/"
+    chmod +x "$HOME/Desktop/ani-chat.desktop"
+    command -v gio >/dev/null 2>&1 && gio set "$HOME/Desktop/ani-chat.desktop" metadata::trusted true 2>/dev/null || true
+  fi
+fi
+
+# 4. Offline self-test -------------------------------------------------------------------------------------------
+say "Checking that ANI answers with the network switched off"
+note "self-test"
+if podman run --rm --network none -v "$VOLUME:/models:ro" "$IMAGE" -m "/models/$FILE" -c 2048 \
+  -p "Reply with the single word: ready" -st -n 8 --temp 0 >> "$LOG" 2>&1; then
+  say "Ready. ANI is installed."
+else
+  fail "ANI was installed, but its first test answer did not come back."
+fi
+echo "Next time, open it with Start_ANI or the ANI icon on your desktop."
