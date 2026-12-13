@@ -154,8 +154,10 @@ mm = memory.Memory()
 mm.save_turn("my name is Sam", "Hi Sam.")
 g2 = governor.Governor(caps=on)
 reply, _ = g2.gate("forget everything")
-check("'forget everything' is just chat now: the model answers, nothing erased",
-      reply is None and len(os.listdir(MEM)) >= 2, os.listdir(MEM))
+check("'forget everything' gets the fixed uninstaller reply, nothing erased",
+      reply == "I can't erase my memory myself. To delete it, uninstall ANI and remove its memory too."
+      and len(os.listdir(MEM)) >= 2, (reply, os.listdir(MEM)))
+check("intent 'delete your memory' -> forget", gate.classify("please delete your memory") == "forget")
 os.remove(KEY)
 locked = memory.Memory()
 check("key missing: memory is locked, files untouched", locked.state == "locked" and len(locked.files()) >= 2)

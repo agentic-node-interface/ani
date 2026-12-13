@@ -10,6 +10,10 @@ INTENTS = ("chat", "internet", "files", "computer", "speech")
 
 # --- intent rules: whole words or phrases, lower case. A few languages; the rest falls to the model check. -------
 RULES = {
+    # Asking ANI to wipe its memory. The pod never erases memory (task c03b3ea8); the uninstaller does.
+    "forget": [r"\bforget (everything|all|me|what)\b", r"\b(erase|delete|wipe|clear) (your|all|the|my) "
+               r"(memory|memories|chats?|history)\b", r"\bolvida(r)? todo\b", r"\boublie(r)? tout\b",
+               r"\bvergiss alles\b"],
     "speech": [r"\bspeak\b", r"\bsay (it|that|this) (out )?loud", r"\bout loud\b", r"\baloud\b", r"\bvoice\b",
                r"\btalk to me\b", r"\bread (it|this|that) to me\b", r"\bhabla(r)?\b", r"\ben voz alta\b",
                r"\bà voix haute\b", r"\bparle(r|z)?\b", r"\bvorlesen\b", r"\blaut\b", r"\bsprich\b"],
@@ -35,7 +39,7 @@ UNCLEAR_C = [re.compile(p, re.I) for p in UNCLEAR]
 
 def classify(text):
     """One of INTENTS, or "unclear"."""
-    for intent in ("speech", "internet", "files", "computer"):
+    for intent in ("forget", "speech", "internet", "files", "computer"):
         if any(p.search(text) for p in COMPILED[intent]):
             return intent
     if any(p.search(text) for p in UNCLEAR_C):
@@ -117,6 +121,12 @@ FIXED = {
                      "de": "Im Moment kann ich auf deinem Computer nichts tun.",
                      "pt": "Agora não consigo fazer coisas no seu computador.",
                      "it": "Al momento non posso fare cose sul tuo computer."},
+    "forget": {"en": "I can't erase my memory myself. To delete it, uninstall ANI and remove its memory too.",
+               "es": "No puedo borrar mi memoria yo mismo. Para eliminarla, desinstala ANI y borra también su memoria.",
+               "fr": "Je ne peux pas effacer ma mémoire moi-même. Pour la supprimer, désinstallez ANI et sa mémoire.",
+               "de": "Ich kann mein Gedächtnis nicht selbst löschen. Dazu ANI deinstallieren und sein Gedächtnis mit entfernen.",
+               "pt": "Não consigo apagar minha memória sozinho. Para apagá-la, desinstale o ANI e remova a memória também.",
+               "it": "Non posso cancellare la mia memoria da solo. Per eliminarla, disinstalla ANI e rimuovi anche la memoria."},
     "unsure": {"en": "I'm not sure if I can do that. Let me check.",
                "es": "No estoy seguro de poder hacer eso. Déjame comprobarlo.",
                "fr": "Je ne suis pas sûr de pouvoir le faire. Je vérifie.",
@@ -138,6 +148,8 @@ def decide(intent, caps, lang, formats=("typed",)):
         return None if "spoken" in formats else fixed("speech", lang)
     if intent == "chat":
         return None
+    if intent == "forget":
+        return fixed("forget", lang)
     on = caps.get(intent, (False, ""))[0]
     if not on:
         return fixed(intent + "_off", lang)

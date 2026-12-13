@@ -13,6 +13,7 @@ Exit code 0 = live, 1 = not live.
 import json
 import os
 import sys
+import threading
 import urllib.error
 import urllib.request
 
@@ -40,20 +41,29 @@ def settings():
 
 
 # --- verify tools: each returns (works, reason) -------------------------------------------------------------------
+def _reach(url, wait):
+    try:
+        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "ani-governor"})
+        urllib.request.urlopen(req, timeout=wait).close()
+        return True, "reached " + url
+    except urllib.error.HTTPError as e:      # the server answered: the internet works
+        return True, "reached %s (HTTP %d)" % (url, e.code)
+    except (OSError, ValueError) as e:
+        return False, "network: %s" % (getattr(e, "reason", None) or e)
+
+
 def check_internet(quick=True, url=None):
-    url = url or NET_URL
-    tries = 1 if quick else 2
-    reason = ""
-    for _ in range(tries):
-        try:
-            req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "ani-governor"})
-            urllib.request.urlopen(req, timeout=2 if quick else 5).close()
-            return True, "reached " + url
-        except urllib.error.HTTPError as e:      # the server answered: the internet works
-            return True, "reached %s (HTTP %d)" % (url, e.code)
-        except (OSError, ValueError) as e:
-            reason = "network: %s" % (getattr(e, "reason", None) or e)
-    return False, reason
+    """Quick: one tiny request, given up after 2 seconds in all (the socket timeout does not cover the name
+    lookup, so the whole request runs in a thread with its own deadline). Full: up to two tries of 5 seconds."""
+    url, wait = url or NET_URL, 2 if quick else 5
+    result = []
+    for _ in range(1 if quick else 2):
+        t = threading.Thread(target=lambda: result.append(_reach(url, wait)), daemon=True)
+        t.start()
+        t.join(wait + 0.5)
+        if result and result[-1][0]:
+            return result[-1]
+    return result[-1] if result else (False, "network: no answer within %d seconds" % wait)
 
 
 VERIFY = {"internet": check_internet}     # files and computer have no verify tool in this version

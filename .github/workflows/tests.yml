@@ -11,6 +11,9 @@ jobs:
       - name: Linux/Mac installer refuses wrong systems and small hardware; layout and naming rules; ANI's memory
         if: runner.os != 'Windows'
         run: sh .github/tests/test_install_checks.sh
+      - name: ANI governor (manifest, capability checks, pre-answer gate, memory without the full wipe)
+        if: runner.os != 'Windows'
+        run: python3 governor/tests/test_governor.py
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
         if: runner.os == 'Windows'
         shell: bash
