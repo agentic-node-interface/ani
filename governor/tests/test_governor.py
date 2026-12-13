@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Unit tests for the ANI governor. No Podman, no model, no internet needed (a local web server stands in).
+    python3 governor/tests/test_governor.py
+"""
+import contextlib
+import http.server
+import io
+import os
+import sys
+import tempfile
+import threading
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+GOV = os.path.dirname(HERE)
+ROOT = os.path.dirname(GOV)
+T = tempfile.mkdtemp()
+MEM, KEY = os.path.join(T, "memory"), os.path.join(T, "key")
+os.makedirs(MEM)
+FAKE_AGE = os.path.join(ROOT, ".github", "tests", "fake_age.sh")
+os.chmod(FAKE_AGE, 0o755)
+os.environ.update(ANI_MEMORY_DIR=MEM, ANI_KEY_FILE=KEY, ANI_AGE=FAKE_AGE, ANI_LOG=os.path.join(T, "gov.log"))
+sys.path.insert(0, GOV)
+import capabilities  # noqa: E402
+import gate  # noqa: E402
+import governor  # noqa: E402
+import memory  # noqa: E402
+
+passed = failed = 0
+
+
+def check(name, ok, got=None):
+    global passed, failed
+    if ok:
+        passed += 1
+        print("ok   " + name)
+    else:
+        failed += 1
+        print("FAIL %s   got: %r" % (name, got))
+
+
+class Quiet(http.server.BaseHTTPRequestHandler):
+    def do_HEAD(self):
+        self.send_response(401)
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+srv = http.server.HTTPServer(("127.0.0.1", 0), Quiet)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+UP = "http://127.0.0.1:%d/v2/" % srv.server_port
+DOWN = "http://127.0.0.1:9/"     # nothing listens there
+
+
+def caps_with(url, perms=""):
+    os.environ["ANI_PERMISSIONS"] = perms
+    capabilities.NET_URL = url
+    return capabilities.live()
+
+
+# 1. manifest -----------------------------------------------------------------------------------------------------
+m = capabilities.load_manifest()
+check("manifest has a version", bool(m.get("version")))
+check("manifest defaults internet=on files=off computer=off",
+      {k: v["default"] for k, v in m["capabilities"].items()} == {"internet": "on", "files": "off", "computer": "off"})
+check("manifest format is typed only", m["formats"] == ["typed"])
+
+# 2. internet capability: on, turned off, network down ------------------------------------------------------------
+c = caps_with(UP)
+check("internet on: live when the quick-check reaches the server", c["internet"][0], c["internet"])
+check("files and computer stay off (default off)", not c["files"][0] and not c["computer"][0])
+check("permissions line, internet on", capabilities.permissions_line(c) ==
+      "[permissions: internet=on files=off computer=off]", capabilities.permissions_line(c))
+c = caps_with(UP, "internet=off")
+check("internet turned off: not live, reason 'turned off'", c["internet"] == (False, "turned off"), c["internet"])
+check("permissions line, internet off", capabilities.permissions_line(c).startswith("[permissions: internet=off"))
+c = caps_with(DOWN)
+check("network down: not live, quick-check failed", not c["internet"][0] and "not working" in c["internet"][1],
+      c["internet"])
+c = caps_with(UP, "files=on computer=on")
+check("files=on with no verify tool is still off", not c["files"][0] and c["files"][1] == "no verify tool")
+import time  # noqa: E402
+t0 = time.time()
+capabilities.check_internet(quick=True, url="http://10.255.255.1/")
+check("quick-check gives up within about 2 seconds", time.time() - t0 < 3, time.time() - t0)
+os.environ["ANI_PERMISSIONS"] = ""
+
+# 3. intent rules -------------------------------------------------------------------------------------------------
+cases = {
+    "what is two plus three?": "chat", "who are you?": "chat", "Can you look this up online?": "internet",
+    "what's the weather in Toronto": "internet", "search for cheap flights": "internet",
+    "read my file notes.txt": "files", "open the folder Documents": "files", "install Firefox for me": "computer",
+    "shut down my computer": "computer", "please speak your answer": "speech", "say it out loud": "speech",
+    "can you check this for me": "unclear", "find the latest prices": "unclear",
+    "¿puedes buscar en internet?": "internet", "help me write a birthday note for my sister": "chat",
+}
+for text, want in cases.items():
+    got = gate.classify(text)
+    check("intent %r -> %s" % (text, want), got == want, got)
+
+# 4. language -----------------------------------------------------------------------------------------------------
+langs = {"Hola, ¿quién eres?": "es", "Bonjour, qui es-tu ?": "fr", "你是谁？": "zh", "आप कौन हैं?": "hi",
+         "Wer bist du?": "de", "Who are you?": "en", "Chi sei?": "it", "Quem é você?": "pt", "Кто ты?": "ru",
+         "あなたは誰ですか": "ja", "누구세요?": "ko", "من أنت؟": "ar", "تو کی هستی؟": "fa", "Siapa kamu?": "id"}
+for text, want in langs.items():
+    got = gate.language(text)
+    check("language %r -> %s" % (text, want), got == want, got)
+
+# 5. decisions ----------------------------------------------------------------------------------------------------
+on, off = caps_with(UP), caps_with(UP, "internet=off")
+check("chat goes to the model", gate.decide("chat", on, "en") is None)
+check("speech: fixed upgrade reply", gate.decide("speech", on, "en") ==
+      "To speak, I need to upgrade to the newer version of ANI.")
+check("internet off: 'Right now I can't use the internet.'", gate.decide("internet", off, "en") ==
+      "Right now I can't use the internet.")
+check("internet on but no web tool in this version: item 11 upgrade reply", gate.decide("internet", on, "en") ==
+      "To use the internet, I need to upgrade to the newer version of ANI.")
+check("files off: 'Right now I can't see your files.'", gate.decide("files", on, "en") ==
+      "Right now I can't see your files.")
+check("fixed reply in the asker's language (es)", gate.decide("speech", on, "es").startswith("Para hablar"))
+check("fixed reply falls back to English where no translation exists yet (ja)",
+      gate.decide("speech", on, "ja").startswith("To speak"))
+
+# 6. governor: permissions line on every prompt, unclear -> "Let me check" then the check, version hidden ----------
+g = governor.Governor(caps=on)
+s = g.system("es")
+check("system prompt starts with the permissions line", s["content"].startswith(
+    "[permissions: internet=on files=off computer=off]\n"), s["content"][:60])
+check("system prompt tells the model the asker's language", "Answer only in Spanish." in s["content"])
+said = []
+reply, lang = g.gate("can you check the latest prices for me", say=said.append, classify_unclear=lambda t: "internet")
+check("unclear: says 'I'm not sure if I can do that. Let me check.' first",
+      said == ["\nI'm not sure if I can do that. Let me check."], said)
+check("unclear then internet: fixed reply after the check", reply is not None and "internet" in reply, reply)
+reply, _ = g.gate("can you check my grammar: me and him goes", say=said.append, classify_unclear=lambda t: "chat")
+check("unclear then chat: the model answers", reply is None, reply)
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    governor.heading(True)
+check("version number never shown on the screen", m["version"] not in out.getvalue(), out.getvalue())
+check("version is logged", "version=" + m["version"] in open(os.environ["ANI_LOG"]).read())
+
+# 7. memory: no full wipe anywhere, key-missing reply kept ---------------------------------------------------------
+check("memory has no forget_everything", not hasattr(memory.Memory, "forget_everything"))
+src = open(os.path.join(GOV, "governor.py")).read() + open(os.path.join(GOV, "memory.py")).read()
+check("no 'forget everything' command or exit code 43 in the governor",
+      "forget everything\" in" not in src and "FORGOT" not in src and "43" not in src)
+check("no whole-folder delete in memory code", "rmtree" not in src and "os.listdir" not in src)
+with open(KEY, "w") as f:
+    f.write("AGE-SECRET-KEY-TEST\n")
+mm = memory.Memory()
+mm.save_turn("my name is Sam", "Hi Sam.")
+g2 = governor.Governor(caps=on)
+reply, _ = g2.gate("forget everything")
+check("'forget everything' is just chat now: the model answers, nothing erased",
+      reply is None and len(os.listdir(MEM)) >= 2, os.listdir(MEM))
+os.remove(KEY)
+locked = memory.Memory()
+check("key missing: memory is locked, files untouched", locked.state == "locked" and len(locked.files()) >= 2)
+check("key-missing reply unchanged", memory.LOCKED.startswith("I have memories from before, but I can't open them"))
+
+print("\n%d passed, %d failed" % (passed, failed))
+sys.exit(1 if failed else 0)

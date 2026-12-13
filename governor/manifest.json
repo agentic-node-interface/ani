@@ -1,0 +1,10 @@
+{
+  "version": "0.3.0",
+  "formats": ["typed"],
+  "languages": ["en", "es", "fr", "pt", "zh", "hi", "ar", "fa", "ru", "id", "de", "ja", "ko", "it"],
+  "capabilities": {
+    "internet": {"default": "on"},
+    "files": {"default": "off"},
+    "computer": {"default": "off"}
+  }
+}

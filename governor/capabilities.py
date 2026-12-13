@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""ANI capabilities: the version manifest, each capability's verify tool, and the live capability list.
+
+A capability is live only when (1) this version has it, (2) it is allowed (manifest default, or the person's
+setting), and (3) its quick-check passes right now. A capability with no verify tool is never live.
+
+Verify tool, by hand (inside the governor container or anywhere with Python 3):
+    python3 capabilities.py verify internet          # full check
+    python3 capabilities.py verify internet --quick  # quick-check: one tiny request, a second or two
+    python3 capabilities.py list                     # the live list, as the governor builds it
+Exit code 0 = live, 1 = not live.
+"""
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MANIFEST = os.environ.get("ANI_MANIFEST", os.path.join(HERE, "manifest.json"))
+# The update source. Any HTTP answer at all means the internet works; only a network failure means it does not.
+NET_URL = os.environ.get("ANI_NET_CHECK_URL", "https://ghcr.io/v2/")
+NAMES = ("internet", "files", "computer")
+
+
+def load_manifest(path=MANIFEST):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def settings():
+    """The person's own settings, for now from ANI_PERMISSIONS such as "internet=off". The permissions tool
+    (a later task) replaces this. Unknown names and values are ignored."""
+    out = {}
+    for part in os.environ.get("ANI_PERMISSIONS", "").replace(",", " ").split():
+        name, _, value = part.partition("=")
+        if name in NAMES and value in ("on", "off"):
+            out[name] = value
+    return out
+
+
+# --- verify tools: each returns (works, reason) -------------------------------------------------------------------
+def check_internet(quick=True, url=None):
+    url = url or NET_URL
+    tries = 1 if quick else 2
+    reason = ""
+    for _ in range(tries):
+        try:
+            req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "ani-governor"})
+            urllib.request.urlopen(req, timeout=2 if quick else 5).close()
+            return True, "reached " + url
+        except urllib.error.HTTPError as e:      # the server answered: the internet works
+            return True, "reached %s (HTTP %d)" % (url, e.code)
+        except (OSError, ValueError) as e:
+            reason = "network: %s" % (getattr(e, "reason", None) or e)
+    return False, reason
+
+
+VERIFY = {"internet": check_internet}     # files and computer have no verify tool in this version
+
+
+def live(manifest=None, quick=True):
+    """{name: (on, reason)} for every capability the governor knows. Runs each quick-check once."""
+    manifest = manifest or load_manifest()
+    have = manifest.get("capabilities", {})
+    mine = settings()
+    out = {}
+    for name in NAMES:
+        if name not in have:
+            out[name] = (False, "not in this version")
+            continue
+        allowed = mine.get(name, have[name].get("default", "off")) == "on"
+        if not allowed:
+            out[name] = (False, "turned off")
+        elif name not in VERIFY:
+            out[name] = (False, "no verify tool")
+        else:
+            works, why = VERIFY[name](quick=quick)
+            out[name] = (works, why if works else "not working right now: " + why)
+    return out
+
+
+def permissions_line(caps):
+    return "[permissions: %s]" % " ".join("%s=%s" % (n, "on" if caps[n][0] else "off") for n in NAMES)
+
+
+def main(argv):
+    if argv[:1] == ["list"]:
+        caps = live()
+        print(permissions_line(caps))
+        for n, (on, why) in caps.items():
+            print("  %-9s %-3s %s" % (n, "on" if on else "off", why))
+        return 0
+    if len(argv) >= 2 and argv[0] == "verify":
+        name, quick = argv[1], "--quick" in argv
+        caps = live(quick=quick)
+        if name not in caps:
+            print("unknown capability: " + name)
+            return 2
+        on, why = caps[name]
+        print("%s: %s (%s)" % (name, "on" if on else "off", why))
+        return 0 if on else 1
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

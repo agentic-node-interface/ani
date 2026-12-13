@@ -1,0 +1,7 @@
+# ANI governor image: short Python, age for the memory encryption, and the version manifest baked in.
+FROM docker.io/library/python:3.12-alpine
+RUN apk add --no-cache age
+COPY manifest.json capabilities.py gate.py memory.py governor.py /governor/
+WORKDIR /governor
+ENV PYTHONDONTWRITEBYTECODE=1
+ENTRYPOINT ["python3", "/governor/governor.py"]
