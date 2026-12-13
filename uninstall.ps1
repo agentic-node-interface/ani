@@ -27,7 +27,9 @@ if ($hasPodman) {
 
 Say "Removing the launcher and desktop shortcut"
 Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA "ani-thalamus") -ErrorAction SilentlyContinue
-Remove-Item -Force (Join-Path ([Environment]::GetFolderPath("Desktop")) "ANI Chat.lnk") -ErrorAction SilentlyContinue
+foreach ($n in "ANI_Chat.lnk", "ANI Chat.lnk") {  # second name: earlier versions
+  Remove-Item -Force (Join-Path ([Environment]::GetFolderPath("Desktop")) $n) -ErrorAction SilentlyContinue
+}
 
 if ($Purge -and $hasPodman) {
   Say "Removing the Podman VM and Podman (-Purge)"

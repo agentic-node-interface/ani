@@ -22,8 +22,8 @@ if (-not $IsWindows) {
   $sys = if ($IsMacOS) { "a Mac" } else { "Linux" }
   Run-Case "Windows installer run on $sys" @{} 3 "this looks like $sys"
 }
-Run-Case "Windows installer on a Mac (simulated)"   @{ ANI_TEST_OS = "Darwin" } 3 "ANI Chat (Mac).command"
-Run-Case "Windows installer on Linux (simulated)"   @{ ANI_TEST_OS = "Linux" }  3 "ANI Chat (Linux).sh"
+Run-Case "Windows installer on a Mac (simulated)"   @{ ANI_TEST_OS = "Darwin" } 3 "ANI_Chat_Mac.command"
+Run-Case "Windows installer on Linux (simulated)"   @{ ANI_TEST_OS = "Linux" }  3 "ANI_Chat_Linux.sh"
 $e = $win.Clone(); $e.ANI_TEST_ARCH = "ARM64";  Run-Case "Windows on ARM"            $e 3 "64-bit Intel or AMD"
 $e = $win.Clone(); $e.ANI_TEST_EDITION = "Microsoft Windows 11 Home"; Run-Case "Windows 11 Home (no Hyper-V)" $e 3 "Windows Home does not include"
 $e = $win.Clone(); $e.ANI_TEST_MEM_GB = "4";    Run-Case "PC with 4 GB"              $e 3 "at least 8 GB"

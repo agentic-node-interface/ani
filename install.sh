@@ -25,7 +25,7 @@ case "$OS" in
   Linux|Darwin) ;;
   MINGW*|MSYS*|CYGWIN*|Windows*)
     stop "Hey, this looks like Windows. This installer is for Linux and Mac.
-On Windows, double-click \"ANI Chat (Windows).cmd\" from the same download instead." ;;
+On Windows, double-click \"ANI_Chat_Windows.cmd\" from the same download instead." ;;
   *) stop "Hey, this looks like $OS. ANI local chat runs on Linux, macOS and Windows 11 only." ;;
 esac
 case "$ARCH" in
@@ -152,8 +152,8 @@ EOF
 chmod +x "$BIN/ani-chat"
 
 if [ "$OS" = "Darwin" ]; then
-  printf '#!/bin/sh\nexec "%s"\n' "$BIN/ani-chat" > "$HOME/Desktop/ANI Chat.command"
-  chmod +x "$HOME/Desktop/ANI Chat.command"
+  printf '#!/bin/sh\nexec "%s"\n' "$BIN/ani-chat" > "$HOME/Desktop/ANI_Chat.command"
+  chmod +x "$HOME/Desktop/ANI_Chat.command"
 elif [ -d "$HOME/.local/share" ]; then
   mkdir -p "$HOME/.local/share/applications"
   cat > "$HOME/.local/share/applications/ani-chat.desktop" <<EOF

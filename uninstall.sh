@@ -32,7 +32,8 @@ say "Removing the launcher and icons"
 rm -f "$HOME/.local/bin/ani-chat" \
       "$HOME/.local/share/applications/ani-chat.desktop" \
       "$HOME/Desktop/ani-chat.desktop" \
-      "$HOME/Desktop/ANI Chat.command"
+      "$HOME/Desktop/ANI_Chat.command" \
+      "$HOME/Desktop/ANI Chat.command"   # name used by earlier versions
 
 if [ "$PURGE" = 1 ] && command -v podman >/dev/null 2>&1; then
   say "Removing Podman (--purge)"

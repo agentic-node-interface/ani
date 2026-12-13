@@ -29,8 +29,8 @@ function Stop-Friendly($m) { Write-Host "`n$m`n`nNothing was changed on this com
 if ($env:ANI_TEST_OS) { $os = $env:ANI_TEST_OS }
 elseif ($PSVersionTable.PSEdition -eq "Core" -and -not $IsWindows) { $os = if ($IsMacOS) { "Darwin" } else { "Linux" } }
 else { $os = "Windows" }
-if ($os -eq "Darwin") { Stop-Friendly "Hey, this looks like a Mac. This installer is for Windows.`nOn a Mac, double-click `"ANI Chat (Mac).command`" from the same download instead." }
-if ($os -ne "Windows") { Stop-Friendly "Hey, this looks like Linux. This installer is for Windows.`nOn Linux, double-click `"ANI Chat (Linux).sh`" from the same download instead." }
+if ($os -eq "Darwin") { Stop-Friendly "Hey, this looks like a Mac. This installer is for Windows.`nOn a Mac, double-click `"ANI_Chat_Mac.command`" from the same download instead." }
+if ($os -ne "Windows") { Stop-Friendly "Hey, this looks like Linux. This installer is for Windows.`nOn Linux, double-click `"ANI_Chat_Linux.sh`" from the same download instead." }
 $arch = if ($env:ANI_TEST_ARCH) { $env:ANI_TEST_ARCH } else { $env:PROCESSOR_ARCHITECTURE }
 if ($arch -ne "AMD64") { Stop-Friendly "Hey, this PC has a $arch processor. On Windows, ANI local chat needs a 64-bit Intel or AMD processor." }
 $edition = if ($env:ANI_TEST_EDITION) { $env:ANI_TEST_EDITION } else { (Get-CimInstance Win32_OperatingSystem).Caption }
@@ -101,7 +101,7 @@ podman machine start >nul 2>&1
 echo ANI local chat: $Name. Type your message; Ctrl+C to quit.
 podman run -it --rm --network none -v ${Volume}:/models:ro $Image -m /models/$File -c 4096 --temp 0.7 %*
 "@ | Set-Content -Encoding ASCII $cmd
-$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "ANI Chat.lnk"))
+$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "ANI_Chat.lnk"))
 $lnk.TargetPath = $cmd; $lnk.WorkingDirectory = $dir; $lnk.Save()
 
 # 5. Offline self-test --------------------------------------------------------------------------------------------
