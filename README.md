@@ -10,9 +10,9 @@ On a computer with little memory it fetches the smaller Gemma 3 1B instead.
 
 | Your computer | Download | Then double-click |
 |---|---|---|
-| Windows 11 | [ani-local-chat.zip](https://github.com/phillipabell/ani-local-chat/archive/refs/heads/main.zip) | `ANI_Chat_Windows.cmd` |
-| Mac | [ani-local-chat.zip](https://github.com/phillipabell/ani-local-chat/archive/refs/heads/main.zip) | `ANI_Chat_Mac.command` |
-| Linux or Raspberry Pi | [ani-local-chat.zip](https://github.com/phillipabell/ani-local-chat/archive/refs/heads/main.zip) | `ANI_Chat_Linux.sh` |
+| Windows 11 | [agentic-node-interface.zip](https://github.com/phillipabell/agentic-node-interface/archive/refs/heads/main.zip) | `ANI_Chat_Windows.cmd` |
+| Mac | [agentic-node-interface.zip](https://github.com/phillipabell/agentic-node-interface/archive/refs/heads/main.zip) | `ANI_Chat_Mac.command` |
+| Linux or Raspberry Pi | [agentic-node-interface.zip](https://github.com/phillipabell/agentic-node-interface/archive/refs/heads/main.zip) | `ANI_Chat_Linux.sh` |
 
 ## Four steps
 
@@ -44,7 +44,7 @@ If your computer can't run it, the installer says so and changes nothing.
 
 ## Problems?
 
-Please [open an issue](https://github.com/phillipabell/ani-local-chat/issues) and say what computer you used and
+Please [open an issue](https://github.com/phillipabell/agentic-node-interface/issues) and say what computer you used and
 what you saw.
 
 ---
