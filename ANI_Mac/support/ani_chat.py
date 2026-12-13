@@ -1,0 +1,461 @@
+#!/usr/bin/env python3
+"""ANI chat screen and memory. Runs inside the chat container, which has no network.
+
+It starts the chat engine on the container's own loopback address, shows ANI's own screen (never the engine's
+start-up text), and keeps ANI's memory in /memory:
+
+  /memory/facts.age             what ANI knows about the person, one line per fact
+  /memory/2026-12-13.log.age    one file per day (UTC), one line per thing said, oldest first
+
+Every line reads  2026-12-13T05:40:57Z | YOU | text  (or ANI, or the kind of fact). Times are stored in UTC and
+shown in local time. Each file is encrypted with age (https://age-encryption.org) using a key that ANI made for
+itself; the key is a Podman secret, kept apart from the memory volume. The readable text exists only in this
+program's working memory, never on disk.
+
+Exit codes for the launcher: 0 = closed, 42 = start again, 43 = everything forgotten (make a new key, start again).
+"""
+import datetime
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+MEM = os.environ.get("ANI_MEMORY_DIR", "/memory")
+KEY = os.environ.get("ANI_KEY_FILE", "/run/secrets/ani-memory-key")
+AGE = os.environ.get("ANI_AGE", "/models/bin/age")
+URL = "http://127.0.0.1:8080"
+RESTART, FORGOT = 42, 43
+
+MAX_FACTS = 30          # facts kept
+RECENT_ENTRIES = 12     # lines of the most recent day given to the model
+ENTRY_CHARS = 220       # each of those lines is cut to this length
+HISTORY_CHARS = 5000    # this session's chat given to the model, newest kept
+
+INTRO = ("I am ANI, a chatbot running on your computer. Right now I can't see any of your files or reach the "
+         "internet. I can only chat with you here. You can give me permission to do more later.")
+LOCKED = "I have memories from before, but I can't open them right now. I can still chat, and I won't touch them."
+
+SYS = (
+    'Your name is ANI. You are a chatbot running on this computer. You cannot see any files on this computer and '
+    'you cannot reach the internet. You can only chat with the person here. Answer the question that was asked. '
+    'Keep every answer short: one to three sentences, in plain words. Do not use lists, bullet points, headings '
+    'or bold text unless the person asks for them. Give a longer answer only when the person asks you for more '
+    'detail. Stop as soon as the answer is complete: never add a closing line, a suggestion or a question after '
+    'it. Do not introduce yourself unless asked. If asked who you are or what you are, say exactly: "' + INTRO +
+    '" Add nothing to that. If asked how to give you permission, or how to let you do more, say: "That is coming '
+    'soon. For now I can only chat." If asked your name, say: "I am ANI." If asked what ANI stands for, say: '
+    '"Agentic Node Interface." Only if the person asks what you are built on, which model you are, or who made '
+    'the model, say: "I am ANI, built on the Gemma model from Google." Otherwise never mention Gemma or Google. '
+    'Never say that your name is Gemma. You keep a memory of your chats with this person. It is stored encrypted '
+    'on this computer and nowhere else. If the person wants you to forget them, tell them to type: forget '
+    'everything'
+)
+
+
+def now_utc():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def stamp(t=None):
+    return (t or now_utc()).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def local(ts, fmt="%d %b %Y %H:%M"):
+    """A stored UTC time, shown in the person's local time."""
+    try:
+        return datetime.datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=datetime.timezone.utc).astimezone().strftime(fmt)
+    except ValueError:
+        return ts
+
+
+def one_line(text):
+    return " ".join(text.split())
+
+
+def entry(speaker, text, t=None):
+    return "%s | %s | %s" % (stamp(t), speaker, one_line(text))
+
+
+def parse(line):
+    parts = line.split(" | ", 2)
+    return parts if len(parts) == 3 else None
+
+
+# --- encryption: age does all of it ----------------------------------------------------------------------------
+def encrypt_to(path, text):
+    tmp = path + ".tmp"
+    done = subprocess.run([AGE, "-e", "-i", KEY, "-o", tmp], input=text.encode(), capture_output=True)
+    if done.returncode != 0:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise OSError("could not encrypt")
+    os.replace(tmp, path)
+
+
+def decrypt(path):
+    done = subprocess.run([AGE, "-d", "-i", KEY, path], capture_output=True)
+    if done.returncode != 0:
+        raise OSError("could not decrypt")
+    return done.stdout.decode("utf-8", "replace")
+
+
+# --- memory ----------------------------------------------------------------------------------------------------
+NOT_NAMES = {"later", "back", "when", "if", "tomorrow", "maybe", "a", "an", "the", "not", "now", "please",
+             "anytime", "sometime", "soon", "again", "on", "at", "in", "so", "very", "just"}
+NAME_RE = re.compile(r"\b(?:my name is|my name's|my name\u2019s|call me|i'm called|i\u2019m called|i am called)\s+"
+                     r"([^\W\d_][\w'\u2019-]{0,30})", re.I)
+LIKE_RE = re.compile(r"\bi (?:really |also |do not |don't |don\u2019t |dont )?"
+                     r"(?:like|love|prefer|enjoy|hate|dislike)\b[^.!?\n]{2,80}", re.I)
+KEEP_RE = re.compile(r"\bremember(?: that|:)\s+([^\n]{3,120})", re.I)
+
+
+def find_facts(text):
+    """Facts in something the person typed: (kind, text) pairs. Plain patterns, no model involved."""
+    found = []
+    m = NAME_RE.search(text)
+    if m and m.group(1).lower() not in NOT_NAMES:
+        name = m.group(1).strip("'\u2019-")
+        found.append(("name", name[:1].upper() + name[1:]))
+    m = KEEP_RE.search(text)
+    if m:
+        found.append(("note", one_line(m.group(1)).rstrip(".!")))
+    elif not text.strip().endswith("?"):
+        m = LIKE_RE.search(text)
+        if m:
+            said = one_line(m.group(0))
+            found.append(("note", said[:1].upper() + said[1:]))
+    return found
+
+
+class Memory:
+    """state is 'first' (nothing remembered yet), 'known' (memory opened) or 'locked' (memory there, cannot open)."""
+
+    def __init__(self):
+        self.on = os.path.isdir(MEM)
+        self.can_save = self.on and os.path.isfile(KEY) and os.path.exists(AGE)
+        self.facts = []            # lines of facts.age
+        self.days = {}             # day -> lines, for days opened in this session
+        self.recent_day = None     # most recent day found at start
+        self.recent = []           # its lines, as they were at start
+        self.asked = []            # (day, lines) of older days the person asked to see
+        files = self.files()
+        if not files:
+            self.state = "first"
+            return
+        try:
+            if not self.can_save:
+                raise OSError("no key")
+            if os.path.exists(self.path("facts")):
+                self.facts = [l for l in decrypt(self.path("facts")).splitlines() if parse(l)]
+            days = self.day_names()
+            if days:
+                self.recent_day = days[-1]
+                self.recent = self.read_day(days[-1])
+            self.state = "known"
+        except OSError:
+            self.state = "locked"
+            self.can_save = False
+
+    def path(self, name):
+        return os.path.join(MEM, name + ".age")
+
+    def files(self):
+        return sorted(glob.glob(os.path.join(MEM, "*.age"))) if self.on else []
+
+    def day_names(self):
+        return sorted(os.path.basename(f)[:-8] for f in self.files() if f.endswith(".log.age"))
+
+    def read_day(self, day):
+        if day not in self.days:
+            p = self.path(day + ".log")
+            self.days[day] = [l for l in decrypt(p).splitlines() if parse(l)] if os.path.exists(p) else []
+        return list(self.days[day])
+
+    def name(self):
+        names = [parse(l)[2] for l in self.facts if parse(l)[1] == "name"]
+        return names[-1] if names else ""
+
+    def save_turn(self, you, ani):
+        """Adds what was just said to today's file and any new facts to the facts file."""
+        if not self.can_save:
+            return
+        t = now_utc()
+        day = t.strftime("%Y-%m-%d")
+        lines = self.read_day(day) + [entry("YOU", you, t), entry("ANI", ani, t)]
+        self.days[day] = lines
+        encrypt_to(self.path(day + ".log"), "\n".join(lines) + "\n")
+        new = find_facts(you)
+        if new:
+            for kind, text in new:
+                if kind == "name":
+                    self.facts = [l for l in self.facts if parse(l)[1] != "name"]
+                elif any(parse(l)[2].lower() == text.lower() for l in self.facts):
+                    continue
+                self.facts.append("%s | %s | %s" % (stamp(t), kind, text))
+            names = [l for l in self.facts if parse(l)[1] == "name"]
+            notes = [l for l in self.facts if parse(l)[1] != "name"][-(MAX_FACTS - 1):]
+            self.facts = names + notes
+            encrypt_to(self.path("facts"), "\n".join(self.facts) + "\n")
+
+    def set_aside(self):
+        """Start fresh: the files that cannot be opened are moved into a folder of their own, never deleted."""
+        aside = os.path.join(MEM, "unopened-" + now_utc().strftime("%Y%m%dT%H%M%SZ"))
+        os.makedirs(aside, exist_ok=True)
+        for f in self.files():
+            os.replace(f, os.path.join(aside, os.path.basename(f)))
+
+    def forget_everything(self):
+        for name in os.listdir(MEM):
+            p = os.path.join(MEM, name)
+            if os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p)
+            else:
+                os.remove(p)
+        self.facts, self.days, self.recent, self.asked = [], {}, [], []
+
+    def for_model(self):
+        """The part of memory the model is given: facts first, then the most recent day. Kept small."""
+        if self.state == "locked":
+            return ("\n\nYou have memories from earlier chats with this person, but you cannot open them right "
+                    "now. If the person asks about anything from earlier chats, including their name, say that you "
+                    "have memories from before but cannot open them right now. This chat will not be remembered.")
+        out = []
+        if self.facts:
+            out.append("What you know about the person from earlier chats:")
+            for l in self.facts:
+                ts, kind, text = parse(l)
+                out.append("- Their name is %s." % text if kind == "name" else
+                           "- They told you: %s (%s)" % (text, local(ts, "%d %b %Y")))
+        shown = [(self.recent_day, self.recent[-RECENT_ENTRIES:], "Your most recent earlier chat with them")]
+        shown += [(d, ls[-RECENT_ENTRIES:], "An older chat they asked about") for d, ls in self.asked[-1:]]
+        for day, lines, title in shown:
+            if lines:
+                out.append("%s, on %s:" % (title, local(parse(lines[0])[0], "%d %b %Y")))
+                for l in lines:
+                    ts, who, text = parse(l)
+                    out.append("%s: %s" % ("Person" if who == "YOU" else "ANI", text[:ENTRY_CHARS]))
+        if not out:
+            return ""
+        return ("\n\n" + "\n".join(out) + "\n\nUse what you remember only when it helps the answer. "
+                "Do not recite it. If you know the person's name, you may use it.")
+
+
+# --- the engine --------------------------------------------------------------------------------------------------
+def start_engine(model, extra):
+    proc = subprocess.Popen(["/app/llama", "serve", "-m", "/models/" + model, "-c", "4096", "--host", "127.0.0.1",
+                             "--port", "8080", "--log-disable"] + extra,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(1200):
+        if proc.poll() is not None:
+            return None
+        try:
+            if urllib.request.urlopen(URL + "/health", timeout=2).status == 200:
+                return proc
+        except OSError:
+            time.sleep(0.5)
+    proc.kill()
+    return None
+
+
+def ask(messages, show=True, limit=350, one_line_only=False):
+    """Sends the chat to the engine and prints the answer as it arrives. Returns the answer."""
+    want = {"messages": messages, "stream": True, "temperature": 0.7, "max_tokens": limit, "cache_prompt": True}
+    if one_line_only:
+        want["stop"] = ["\n", ". ", "! ", "? "]
+    body = json.dumps(want).encode()
+    req = urllib.request.Request(URL + "/v1/chat/completions", data=body,
+                                 headers={"Content-Type": "application/json"})
+    said, held = [], ""
+    with urllib.request.urlopen(req, timeout=600) as r:
+        for raw in r:
+            if not raw.startswith(b"data: ") or raw.strip() == b"data: [DONE]":
+                continue
+            try:
+                piece = json.loads(raw[6:])["choices"][0]["delta"].get("content")
+            except (ValueError, KeyError, IndexError):
+                continue
+            if piece:
+                # Blank space is held back until more text follows, so an answer never ends in empty lines.
+                piece = held + piece
+                text = piece.rstrip()
+                held = piece[len(text):]
+                if not said:
+                    text = text.lstrip()
+                if text:
+                    said.append(text)
+                    if show:
+                        sys.stdout.write(text)
+                        sys.stdout.flush()
+    return "".join(said).strip()
+
+
+def trimmed(history):
+    kept, size = [], 0
+    for m in reversed(history):
+        size += len(m["content"])
+        if kept and size > HISTORY_CHARS:
+            break
+        kept.append(m)
+    kept.reverse()
+    while kept and kept[0]["role"] != "user":
+        kept.pop(0)
+    return kept
+
+
+def plain(text):
+    return re.sub(r"[^a-z0-9 ]+", "", text.lower()).strip()
+
+
+def show_memory(mem, arg):
+    if mem.state == "locked":
+        print("\n" + LOCKED)
+        return
+    if arg:
+        if arg not in mem.day_names():
+            print("\nI have no chat saved for %s. Type /memory to see the days I have." % arg)
+            return
+        lines = mem.read_day(arg)
+        print("\nOur chat saved under %s (times are your local time):" % arg)
+        for l in lines:
+            ts, who, text = parse(l)
+            print("  %s  %s: %s" % (local(ts), "You" if who == "YOU" else "ANI", text))
+        mem.asked.append((arg, lines))
+        return
+    print("\nWhat I remember about you:")
+    if not mem.facts:
+        print("  Nothing yet.")
+    for l in mem.facts:
+        ts, kind, text = parse(l)
+        print("  %s (learned %s)" % ("Your name is " + text if kind == "name" else text, local(ts, "%d %b %Y")))
+    days = mem.day_names()
+    print("Days we chatted: %s" % (", ".join(days) if days else "none yet"))
+    print('Type /memory and a day, such as /memory %s, to see it. Type "forget everything" to erase it all.'
+          % (days[-1] if days else stamp()[:10]))
+
+
+def heading(first):
+    print("\n  ANI - Agentic Node Interface\n")
+    if first:
+        print("  ANI is a chatbot running on your computer.")
+        print("  Right now it can't see any of your files or reach the internet. It can only chat with you here.")
+        print("  You can give it permission to do more later.")
+        print('  It remembers your chats, kept encrypted on this computer. Type "forget everything" to erase them.')
+        print("  Type a question and press Enter. Type /exit to quit.\n")
+    print("  Starting, one moment...", flush=True)
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit("model file name needed")
+    mem = Memory()
+    heading(mem.state == "first")
+    engine = start_engine(sys.argv[1], sys.argv[2:])
+    if engine is None:
+        print("\nANI could not start its chat engine. Close this window and start ANI again.")
+        return 1
+    try:
+        return chat(mem)
+    finally:
+        engine.kill()
+
+
+def chat(mem):
+    history = []
+    system = lambda: {"role": "system", "content": SYS + mem.for_model()}
+    if mem.state == "first" and mem.on and not mem.can_save:
+        print("\nNote: ANI's memory could not be set up, so this chat will not be remembered.")
+    elif mem.state == "locked":
+        print("\n" + LOCKED)
+        print("This chat will not be remembered. If you want me to begin a new memory, type: start fresh")
+    elif mem.state == "known":
+        name = mem.name()
+        sys.stdout.write("\nHi %s, good to see you again. " % name if name else "\nHi, good to see you again. ")
+        sys.stdout.flush()
+        if mem.recent:
+            try:
+                said = ask([system(), {"role": "user", "content":
+                     'I have just come back. In one short sentence that starts with "Last time we chatted about", '
+                     'say what our most recent earlier chat was about. Say only that one sentence.'}], limit=40, one_line_only=True)
+                if said and said[-1] not in ".!?":
+                    sys.stdout.write(".")
+            except (OSError, KeyboardInterrupt):
+                pass
+        print('\n  Type a question and press Enter. Type /exit to quit. Type "forget everything" to erase my memory.')
+    while True:
+        try:
+            line = input("\n> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
+        if not line:
+            continue
+        p = plain(line)
+        if p in ("exit", "quit") and line.startswith("/"):
+            return 0
+        if p.startswith("memory") and line.startswith("/"):
+            try:
+                show_memory(mem, line[7:].strip())
+            except OSError:
+                print("\nI could not open that part of my memory.")
+            continue
+        if "forget everything" in p or (p == "forget" and line.startswith("/")):
+            if not mem.on:
+                print("\nI have no memory to forget.")
+                continue
+            print("\nThis erases everything I remember about you and our chats, for good.")
+            try:
+                sure = input("Type yes to erase it, or anything else to keep it: ")
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return 0
+            if plain(sure) == "yes":
+                mem.forget_everything()
+                print("\nDone. I have forgotten everything. Starting again as new...")
+                return FORGOT
+            print("\nNothing was erased.")
+            continue
+        if mem.state == "locked" and p == "start fresh":
+            print("\nI will begin a new memory. The memories I can't open are kept, set aside, not deleted.")
+            try:
+                sure = input("Type yes to start fresh, or anything else to leave things as they are: ")
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return 0
+            if plain(sure) == "yes":
+                mem.set_aside()
+                print("\nStarting again with a new memory...")
+                return RESTART
+            print("\nNothing was changed.")
+            continue
+        if p in ("who are you", "what are you"):
+            answer = INTRO          # the approved wording, word for word
+            print("\n" + answer)
+        else:
+            print()
+            try:
+                answer = ask([system()] + trimmed(history + [{"role": "user", "content": line}]))
+            except KeyboardInterrupt:
+                print()
+                continue
+            except OSError:
+                print("ANI's chat engine stopped. Close this window and start ANI again.")
+                return 1
+            print()
+        history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+        try:
+            mem.save_turn(line, answer)
+        except OSError:
+            mem.can_save = False
+            print("\nNote: I could not save this to my memory, so the rest of this chat will not be remembered.")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

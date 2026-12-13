@@ -13,7 +13,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 
 IMAGE="ghcr.io/ggml-org/llama.cpp:light-b12921"   # official llama.cpp CLI image, amd64 + arm64
 HELPER="docker.io/library/alpine:3.20"            # only used to download + checksum the model into the volume
-VOLUME="ani-models"
+VOLUME="${ANI_TEST_VOLUME:-ani-models}"
+MEMORY="${ANI_TEST_MEMORY:-ani-memory}"          # ANI's memory of your chats, encrypted; mounted at /memory in the chat
+KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory: a Podman secret, made by ANI at first start
+DEST="${ANI_TEST_DEST:-$HOME}"                   # where the launcher and icon go (the tests point this elsewhere)
+AGE_VER="v1.4.0"                                 # age (https://age-encryption.org) does the encryption
+AGE_SHA_AMD64="63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
+AGE_SHA_ARM64="2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436"
 # Earlier versions used a longer volume name (ani-<word>-models). If one is there, its model is reused, not downloaded again.
 old_volume() { podman volume ls -q 2>/dev/null | grep -E '^ani-[a-z]+-models$' | head -n 1; }
 
@@ -83,7 +89,8 @@ URL="https://huggingface.co/$REPO/resolve/$REV/$FILE"
 [ "${ANI_PREFLIGHT_ONLY:-}" = 1 ] && { echo "Checks passed: $OS $ARCH, $MEM_GB GB memory, $NAME."; exit 0; }
 
 # From here on things change. The screen gets a few plain lines; everything else goes to the log.
-if [ "$OS" = "Darwin" ]; then LOGDIR="$HOME/Library/Logs/ANI"; else LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/ani"; fi
+if [ -n "${ANI_TEST_DEST:-}" ]; then LOGDIR="$DEST/state"
+elif [ "$OS" = "Darwin" ]; then LOGDIR="$HOME/Library/Logs/ANI"; else LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/ani"; fi
 mkdir -p "$LOGDIR"; LOG="$LOGDIR/install.log"
 { echo; echo "==== ANI install $(date) : $OS $ARCH, $MEM_GB GB memory, $NAME"; } >> "$LOG"
 note() { echo "-- $*" >> "$LOG"; }
@@ -151,11 +158,16 @@ say "Step 3 of 3: Getting the AI model, $NAME ($ABOUT, the long part)"
 echo "  Gemma is provided under and subject to the Gemma Terms of Use: https://ai.google.dev/gemma/terms"
 note "model $URL into volume $VOLUME"
 podman volume create "$VOLUME" >/dev/null 2>&1 || true
-# The two small scripts that run inside the containers are kept in the volume, next to the model.
-for f in get_model.sh ani_chat.sh; do
+# The small programs that run inside the containers are kept in the volume, next to the model.
+for f in get_model.sh get_age.sh ani_chat.sh ani_chat.py; do
   podman run --rm -i -v "$VOLUME:/models" "$HELPER" sh -c "tr -d '\\r' > /models/$f" < "$HERE/$f" 2>> "$LOG" \
     || fail "ANI's files could not be put in place."
 done
+note "age $AGE_VER into volume $VOLUME; memory volume $MEMORY"
+podman run --rm -v "$VOLUME:/models" -e VER="$AGE_VER" -e SHA_AMD64="$AGE_SHA_AMD64" -e SHA_ARM64="$AGE_SHA_ARM64" \
+  "$HELPER" sh /models/get_age.sh 2>> "$LOG" \
+  || fail "The program that encrypts ANI's memory could not be downloaded. Is the internet working?"
+podman volume create "$MEMORY" >/dev/null 2>&1 || true
 OLD=$(old_volume); [ -n "$OLD" ] && OLD="-v $OLD:/old:ro"
 # shellcheck disable=SC2086
 podman run --rm $OLD -v "$VOLUME:/models" -e FILE="$FILE" -e URL="$URL" -e SHA="$SHA" -e SIZE="$SIZE" \
@@ -163,22 +175,20 @@ podman run --rm $OLD -v "$VOLUME:/models" -e FILE="$FILE" -e URL="$URL" -e SHA="
   || fail "The AI model could not be downloaded. Start ANI again and it carries on from where it stopped."
 
 # 3. Launcher + desktop icon -------------------------------------------------------------------------------------
-BIN="$HOME/.local/bin"; mkdir -p "$BIN"
-cat > "$BIN/ani-chat" <<EOF
-#!/bin/sh
-# Opens the ANI chat. No network inside the container.
-[ "\$(uname -s)" = "Darwin" ] && podman machine start >/dev/null 2>&1
-exec podman run -it --rm --network none -v "$VOLUME:/models:ro" --entrypoint sh "$IMAGE" \\
-  /models/ani_chat.sh "$FILE" "\$@"
-EOF
+BIN="$DEST/.local/bin"; mkdir -p "$BIN"
+{
+  echo '#!/bin/sh'
+  echo "IMAGE='$IMAGE'; FILE='$FILE'; VOLUME='$VOLUME'; MEMORY='$MEMORY'; KEYNAME='$KEYNAME'"
+  tr -d '\r' < "$HERE/launch.sh"
+} > "$BIN/ani-chat"
 chmod +x "$BIN/ani-chat"
 
 if [ "$OS" = "Darwin" ]; then
-  printf '#!/bin/sh\nexec "%s"\n' "$BIN/ani-chat" > "$HOME/Desktop/ANI_Chat.command"
-  chmod +x "$HOME/Desktop/ANI_Chat.command"
-elif [ -d "$HOME/.local/share" ]; then
-  mkdir -p "$HOME/.local/share/applications"
-  cat > "$HOME/.local/share/applications/ani-chat.desktop" <<EOF
+  printf '#!/bin/sh\nexec "%s"\n' "$BIN/ani-chat" > "$DEST/Desktop/ANI_Chat.command"
+  chmod +x "$DEST/Desktop/ANI_Chat.command"
+elif [ -d "$DEST/.local/share" ]; then
+  mkdir -p "$DEST/.local/share/applications"
+  cat > "$DEST/.local/share/applications/ani-chat.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=ANI
@@ -188,10 +198,10 @@ Terminal=true
 Icon=utilities-terminal
 Categories=Utility;
 EOF
-  if [ -d "$HOME/Desktop" ]; then
-    cp "$HOME/.local/share/applications/ani-chat.desktop" "$HOME/Desktop/"
-    chmod +x "$HOME/Desktop/ani-chat.desktop"
-    command -v gio >/dev/null 2>&1 && gio set "$HOME/Desktop/ani-chat.desktop" metadata::trusted true 2>/dev/null || true
+  if [ -d "$DEST/Desktop" ]; then
+    cp "$DEST/.local/share/applications/ani-chat.desktop" "$DEST/Desktop/"
+    chmod +x "$DEST/Desktop/ani-chat.desktop"
+    command -v gio >/dev/null 2>&1 && gio set "$DEST/Desktop/ani-chat.desktop" metadata::trusted true 2>/dev/null || true
   fi
 fi
 
@@ -205,3 +215,4 @@ else
   fail "ANI was installed, but its first test answer did not come back."
 fi
 echo "Next time, open it with Start_ANI or the ANI icon on your desktop."
+echo "ANI remembers your chats. That memory is kept encrypted, inside Podman on this computer, and nowhere else."

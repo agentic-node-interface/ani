@@ -62,10 +62,10 @@ check() {  # check <name> <command...> : passes when the command succeeds
 }
 cd "$ROOT" || exit 1
 same() { cmp -s "$1" "$2"; }
-for f in install.sh uninstall.sh ani_chat.sh get_model.sh; do
+for f in install.sh uninstall.sh launch.sh ani_chat.sh ani_chat.py get_model.sh get_age.sh; do
   check "Mac copy of $f is identical to the Linux one" same ANI_Linux/support/$f ANI_Mac/support/$f
 done
-for f in ani_chat.sh get_model.sh; do
+for f in ani_chat.sh ani_chat.py get_model.sh get_age.sh; do
   check "Windows copy of $f is identical to the Linux one" same ANI_Linux/support/$f ANI_Windows/support/$f
 done
 check "Start_ANI is the same file on Linux and Mac" same ANI_Linux/Start_ANI.sh ANI_Mac/Start_ANI.command
@@ -82,8 +82,79 @@ clean_names() { ! find . -path ./.git -prune -o -print | grep -q '[ ()]'; }
 check "No spaces or parentheses in any file name" clean_names
 no_internal() { ! grep -r -i -q "thal""amus" --exclude-dir=.git .; }
 check "No internal project names in the download" no_internal
-no_banner_flags() { grep -q -- "--simple-io" ANI_Linux/support/ani_chat.sh && grep -q -- "--network none" ANI_Linux/support/install.sh; }
-check "Chat hides the engine's start-up text and runs without network" no_banner_flags
+no_network() {
+  grep -q -- "--network none" ANI_Linux/support/install.sh && ! grep "podman run" ANI_Linux/support/launch.sh | grep -v -q -- "--network none" &&
+  grep -q '"--host", "127.0.0.1"' ANI_Linux/support/ani_chat.py && grep -q "DEVNULL" ANI_Linux/support/ani_chat.py
+}
+check "Chat hides the engine's start-up text and every container the launcher starts has no network" no_network
+
+# ANI's memory: the launcher and the key ----------------------------------------------------------------------------
+# A stand-in podman that remembers whether a key exists (file key), whether memory files exist (file mem), and what
+# the chat should exit with (file rcs, one code per line).
+S="$T/state"; mkdir -p "$S" "$T/lbin"
+cat > "$T/lbin/podman" <<'EOF'
+#!/bin/sh
+echo "podman $*" >> "$S/calls"
+case "$1 $2" in
+  "secret inspect") [ -e "$S/key" ] ;;
+  "secret create") cat > /dev/null; : > "$S/key" ;;
+  "secret rm") rm -f "$S/key" ;;
+  "volume exists") exit 1 ;;
+  "run --rm") case "$*" in *"ls /memory"*) [ -e "$S/mem" ] ;; *age-keygen*) echo KEY ;; esac ;;
+  "run -i"|"run -it")
+    if [ -s "$S/rcs" ]; then
+      rc=$(head -n 1 "$S/rcs"); sed -i.bak 1d "$S/rcs"
+      [ "$rc" = 43 ] && rm -f "$S/mem"   # the real chat erases the memory files before it exits with 43
+      exit "$rc"; fi; exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$T/lbin/podman"
+launch() {  # launch <key yes|no> <memory yes|no> <chat exit codes...> ; leaves the calls in $S/calls
+  rm -f "$S/calls" "$S/key" "$S/mem" "$S/rcs"
+  [ "$1" = yes ] && : > "$S/key"; [ "$2" = yes ] && : > "$S/mem"; shift 2
+  for rc in "$@"; do echo "$rc" >> "$S/rcs"; done
+  S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf VOLUME=ani-models MEMORY=ani-memory KEYNAME=ani-memory-key \
+    sh "$HERE/launch.sh" </dev/null >/dev/null 2>&1
+}
+has() { grep -q -- "$1" "$S/calls"; }
+count() { grep -c -- "$1" "$S/calls"; }
+first_run() { launch no no && has "secret create ani-memory-key" && has "volume create ani-memory" &&
+  has "run -i --rm --network none .*-v ani-models:/models:ro -v ani-memory:/memory --secret ani-memory-key,target=ani-memory-key .*ani_chat.sh model.gguf"; }
+check "First run: ANI's key is made, and the chat gets the memory volume and the key" first_run
+key_lost() { launch no yes && ! has "secret create" && ! has "age-keygen" && ! has "--secret" && has "ani_chat.sh"; }
+check "Memory files but no key: no new key is made, the chat still opens" key_lost
+normal() { launch yes yes && ! has "secret create" && ! has "secret rm" && has "--secret ani-memory-key,target=ani-memory-key" && [ "$(count ani_chat.sh)" = 1 ]; }
+check "Key and memory both there: nothing is made or removed, one chat" normal
+forgot() { launch yes yes 43 && has "secret rm ani-memory-key" && has "secret create ani-memory-key" && [ "$(count ani_chat.sh)" = 2 ]; }
+check "Forget everything (chat exit 43): the old key is removed, a new one made, the chat opens again" forgot
+again() { launch yes no 42 && ! has "secret rm" && [ "$(count ani_chat.sh)" = 2 ]; }
+check "Start again (chat exit 42): the chat opens again, the key stays" again
+passes_exit() { launch yes yes 7; [ $? = 7 ]; }
+check "Any other exit code is passed on" passes_exit
+zone() { launch yes yes && has "-e TZ=LOC-\{0,1\}[0-9][0-9]:[0-9][0-9] "; }
+check "The local time offset is passed to the chat" zone
+
+uninstall_memory() {
+  rm -f "$T/calls"; mkdir -p "$T/home2"
+  out=$(HOME="$T/home2" PATH="$T/bin:$PATH" sh "$HERE/uninstall.sh" 2>&1)
+  printf '%s' "$out" | grep -q "memory of your chats" && grep -q "podman volume rm -f ani-memory" "$T/calls" &&
+    grep -q "podman secret rm ani-memory-key" "$T/calls"
+}
+check "Uninstall says it removes ANI's memory, then removes the memory volume and the key" uninstall_memory
+installer_memory() {
+  grep -q 'get_age.sh' "$HERE/install.sh" && grep -q 'AGE_SHA_AMD64="[0-9a-f]\{64\}"' "$HERE/install.sh" &&
+  grep -q 'get_age.sh' "$ROOT/ANI_Windows/support/install.ps1" && grep -q 'launch.ps1' "$ROOT/ANI_Windows/support/install.ps1" &&
+  [ "$(grep -o '[0-9a-f]\{64\}' "$HERE/install.sh" | sort | tr -d '\n')" = "$(grep -o '[0-9a-f]\{64\}' "$ROOT/ANI_Windows/support/install.ps1" | sort | tr -d '\n')" ]
+}
+check "Linux/Mac and Windows installers fetch the same checked files (model and age)" installer_memory
+no_passphrase() { ! grep -r -i -q "passphrase" ANI_Linux ANI_Mac ANI_Windows; }
+check "Nobody is asked for a passphrase" no_passphrase
+if command -v python3 >/dev/null 2>&1; then
+  CASE="ANI's memory: file format, the three start-up cases, forget everything (test_memory.py)"
+  if python3 "$ROOT/.github/tests/test_memory.py" > "$T/mem.out" 2>&1; then PASS=$((PASS+1)); echo "ok   $CASE ($(tail -n 1 "$T/mem.out"))"
+  else FAIL=$((FAIL+1)); echo "FAIL $CASE"; sed 's/^/    /' "$T/mem.out"; fi
+fi
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

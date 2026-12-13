@@ -1,7 +1,8 @@
 # Agentic Node Interface (ANI): remove everything install.ps1 added (Windows 11).
 # Normally started by Uninstall_ANI.cmd in the folder above. By hand:
 #
-#   powershell -ExecutionPolicy Bypass -File uninstall.ps1           # launcher, shortcut, AI model, install log, images
+#   powershell -ExecutionPolicy Bypass -File uninstall.ps1           # launcher, shortcut, AI model, ANI's memory
+#                                                                    # and its key, install log, images
 #   powershell -ExecutionPolicy Bypass -File uninstall.ps1 -Purge    # also the Podman VM and Podman itself
 #
 # Safe to run more than once. Hyper-V stays enabled.
@@ -10,6 +11,8 @@ param([switch]$Purge)
 $Image  = "ghcr.io/ggml-org/llama.cpp:light-b12921"
 $Helper = "docker.io/library/alpine:3.20"
 $Volume = "ani-models"
+$Memory = "ani-memory"
+$KeyName = "ani-memory-key"
 function Say($m) { Write-Host "`n$m" -ForegroundColor Cyan }
 $env:CONTAINERS_MACHINE_PROVIDER = "hyperv"
 
@@ -23,6 +26,9 @@ if ($hasPodman) {
   # Earlier versions used a longer volume name (ani-<word>-models); remove that too.
   $vols = @($Volume) + @(podman volume ls -q 2>$null | Where-Object { $_ -match '^ani-[a-z]+-models$' })
   foreach ($v in $vols) { podman volume rm -f $v *> $null }
+  Say "Removing ANI's memory of your chats, and the key that locked it"
+  podman volume rm -f $Memory *> $null
+  podman secret rm $KeyName *> $null
   Say "Removing the container images"
   podman rmi $Image *> $null
   podman rmi $Helper *> $null
@@ -49,6 +55,8 @@ $left = @()
 if (Test-Path (Join-Path $env:LOCALAPPDATA "ANI\ani-chat.cmd")) { $left += "launcher" }
 if ($hasPodman -and -not $Purge) {
   if (@(podman volume ls -q 2>$null | Where-Object { $_ -match '^ani(-[a-z]+)?-models$' }).Count -gt 0) { $left += "model" }
+  podman volume exists $Memory *> $null; if ($LASTEXITCODE -eq 0) { $left += "memory" }
+  podman secret inspect $KeyName *> $null; if ($LASTEXITCODE -eq 0) { $left += "key" }
   podman image exists $Image *> $null;   if ($LASTEXITCODE -eq 0) { $left += "image" }
 }
 if ($left.Count -eq 0) { Say "Done. ANI is removed." }

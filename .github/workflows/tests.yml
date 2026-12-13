@@ -8,7 +8,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Linux/Mac installer refuses wrong systems and small hardware; layout and naming rules
+      - name: Linux/Mac installer refuses wrong systems and small hardware; layout and naming rules; ANI's memory
         if: runner.os != 'Windows'
         run: sh .github/tests/test_install_checks.sh
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
@@ -18,7 +18,7 @@ jobs:
           rc=0; out=$(sh ANI_Linux/support/install.sh 2>&1) || rc=$?
           echo "$out"
           [ "$rc" = 3 ] && echo "$out" | grep -q "looks like Windows" && echo "$out" | grep -q "Nothing was changed"
-      - name: Windows installer refuses wrong systems and small hardware; scripts parse
+      - name: Windows installer refuses wrong systems and small hardware; scripts parse; the launcher and ANI's key
         if: runner.os == 'Windows'
         shell: pwsh
         run: pwsh .github/tests/test_install_checks.ps1
@@ -26,7 +26,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          foreach ($f in "install.ps1", "uninstall.ps1") {
+          foreach ($f in "install.ps1", "uninstall.ps1", "launch.ps1") {
             $errs = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/ANI_Windows/support/$f", [ref]$null, [ref]$errs)
             if ($errs.Count -gt 0) { $errs; exit 1 }

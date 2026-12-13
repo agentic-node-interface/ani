@@ -8,6 +8,7 @@ cd "$(dirname "$0")/support" || exit 1
 ONLY=0; for a in "$@"; do [ "$a" = "--install-only" ] && ONLY=1; done
 installed() {
   [ -x "$HOME/.local/bin/ani-chat" ] && command -v podman >/dev/null 2>&1 || return 1
+  grep -q "KEYNAME=" "$HOME/.local/bin/ani-chat" || return 1   # a launcher from before ANI had a memory: install again
   [ "$(uname -s)" = "Darwin" ] && podman machine start >/dev/null 2>&1
   podman volume exists ani-models 2>/dev/null
 }

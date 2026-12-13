@@ -32,7 +32,8 @@ It is one small download for every kind of computer. Inside is one folder per sy
 5. **Chat**: type a question and press Enter. To quit, type `/exit`.
    Next time you can also use the **ANI** icon on your desktop.
 
-To remove it again, double-click `Uninstall_ANI` in the same folder. It removes everything the installer added.
+To remove it again, double-click `Uninstall_ANI` in the same folder. It removes everything the installer added,
+including ANI's memory of your chats.
 
 By the way, if you only want to install it and not open the chat yet, run `Start_ANI` with `--install-only`
 from a terminal. And once it is installed, the **ANI** icon on your desktop only opens the chat.
@@ -58,10 +59,27 @@ If your computer can't run it, the installer says so and changes nothing.
 ## What it does to your computer
 
 - It installs [Podman](https://podman.io), a free program that runs ANI in a sealed box (a container).
-- The chat runs with the network switched off and with no access to your files. It can only read its own AI model.
+- The chat runs with the network switched off and with no access to your files. It can only read its own AI model
+  and its own memory.
 - While it installs, the screen shows a few plain lines. The full detail is kept in an install log:
   `%LOCALAPPDATA%\ANI\install.log` on Windows, `~/Library/Logs/ANI/install.log` on a Mac,
   `~/.local/state/ani/install.log` on Linux.
+
+## ANI's memory
+
+ANI remembers your chats, so next time it knows your name and where you left off.
+
+- The memory is kept on this computer only, inside Podman (a storage volume named `ani-memory`), not in your
+  own folders. Nothing is sent anywhere: the chat has no network.
+- It is one file per day, one line per thing said, each line with its date and time, plus one small file of
+  facts about you (such as your name).
+- Every file is encrypted with [age](https://age-encryption.org). ANI makes its own key the first time it starts.
+  You never choose or type a password. The key is kept by Podman, apart from the memory files.
+- What the encryption protects: a copy or backup of the memory files is unreadable without the key. What it does
+  not protect: someone who is logged in to this computer as you can start ANI, and could get the key from Podman.
+- Type `forget everything` in the chat and ANI erases all of it, and its key, after asking once.
+- Type `/memory` to see what ANI remembers.
+- If ANI ever finds memory files it cannot open, it says so, leaves them exactly as they are, and still chats.
 
 ## Problems?
 
@@ -69,5 +87,5 @@ Please [open an issue](https://github.com/phillipabell/agentic-node-interface/is
 what you saw. The install log helps.
 
 ---
-Scripts: MIT licence. The AI model (Google's Gemma) is downloaded during install and is covered by the
+Scripts: MIT licence. age (BSD 3-Clause licence) is downloaded during install from its own release page. The AI model (Google's Gemma) is downloaded during install and is covered by the
 [Gemma Terms of Use](https://ai.google.dev/gemma/terms).

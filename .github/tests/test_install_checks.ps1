@@ -31,11 +31,58 @@ $e = $win.Clone(); $e.ANI_TEST_MEM_GB = "4";    Run-Case "PC with 4 GB"         
 $e = $win.Clone(); $e.ANI_TEST_DISK_GB = "3";   Run-Case "Too little disk"           $e 3 "Free some space"
 $e = $win.Clone(); $e.ANI_PREFLIGHT_ONLY = "1"; Run-Case "Windows 11 Pro 16 GB passes" $e 0 "Checks passed"
 foreach ($v in $vars) { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
-# Both PowerShell scripts must at least parse.
-foreach ($f in "install.ps1", "uninstall.ps1") {
+# The PowerShell scripts must at least parse.
+foreach ($f in "install.ps1", "uninstall.ps1", "launch.ps1") {
   $errs = $null
   [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root "ANI_Windows/support/$f"), [ref]$null, [ref]$errs)
   if ($errs.Count -eq 0) { $pass++; "ok   $f parses" } else { $fail++; "FAIL $f does not parse"; $errs }
 }
+
+# ANI's memory: the launcher and the key. Stand-ins for podman and cmd record what the launcher asks for.
+$launcher = Join-Path $root "ANI_Windows/support/launch.ps1"
+function global:podman {
+  $a = $args -join " "; $global:calls += "podman $a"
+  if ($a -like "secret inspect*") { $global:LASTEXITCODE = if ($global:haveKey) { 0 } else { 1 } }
+  elseif ($a -like "secret rm*") { $global:haveKey = $false; $global:LASTEXITCODE = 0 }
+  elseif ($a -like "*ls /memory*") { $global:LASTEXITCODE = if ($global:haveMem) { 0 } else { 1 } }
+  elseif ($a -like "volume exists*") { $global:LASTEXITCODE = 1 }
+  elseif ($a -like "run -it*") {
+    if ($global:rcs.Count -gt 0) {
+      $code = $global:rcs[0]; $global:rcs = @($global:rcs | Select-Object -Skip 1)
+      if ($code -eq 43) { $global:haveMem = $false }   # the real chat erases the memory files before it exits with 43
+      $global:LASTEXITCODE = $code
+    }
+    else { $global:LASTEXITCODE = 0 }
+  } else { $global:LASTEXITCODE = 0 }
+}
+function global:cmd {
+  $a = $args -join " "; $global:calls += "cmd $a"
+  if ($a -like "*secret create*") { $global:haveKey = $true }
+  $global:LASTEXITCODE = 0
+}
+function Launch($key, $mem, $codes) {
+  $global:calls = @(); $global:haveKey = $key; $global:haveMem = $mem; $global:rcs = @($codes)
+  & $launcher -Image img -Model model.gguf *> $null
+  return $LASTEXITCODE
+}
+function Has($pattern) { return [bool]($global:calls | Where-Object { $_ -like $pattern }) }
+function Count($pattern) { return @($global:calls | Where-Object { $_ -like $pattern }).Count }
+function Check-Case($name, $ok) { if ($ok) { $script:pass++; "ok   $name" } else { $script:fail++; "FAIL $name"; $global:calls } }
+
+[void](Launch $false $false @())
+Check-Case "First run: ANI's key is made, and the chat gets the memory volume and the key" ((Has "cmd *age-keygen*secret create ani-memory-key*") -and (Has "podman volume create ani-memory") -and (Has "podman run -it --rm --network none *-v ani-models:/models:ro -v ani-memory:/memory --secret ani-memory-key,target=ani-memory-key *ani_chat.sh model.gguf*"))
+[void](Launch $false $true @())
+Check-Case "Memory files but no key: no new key is made, the chat still opens" (-not (Has "cmd *") -and -not (Has "*--secret*") -and (Has "*ani_chat.sh*"))
+[void](Launch $true $true @())
+Check-Case "Key and memory both there: nothing is made or removed, one chat" (-not (Has "cmd *") -and -not (Has "podman secret rm*") -and ((Count "*ani_chat.sh*") -eq 1))
+[void](Launch $true $true @(43))
+Check-Case "Forget everything (chat exit 43): the old key is removed, a new one made, the chat opens again" ((Has "podman secret rm ani-memory-key") -and (Has "cmd *secret create ani-memory-key*") -and ((Count "*ani_chat.sh*") -eq 2))
+[void](Launch $true $false @(42))
+Check-Case "Start again (chat exit 42): the chat opens again, the key stays" (-not (Has "podman secret rm*") -and ((Count "*ani_chat.sh*") -eq 2))
+$rc = Launch $true $true @(7)
+Check-Case "Any other exit code is passed on" ($rc -eq 7)
+[void](Launch $true $true @())
+Check-Case "The local time offset is passed to the chat, and no container has a network" ((Has "* -e TZ=LOC*:* *") -and -not ($global:calls | Where-Object { $_ -like "podman run*" -and $_ -notlike "*--network none*" }))
+
 "$pass passed, $fail failed"
 if ($fail -gt 0) { exit 1 }

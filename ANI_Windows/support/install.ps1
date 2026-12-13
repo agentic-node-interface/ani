@@ -12,6 +12,10 @@ $ErrorActionPreference = "Stop"
 $Image  = "ghcr.io/ggml-org/llama.cpp:light-b12921"
 $Helper = "docker.io/library/alpine:3.20"
 $Volume = "ani-models"
+$Memory = "ani-memory"                       # ANI's memory of your chats, encrypted; mounted at /memory in the chat
+$AgeVer = "v1.4.0"                           # age (https://age-encryption.org) does the encryption
+$AgeShaAmd64 = "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
+$AgeShaArm64 = "2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436"
 if ($Small) {
   $Repo = "unsloth/gemma-3-1b-it-GGUF"; $Rev = "f0b45be0aac41bd6a100a4b5734cad5f67255bfb"
   $File = "gemma-3-1b-it-Q4_K_M.gguf"; $Sha = "8270790f3ab69fdfe860b7b64008d9a19986d8df7e407bb018184caa08798ebd"
@@ -112,12 +116,16 @@ Say "Step 3 of 3: Getting the AI model, $Name ($About, the long part)"
 Write-Host "  Gemma is provided under and subject to the Gemma Terms of Use: https://ai.google.dev/gemma/terms"
 Note "model $Url into volume $Volume"
 podman volume create $Volume *> $null
-# The two small scripts that run inside the containers are kept in the volume, next to the model.
-foreach ($f in "get_model.sh", "ani_chat.sh") {
+# The small programs that run inside the containers are kept in the volume, next to the model.
+foreach ($f in "get_model.sh", "get_age.sh", "ani_chat.sh", "ani_chat.py") {
   Get-Content -Raw (Join-Path $PSScriptRoot $f) | podman run --rm -i -v "${Volume}:/models" $Helper tee "/models/$f" | Out-Null
   Check "ANI's files could not be put in place."
   podman run --rm -v "${Volume}:/models" $Helper sed -i 's/\r$//' "/models/$f" *>> $Log
 }
+Note "age $AgeVer into volume $Volume; memory volume $Memory"
+podman run --rm -v "${Volume}:/models" -e "VER=$AgeVer" -e "SHA_AMD64=$AgeShaAmd64" -e "SHA_ARM64=$AgeShaArm64" $Helper sh /models/get_age.sh *>> $Log
+Check "The program that encrypts ANI's memory could not be downloaded. Is the internet working?"
+podman volume create $Memory *> $null
 # Earlier versions used a longer volume name (ani-<word>-models). If one is there, its model is reused.
 $old = @(podman volume ls -q 2>$null | Where-Object { $_ -match '^ani-[a-z]+-models$' }) | Select-Object -First 1
 $oldArgs = @(); if ($old) { $oldArgs = @("-v", "${old}:/old:ro") }
@@ -126,12 +134,12 @@ podman run --rm @oldArgs -v "${Volume}:/models" -e "FILE=$File" -e "URL=$Url" -e
 Check "The AI model could not be downloaded. Start ANI again and it carries on from where it stopped."
 
 # 4. Launcher + desktop shortcut ----------------------------------------------------------------------------------
+Copy-Item -Force (Join-Path $PSScriptRoot "launch.ps1") (Join-Path $dir "ani-chat.ps1")
 $cmd = Join-Path $dir "ani-chat.cmd"
 @"
 @echo off
-set CONTAINERS_MACHINE_PROVIDER=hyperv
-podman machine start >nul 2>&1
-podman run -it --rm --network none -v ${Volume}:/models:ro --entrypoint sh $Image /models/ani_chat.sh $File %*
+rem Opens the ANI chat. No network inside the container. The work is done by ani-chat.ps1 next to this file.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0ani-chat.ps1" -Image "$Image" -Model "$File" %*
 "@ | Set-Content -Encoding ASCII $cmd
 $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "ANI.lnk"))
 $lnk.TargetPath = $cmd; $lnk.WorkingDirectory = $dir; $lnk.Save()
@@ -144,3 +152,4 @@ podman run --rm --network none -v "${Volume}:/models:ro" $Image -m "/models/$Fil
 Check "ANI was installed, but its first test answer did not come back."
 Say "Ready. ANI is installed."
 Write-Host "Next time, open it with Start_ANI.cmd or the ANI icon on your desktop."
+Write-Host "ANI remembers your chats. That memory is kept encrypted, inside Podman on this computer, and nowhere else."
