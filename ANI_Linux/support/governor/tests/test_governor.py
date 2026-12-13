@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Unit tests for the ANI governor. No Podman, no model, no internet needed (a local web server stands in).
-    python3 governor/tests/test_governor.py
+    python3 ANI_Linux/support/governor/tests/test_governor.py
 """
 import contextlib
 import http.server
@@ -13,7 +13,7 @@ import threading
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 GOV = os.path.dirname(HERE)
-ROOT = os.path.dirname(GOV)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(GOV)))   # repository top
 T = tempfile.mkdtemp()
 MEM, KEY = os.path.join(T, "memory"), os.path.join(T, "key")
 os.makedirs(MEM)
