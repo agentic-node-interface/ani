@@ -14,6 +14,9 @@ jobs:
       - name: ANI governor (manifest, capability checks, pre-answer gate, memory without the full wipe)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_governor.py
+      - name: ANI name pickup in the 14 languages
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_names.py
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
         if: runner.os == 'Windows'
         shell: bash

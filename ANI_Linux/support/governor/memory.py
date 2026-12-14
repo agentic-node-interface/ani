@@ -75,25 +75,165 @@ def decrypt(path):
 
 
 # --- memory ----------------------------------------------------------------------------------------------------
-NOT_NAMES = {"later", "back", "when", "if", "tomorrow", "maybe", "a", "an", "the", "not", "now", "please",
-             "anytime", "sometime", "soon", "again", "on", "at", "in", "so", "very", "just"}
-NAME_RE = re.compile(r"\b(?:my name is|my name's|my name\u2019s|call me|i'm called|i\u2019m called|i am called)\s+"
-                     r"([^\W\d_][\w'\u2019-]{0,30})", re.I)
 LIKE_RE = re.compile(r"\bi (?:really |also |do not |don't |don\u2019t |dont )?"
                      r"(?:like|love|prefer|enjoy|hate|dislike)\b[^.!?\n]{2,80}", re.I)
 KEEP_RE = re.compile(r"\bremember(?: that|:)\s+([^\n]{3,120})", re.I)
 
 
+# --- names -----------------------------------------------------------------------------------------------------
+# Rule-based, one table per language (the 14 in manifest.json). "strong" phrases always introduce a name. "weak"
+# ones ("I'm", "soy", "ich bin") often do not ("I'm tired"), so after them the name must start with a capital letter
+# and must not be a common word. Languages without capital letters have no weak phrases.
+NAME_PHRASES = {
+    "en": ("my name is now|my name is|my name's|change my name to|rename me to|you can call me|call me|"
+           "i'm called|i am called|they call me|i go by", "i'm|i am"),
+    "es": ("me llamo|mi nombre es|llámame|llamame|puedes llamarme|cámbiame el nombre a", "soy|yo soy"),
+    "fr": ("je m'appelle|mon nom est|appelle-moi|appelez-moi|on m'appelle|moi c'est", "je suis"),
+    "pt": ("meu nome é|me chamo|pode me chamar de|me chame de|me chama de", "sou|eu sou"),
+    "it": ("mi chiamo|il mio nome è|chiamami|puoi chiamarmi", "sono|io sono"),
+    "de": ("ich heiße|ich heisse|mein name ist|nenn mich|nennt mich|nennen sie mich", "ich bin"),
+    "id": ("nama saya adalah|nama saya|namaku|nama aku|panggil saya|panggil aku", "saya|aku"),
+    "ru": ("меня зовут|моё имя|мое имя|зовите меня|зови меня", "я"),
+    "ar": ("اسمي هو|اسمي|ناديني|نادني", ""),
+    "fa": ("اسم من|اسمم|من را صدا کن", ""),
+    "hi": ("मेरा नाम", ""),
+    "zh": ("我的名字是|我的名字叫|我名叫|我叫|叫我", ""),
+    "ja": ("私の名前は|わたしの名前は|僕の名前は|俺の名前は|名前は", ""),
+    "ko": ("제 이름은|내 이름은", ""),
+}
+# "That's not my name": the stored name is dropped (and a new one taken if the same message gives it).
+NOT_MY_NAME = ("that's not my name|that is not my name|not my name|my name isn't|my name is not|wrong name|"
+               "ese no es mi nombre|no es mi nombre|no me llamo|ce n'est pas mon nom|je ne m'appelle pas|"
+               "não é o meu nome|não é meu nome|não me chamo|non è il mio nome|non mi chiamo|nicht mein name|"
+               "ich heiße nicht|ich heisse nicht|bukan nama saya|bukan namaku|не моё имя|не мое имя|меня зовут не|"
+               "ليس اسمي|اسمم نیست|اسم من نیست|मेरा नाम नहीं|不是我的名字|我不叫|名前じゃない|名前ではありません|"
+               "이름이 아니")
+# Common words that follow the phrases above but are not names, per language: time words ("call me tonight"),
+# small words ("call me at", "I'm not"), states ("I'm tired"), and the nouns German capitalises ("ich bin Lehrer").
+NOT_NAMES = {
+    "en": "a an the not now no please later back when if tomorrow tonight today soon again on at in so very just "
+          "maybe anytime sometime sometimes after before around by from with and or but to too also still really "
+          "sure fine ok okay good great well sorry tired hungry thirsty sick busy bored ready done here there home "
+          "going trying looking happy sad new old glad afraid confused lost late early alone this that what who "
+          "monday tuesday wednesday thursday friday saturday sunday morning evening afternoon tonite asap "
+          "canadian american british english french german spanish mexican chinese indian japanese korean "
+          "italian russian christian muslim jewish hindu buddhist human male female",
+    "es": "no un una el la mañana hoy luego después tarde pronto ahora cuando si de en a muy bien mal cansado "
+          "español española mexicano mexicana cansada aquí allí listo lista feliz triste nuevo nueva por para con que yo",
+    "fr": "pas un une le la demain aujourd'hui ce soir plus tard bientôt maintenant quand si de en à très bien "
+          "fatigué fatiguée ici là prêt prête content contente triste nouveau nouvelle désolé désolée",
+    "pt": "não um uma o a amanhã hoje depois mais tarde logo agora quando se de em muito bem cansado cansada "
+          "aqui ali pronto pronta feliz triste novo nova",
+    "it": "non un una il lo la domani oggi stasera dopo più tardi presto ora adesso quando se di in a molto bene "
+          "italiano italiana stanco stanca qui lì pronto pronta felice triste nuovo nuova",
+    "de": "nicht ein eine der die das morgen heute heute abend später bald jetzt wann wenn in an zu sehr gut "
+          "müde hier da fertig froh traurig neu so auch Lehrer Lehrerin Student Studentin Arzt Ärztin Deutscher "
+          "Deutsche Rentner Rentnerin Schüler Schülerin Vegetarier Fan Mann Frau Kind Mutter Vater Ingenieur",
+    "id": "tidak bukan besok hari ini nanti sekarang kalau jika di ke dari sangat baik capek lelah lapar senang "
+          "sedih sudah sedang akan mau ingin bisa juga orang Indonesia",
+    "ru": "не завтра сегодня потом позже сейчас когда если в на очень устал устала рад рада здесь тут готов "
+          "готова тоже уже",
+    "ar": "ما ماذا ليس لا غدا اليوم لاحقا الآن عندما إذا من في و وأنا وانا هو هي",
+    "fa": "چیست چه چی کی نیست نه فردا امروز بعدا الان وقتی اگر از در و است هست",
+    "hi": "नहीं कल आज बाद अभी जब अगर से में और है हैं था क्या",
+    "zh": "什么 谁 不 明天 今天 晚上",
+    "ja": "何 誰 だれ なに",
+    "ko": "뭐 무엇 누구 아니",
+}
+NOT_NAMES = {w.lower() for words in NOT_NAMES.values() for w in words.split()}
+NO_SPACES = ("zh", "ja", "ko")           # names run straight on into the next word; endings are cut off instead
+ENDINGS = ("と申します", "といいます", "と言います", "ですよ", "ですか", "です", "だよ", "だ", "さん",
+           "입니다", "이에요", "예요", "이야", "야", "就好", "吧")
+STOP_CHARS = r"\s,.!?;:\"()\[\]，。！？、؟،"
+
+
+def _phrases(alts, spaced):
+    words = sorted((p for p in alts.split("|") if p), key=len, reverse=True)
+    body = "|".join(re.escape(w).replace(r"\ ", r"\s+") for w in words)
+    return re.compile((r"(?<![^\W_])(?:%s)(?=\s)" if spaced else "(?:%s)") % body, re.I)
+
+
+NAME_RULES = []                           # (pattern, language, weak), strong phrases first
+for _weak in (False, True):
+    for _lang, _pair in NAME_PHRASES.items():
+        if _pair[_weak]:
+            NAME_RULES.append((_phrases(_pair[_weak], _lang not in NO_SPACES), _lang, _weak))
+NOT_MY_NAME_RE = _phrases(NOT_MY_NAME, False)
+IT_IS_RE = re.compile(r"(?<![^\W_])(?:it's|it is)(?=\s)", re.I)       # "that's not my name, it's Robin"
+JA_KO_AFTER_RE = re.compile(r"(?:私は|わたしは|僕は|저는\s*)?([^\s、。！？]{1,10}?)(?:이)?(?:と申します|といいます|と言います|"
+                            r"라고\s*합니다|라고\s*해요)")
+
+
+def _cut_endings(word):
+    """"田中です" -> "田中", "민수입니다" -> "민수"."""
+    for e in ENDINGS:
+        if word.endswith(e) and len(word) > len(e):
+            return word[:-len(e)]
+    return word
+
+
+def _name_after(rest, lang, weak):
+    """(name, characters used) for the name at the start of rest, the text right after an introducing phrase."""
+    if lang in NO_SPACES:
+        m = re.match(r"\s*([^%s]{1,12})" % STOP_CHARS, rest)
+        word = _cut_endings(m.group(1)) if m else ""
+        if lang == "zh" and re.fullmatch(r"[\u4e00-\u9fff]+", word):
+            word = word[:4]
+        bad = not word or any(word.startswith(w) for w in NOT_NAMES if not w.isascii())
+        return ("", 0) if bad else (word, m.end())
+    tokens = list(re.finditer(r"[^%s]+|[^\s]" % STOP_CHARS, rest))[:4]
+    if not tokens:
+        return "", 0
+    first = tokens[0].group()
+    if not first[0].isalpha() or first.lower().strip("'-") in NOT_NAMES or (weak and not first[0].isupper()):
+        return "", 0
+    cased = first[0].lower() != first[0].upper()
+    kept = [tokens[0]]
+    for t in tokens[1:3 if cased else 2]:        # "Sam Smith"; one more word at most where there are no capitals
+        w = t.group()
+        if not w[0].isalpha() or w.lower() in NOT_NAMES or (cased and not w[0].isupper()):
+            break
+        kept.append(t)
+    after = tokens[len(kept)].group() if len(tokens) > len(kept) else "."
+    if weak and after[0].isalpha() and after.lower() not in NOT_NAMES:
+        return "", 0                              # "Soy Sauce is great": a weak phrase needs the name to end there
+    name = " ".join(t.group().strip("'-")[:1].upper() + t.group().strip("'-")[1:] for t in kept)
+    return name[:40], kept[-1].end()
+
+
+def find_name(text, start=0):
+    """(name, where the introducing phrase starts, where the name ends) or None."""
+    for rule, lang, weak in NAME_RULES:
+        for m in rule.finditer(text, start):
+            name, used = _name_after(text[m.end():], lang, weak)
+            if name:
+                return name, m.start(), m.end() + used
+    m = JA_KO_AFTER_RE.search(text, start)
+    if m and m.group(1) not in NOT_NAMES:
+        return m.group(1), m.start(), m.end()
+    return None
+
+
 def find_facts(text):
-    """Facts in something the person typed: (kind, text) pairs. Plain patterns, no model involved."""
+    """Facts in something the person typed: (kind, text) pairs. Plain patterns, no model involved.
+    ("name", "") means the person said the stored name is wrong."""
+    text = text.replace("\u2019", "'")
     found = []
-    m = NAME_RE.search(text)
-    if m and m.group(1).lower() not in NOT_NAMES:
-        name = m.group(1).strip("'\u2019-")
-        found.append(("name", name[:1].upper() + name[1:]))
+    wrong = NOT_MY_NAME_RE.search(text)
+    got = find_name(text, wrong.end() if wrong else 0)
+    if wrong and not got:
+        m = IT_IS_RE.search(text, wrong.end())
+        name, used = _name_after(text[m.end():], "en", True) if m else ("", 0)
+        got = (name, m.start(), m.end() + used) if name else None
+    if got or wrong:
+        found.append(("name", got[0] if got else ""))
     m = KEEP_RE.search(text)
     if m:
-        found.append(("note", one_line(m.group(1)).rstrip(".!")))
+        note = text[m.start(1):m.end(1)]
+        if got and m.start(1) <= got[1] < m.end(1):     # "remember that my name is Sam": the name alone is enough
+            note = note[:got[1] - m.start(1)] + note[got[2] - m.start(1):]
+        if re.search(r"[^\W\d_]{2}", note):
+            found.append(("note", one_line(note).rstrip(".!")))
     elif not text.strip().endswith("?"):
         m = LIKE_RE.search(text)
         if m:
@@ -162,8 +302,10 @@ class Memory:
         new = find_facts(you)
         if new:
             for kind, text in new:
-                if kind == "name":
+                if kind == "name":          # a new name replaces the old one; an empty one means "not my name"
                     self.facts = [l for l in self.facts if parse(l)[1] != "name"]
+                    if not text:
+                        continue
                 elif any(parse(l)[2].lower() == text.lower() for l in self.facts):
                     continue
                 self.facts.append("%s | %s | %s" % (stamp(t), kind, text))
