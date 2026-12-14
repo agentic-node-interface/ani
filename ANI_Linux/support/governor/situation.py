@@ -74,9 +74,9 @@ def tool_time():
 def tool_nodes(sock=TS_SOCKET):
     state, nodes = ani_nodes(sock=sock)
     if nodes is None:
-        return "Tailnet: %s. The only ANI node known is this one, %s." % (state, NODE)
+        return "I'm the only ANI node right now: %s. The tailnet is %s, so I can't see any others." % (NODE, state)
     if not nodes:
-        return "Tailnet: connected. No ANI nodes are on it besides this one, %s." % NODE
+        return "I'm the only ANI node on the tailnet right now: %s." % NODE
     return "ANI nodes on the tailnet: " + ", ".join(
         "%s (%s)" % (n, "reachable" if up else "offline") for n, up in nodes) + "."
 
@@ -95,7 +95,34 @@ def tool_memory(mem):
         facts, "" if facts == 1 else "s")
 
 
-TOOLS = ("none", "time", "nodes", "reach", "memory", "registry", "config")
+TOOLS = ("none", "time", "nodes", "reach", "memory", "registry", "config", "web_search")
+SEARCH_URL = os.environ.get("ANI_SEARCH_URL", "http://127.0.0.1:8888")
+BUILDER = os.environ.get("ANI_BUILDER", "Phil")
+
+
+def search_ready(url=None):
+    """web_search's verify tool: SearXNG answers its health check in the pod."""
+    import urllib.request
+    try:
+        return urllib.request.urlopen((url or SEARCH_URL) + "/healthz", timeout=2).status == 200
+    except OSError:
+        return False
+
+
+def web_search(query, url=None):
+    """Top results from SearXNG in the pod, with sources. Reads its limits from its own tool file."""
+    import urllib.parse
+    import urllib.request
+    import registry
+    cfg = registry.config_for("web_search")
+    n = int(cfg.get("max_results", 5))
+    with urllib.request.urlopen("%s/search?%s" % (url or SEARCH_URL, urllib.parse.urlencode(
+            {"q": query, "format": "json"})), timeout=int(cfg.get("timeout_s", 15))) as r:
+        results = json.loads(r.read()).get("results", [])[:n]
+    if not results:
+        return "The search found nothing."
+    return " ".join("[%d] %s: %s (%s)" % (i + 1, x.get("title", "").strip(), (x.get("content") or "").strip()[:200],
+                                          x.get("url", "")) for i, x in enumerate(results))
 REGISTRY = os.environ.get("ANI_REGISTRY", "/memory/registry.json")
 
 
@@ -124,7 +151,7 @@ def tool_config(line):
     return "Configuration of the %s tool: %s." % (names[0], "; ".join("%s = %s" % kv for kv in cfg.items()))
 
 
-USE_OF = {"time": "situation", "reach": "situation", "registry": "situation", "nodes": "nodes", "memory": "memory"}
+USE_OF = {"web_search": "web_search", "time": "situation", "reach": "situation", "registry": "situation", "nodes": "nodes", "memory": "memory"}
 
 
 def run_tool(name, caps, mem, line=""):
@@ -147,6 +174,8 @@ def run_tool(name, caps, mem, line=""):
             return tool_registry(caps, mem)
         if name == "config":
             return tool_config(line)
+        if name == "web_search":
+            return web_search(line) if search_ready() else "Web search is not working right now."
     except Exception as exc:      # a broken tool must say so, never stop the chat
         return "The %s check did not work just now (%s)." % (name, type(exc).__name__)
     return ""

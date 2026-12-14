@@ -1,7 +1,8 @@
-meaning = "Search the web for current information and return top results with their sources."
-verify_tool = ""
+meaning = "Search the web for current information and give the top results with their sources."
+verify_tool = "situation.search_ready"
 
 [config]
-backend = "none yet"               # plan: SearXNG container in the pod (open source, no key), else a free search API
+backend = "SearXNG in the pod (official image, AGPL), loopback port 8888, JSON API"
 max_results = 5
-note = "not in this version: absent until a backend exists"
+timeout_s = 15
+safe_search = 1

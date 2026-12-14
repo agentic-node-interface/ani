@@ -127,6 +127,10 @@ def build(caps, mem, ts_state, ani_nodes, this_node, previous=None):
         elif name == "situation":
             c.enabled = c.live = True
             c.reason = "date, place, reach, memory, nodes"
+        elif name == "web_search":
+            import situation
+            c.enabled, c.live = True, situation.search_ready()
+            c.reason = "SearXNG in the pod" + ("" if c.live else ", not answering")
         elif name in ("tailscale", "nodes"):
             c.enabled = ts_state != "not connected (no Tailscale in this pod)"
             c.live = ani_nodes is not None

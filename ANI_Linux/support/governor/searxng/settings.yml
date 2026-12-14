@@ -1,0 +1,10 @@
+# SearXNG for ANI's web_search tool: listens on the pod's own loopback only, JSON API on, no rate limiter
+# (only the governor calls it). The secret key is replaced at each start by run_pod.sh.
+use_default_settings: true
+server:
+  secret_key: "replaced-at-start"
+  limiter: false
+  image_proxy: false
+search:
+  formats: [html, json]
+  safe_search: 1

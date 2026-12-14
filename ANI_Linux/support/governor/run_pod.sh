@@ -103,11 +103,28 @@ while :; do
   KEY=""; OLD=""
   podman pod rm -f "$POD" >/dev/null 2>&1
   # shellcheck disable=SC2086
-  podman pod create --name "$POD" $NET >/dev/null || exit 1
+  API_PORT=""; [ "${ANI_API:-1}" = 1 ] && [ -z "$NET" ] && API_PORT="-p 127.0.0.1:${ANI_API_PORT:-8790}:8790"
+  podman pod create --name "$POD" $NET $API_PORT >/dev/null || exit 1
   podman run -d --pod "$POD" --name "$POD-model" -v "$VOLUME:/models:ro" --entrypoint /app/llama "$IMAGE" \
     serve -m "/models/$FILE" -c 4096 --host 127.0.0.1 --port 8080 --log-disable >/dev/null || exit 1
   # The host's link right now (wired / Wi-Fi name), for the internet tool's record. The pod cannot choose it.
   LINK=$(nmcli -t -f TYPE,STATE,CONNECTION dev status 2>/dev/null | awk -F: '$2=="connected" && ($1=="ethernet"||$1=="wifi"){print ($1=="ethernet"?"wired":"Wi-Fi ")$3; exit}')
+  if [ "${ANI_SEARCH:-1}" = 1 ]; then
+    # web_search: the official SearXNG image (AGPL, github.com/searxng/searxng), on the pod's loopback only (port
+    # 8888). Its secret key is made fresh at each start and kept in this run's private tmpfs folder.
+    [ -z "$RUN" ] && { RUN=$(mktemp -d "${XDG_RUNTIME_DIR:-/dev/shm}/ani.XXXXXX") || exit 1; chmod 700 "$RUN"; }
+    sed "s/replaced-at-start/$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')/" "$HERE/searxng/settings.yml" > "$RUN/searxng.yml"
+    podman run -d --pod "$POD" --name "$POD-search" -e GRANIAN_HOST=127.0.0.1 -e GRANIAN_PORT=8888 \
+      -v "$RUN/searxng.yml:/etc/searxng/settings.yml:ro,z" \
+      "${SEARCH_IMAGE:-docker.io/searxng/searxng:2026.12.12-24d2ed53d}" >/dev/null || echo "Note: web search did not start."
+  fi
+  # Test runs only: ANI_CAPTURE_DIR=<host folder> writes training rows (capture.py) to <folder>/exchanges.jsonl.
+  CAPMOUNT=""; [ -n "${ANI_CAPTURE_DIR:-}" ] && CAPMOUNT="-v $ANI_CAPTURE_DIR:/capture:z -e ANI_CAPTURE=/capture/exchanges.jsonl"
+  if [ "${ANI_API:-1}" = 1 ]; then
+    # The ANI API (api.py, docs in API.md): same governor image, its own process, port 8790 in the pod.
+    podman run -d --pod "$POD" --name "$POD-api" -e "TZ=$ZONE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=${ANI_PERMISSIONS:-}" \
+      -v "$MEMORY:/memory:ro" $SECRET $MOUNT $CAPMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
+  fi
   TSMOUNT=""
   if [ -n "${ANI_TAILSCALE:-}" ]; then
     # The governor reads Tailscale's status (which ANI nodes are up) through its socket, shared in a pod volume.
@@ -125,7 +142,7 @@ while :; do
       "${TS_IMAGE:-docker.io/tailscale/tailscale:stable}" >/dev/null || echo "Note: Tailscale did not start; ANI runs without it."
   fi
   permissions; SNAP=$(cat "$CONF" 2>/dev/null)
-  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$TSMOUNT \
+  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \
     -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\""
   rc=$?
   # Stopped by ani-permissions after a change: start again with the new permissions.

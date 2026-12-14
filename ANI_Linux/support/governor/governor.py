@@ -16,6 +16,7 @@ import urllib.request
 
 import capabilities
 import gate
+import capture
 import memory
 import situation
 
@@ -30,7 +31,7 @@ INTRO = ("I am ANI, a chatbot running on your computer. What I can do depends on
 SYS = (
     'The line above in square brackets lists what you are allowed to do right now; never mention that line. Never claim that you can do '
     'something that line shows as off, and never claim you can see files, use the internet for the person, or act '
-    'on their computer. Your name is ANI. You are a chatbot running on this computer. Answer the question that '
+    'on their computer, except to report web search results that the governor gives you below. Your name is ANI. You are a chatbot running on this computer. Answer the question that '
     'was asked. Keep every answer short: one to three sentences, in plain words. Do not use lists, bullet points, '
     'headings or bold text unless the person asks for them. Give a longer answer only when the person asks for '
     'more detail. Stop as soon as the answer is complete. Do not introduce yourself unless asked. If asked who or '
@@ -164,18 +165,25 @@ class Governor:
                 reply_in + situation.facts(self.caps, self.mem) + self.mem.for_model()}
 
     def tool_result(self, line, pick=None):
+        self.last_tool = (None, "")
         """Phil 2026-12-14: "it needs to query the tools first". Before the model answers, it may ask the governor
         for ONE live fact (situation.TOOLS); the governor runs it and returns a system message, or None."""
-        name = (pick or pick_tool)(line)
+        name = getattr(self, "forced", None) or (pick or pick_tool)(line)
         import registry
         user = registry.users()[0]          # IAM v1: one user, the owner; who-is-speaking comes later
         if name != "none" and "*" not in user.tools and name not in user.tools:
             log("tool %s refused for user %s" % (name, user.id))
             return "\n\nThe %s check is not allowed for this person." % name
         result = situation.run_tool(name, self.caps, self.mem, line) if name != "none" else ""
-        log("tool %s -> %s" % (name, "ok" if result else "none"))
-        return "\n\nResult of the %s check, run by the governor just now: %s Answer from this." % (name, result) \
-            if result else ""
+        failed = result.startswith(("Web search is not working", "The %s check did not work" % name))
+        log("tool %s -> %s" % (name, "failed" if failed else "ok" if result else "none"))
+        self.last_tool = (name, result)
+        if not result:
+            return ""
+        if name == "web_search":
+            return ("\n\nThe governor searched the web just now for this question. Results: %s Answer from these "
+                    "results only, in two or three sentences, and end with the sources as their web addresses." % result)
+        return "\n\nResult of the %s check, run by the governor just now: %s Answer from this." % (name, result)
 
     def gate(self, line, say=print, classify_unclear=model_intent):
         """(fixed reply or None, language). Runs before the model answers."""
@@ -189,13 +197,40 @@ class Governor:
             intent = classify_unclear(line)
             if intent != "chat":   # the check: re-run the quick-check for what is needed, live
                 self.caps = capabilities.live(self.manifest) if intent in capabilities.VERIFY else self.caps
-        reply = ability_answer(intent, self.caps, line, lang) or gate.decide(intent, self.caps, lang, self.formats, line)
+        self.forced = None
+        own = own_answer(line, lang)
+        if own is not None:
+            reply = own
+        elif lang == "en" and CONFIG_Q.search(line):
+            self.forced, reply = "config", None             # answered from the tool's own file, never "upgrade"
+        elif lang in ("en",) and SEARCH_Q.search(line) and situation.search_ready():
+            self.forced, reply = "web_search", None         # web_search is ready: search, then answer with sources
+        else:
+            reply = ability_answer(intent, self.caps, line, lang) or gate.decide(intent, self.caps, lang, self.formats, line)
         log("gate intent=%s lang=%s -> %s" % (intent, lang, "fixed" if reply else "model"))
         return reply, lang
 
 
 ASKS_ABILITY = re.compile(r"^\s*(can|could|are|do|does|is)\s+(you|ani)\b.*\b(connect|reach|access|get on|online|use|"
                          r"see|read|open)\b", re.I)
+
+
+CONFIG_Q = re.compile(r"\b(config|configuration|settings?)\b", re.I)
+SEARCH_Q = re.compile(r"\b(search|find|look up|latest|news|current events?)\b", re.I)
+CREATOR_Q = re.compile(r"\bwho (made|created|built|wrote|developed|trained) you\b|\bwho is your (maker|creator)\b", re.I)
+NODES_Q = re.compile(r"\b(which|what|how many|list)\b.*\b(ani )?nodes?\b", re.I)
+
+
+def own_answer(line, lang):
+    """Questions about ANI itself, answered by the governor from what is true, never from the model's training."""
+    if lang != "en":
+        return None
+    if CREATOR_Q.search(line):
+        return ("I'm the ANI advocate. %s built ANI, and I run on Google's Gemma model, locally on this computer."
+                % situation.BUILDER)
+    if NODES_Q.search(line):
+        return situation.tool_nodes()
+    return None
 
 
 def ability_answer(intent, caps, line, lang):
@@ -292,12 +327,17 @@ def chat(gov):
         if reply is not None:
             answer = reply
             print("\n" + answer)
+            capture.row([{"role": "user", "content": line}], "", None, None, answer, True, situation.NODE)
         else:
             print()
             try:
                 sysmsg = gov.system(lang)      # Gemma's template takes one system message only: the result joins it
                 sysmsg = dict(sysmsg, content=sysmsg["content"] + gov.tool_result(line))
-                answer = ask([sysmsg] + trimmed(history + [{"role": "user", "content": line}]))
+                sent = [sysmsg] + trimmed(history + [{"role": "user", "content": line}])
+                answer = ask(sent)
+                tool = getattr(gov, "last_tool", (None, ""))
+                capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0],
+                            tool[1], answer, False, situation.NODE)
             except KeyboardInterrupt:
                 print()
                 continue
