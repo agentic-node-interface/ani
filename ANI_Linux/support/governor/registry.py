@@ -1,0 +1,206 @@
+"""ANI's registry: one plain list of typed records of what is there (Phil, 2026-12-14: "some sort of" registry,
+NOT a CMDB, "too much overhead"; "we need a struct list, like a struct").
+
+The base model (any Gemma-class model) knows nothing about ANI and has no abilities of its own. Every ability is
+tacked on by the governor as one Capability record with a verify tool, and the model learns what it can do only
+from this list. Nodes are the same: one Node record each. Stored as one JSON file next to the memory, rebuilt by the
+governor at start and when a tool refreshes it. No database, no service.
+"""
+import dataclasses
+import enum
+import datetime
+import json
+import os
+
+
+class State(enum.IntEnum):
+    """Phil, 2026-12-14, ordered; he may add more. The model may only USE a tool in TESTED."""
+    ABSENT = 1        # not there: this version has no such tool
+    PRESENT = 2       # there, but not enabled
+    ENABLED = 3       # there and enabled, not (yet) passing its verify tool
+    TESTED = 4        # there, enabled, and its verify tool passed just now
+    USED = 5          # tested AND used for real at least once (last_used, use_count)
+
+
+@dataclasses.dataclass
+class Capability:
+    name: str
+    kind: str = "tool"            # tool | handoff | link | builtin
+    enabled: bool = False         # the person allows it (permissions), or it is built in
+    live: bool = False            # its verify tool passed just now
+    verify_tool: str = ""         # what checks it; "" = no verify tool in this version
+    reason: str = ""              # plain words from the verify tool
+    last_checked: str = ""
+    state: int = State.ABSENT
+    last_used: str = ""
+    use_count: int = 0
+    meaning: str = ""             # what this tool actually means, in plain words
+    config: dict = dataclasses.field(default_factory=dict)   # what it may do; its verify tool tests against this
+
+    def set_state(self, absent=False):
+        tested = self.enabled and self.live
+        self.state = int(State.ABSENT if absent else State.USED if tested and self.use_count
+                         else State.TESTED if tested else State.ENABLED if self.enabled else State.PRESENT)
+
+
+@dataclasses.dataclass
+class Node:
+    name: str
+    tailnet_name: str = ""
+    has_ani_pod: bool = False
+    reachable: bool = False
+    last_seen: str = ""
+
+
+# The capability list (Phil 14:11-14:14). Kinds and verify tools only; on/off and live come from the checks.
+KNOWN = (
+    ("memory", "builtin", "memory.Memory state"),
+    ("situation", "builtin", "situation.facts"),
+    ("internet", "tool", "capabilities.check_internet"),
+    ("files", "tool", "capabilities.check_files"),
+    ("computer", "tool", ""),
+    ("claude", "handoff", ""),       # advocate console c: lines; not wired into the pod yet
+    ("mistral", "handoff", ""),      # advocate console m: lines; not wired into the pod yet
+    ("tailscale", "link", "situation.tailnet_status"),
+    ("nodes", "link", "situation.ani_nodes"),
+    ("web_search", "tool", ""),      # absent until a search backend exists (plan: SearXNG in the pod)
+)
+
+
+# One plain file per tool in tools/<name>.toml (Phil, 2026-12-14: "just a list of files that it can go to"), like
+# the fleet's topic contexts: the index (name, one-line meaning, state) is in every prompt; a tool's full file is
+# read only on demand (get_tool_config). Each tool reads its own settings from its own file, by its own name.
+TOOLS_DIR = os.environ.get("ANI_TOOLS_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+
+
+def tool_file(name):
+    """(meaning, config) from tools/<name>.toml, or ("", {}) when there is no such file."""
+    import tomllib
+    try:
+        with open(os.path.join(TOOLS_DIR, name + ".toml"), "rb") as f:
+            d = tomllib.load(f)
+    except (OSError, ValueError):
+        return "", {}
+    cfg = dict(d.get("config", {}))
+    if name == "internet":
+        cfg["current_link"] = os.environ.get("ANI_LINK", "unknown")
+    return d.get("meaning", ""), cfg
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+REGISTRY_FILE = os.environ.get("ANI_REGISTRY", "/memory/registry.json")
+
+
+def config_for(name, path=None):
+    """A tool reads its own settings by its own name: from the saved registry record, else the draft default."""
+    try:
+        for c in load(path or REGISTRY_FILE)[0]:
+            if c.name == name and c.config:
+                return dict(c.config)
+    except (OSError, ValueError, TypeError):
+        pass
+    return tool_file(name)[1]
+
+
+def tool_list(caps):
+    """Level 1, for every prompt: name, one-line meaning, state. Configs stay out (fetched on demand)."""
+    words = {1: "not there", 2: "off", 3: "on, not working now", 4: "ready", 5: "ready, used"}
+    return "; ".join("%s (%s): %s" % (c.name, words[c.state], c.meaning) for c in caps)
+
+
+def build(caps, mem, ts_state, ani_nodes, this_node, previous=None):
+    """Fresh registry from live results. caps = capabilities.live(); ani_nodes = [(name, online)] or None."""
+    t = now()
+    out = []
+    used = {c.name: (c.last_used, c.use_count) for c in (previous or [])}
+    for name, kind, tool in KNOWN:
+        c = Capability(name, kind, verify_tool=tool, last_checked=t)
+        if name in caps:
+            c.enabled = c.live = bool(caps[name][0])
+            c.reason = caps[name][1]
+        elif name == "memory":
+            c.enabled, c.live = True, mem is not None and mem.state != "locked"
+            c.reason = "open" if c.live else "locked or missing"
+        elif name == "situation":
+            c.enabled = c.live = True
+            c.reason = "date, place, reach, memory, nodes"
+        elif name in ("tailscale", "nodes"):
+            c.enabled = ts_state != "not connected (no Tailscale in this pod)"
+            c.live = ani_nodes is not None
+            c.reason = ts_state
+        else:
+            c.reason = "not in this version"
+        c.last_used, c.use_count = used.get(name, ("", 0))
+        c.meaning, c.config = tool_file(name)
+        c.set_state(absent=c.reason == "not in this version")
+        out.append(c)
+    nodes = [Node(this_node, has_ani_pod=True, reachable=True, last_seen=t)]
+    for n, up in ani_nodes or []:
+        if n.lower() in ("ani-" + this_node.lower(), this_node.lower()):
+            nodes[0].tailnet_name = n
+            continue
+        nodes.append(Node(n[4:] if n.lower().startswith("ani-") else n, n, True, up, t if up else ""))
+    return out, nodes
+
+
+def save(path, caps, nodes):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"capabilities": [dataclasses.asdict(c) for c in caps],
+                   "nodes": [dataclasses.asdict(n) for n in nodes]}, f, indent=1)
+    os.replace(tmp, path)
+
+
+def record_use(path, name):
+    """Count one real use of a capability in the registry file. Never stops the chat."""
+    try:
+        caps, nodes = load(path)
+        for c in caps:
+            if c.name == name:
+                c.last_used, c.use_count = now(), c.use_count + 1
+                c.set_state(absent=c.state == State.ABSENT)
+        save(path, caps, nodes)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    return [Capability(**c) for c in d.get("capabilities", [])], [Node(**n) for n in d.get("nodes", [])]
+
+
+def describe(caps, nodes):
+    """The registry in plain words, for the model's registry tool."""
+    words = {1: "not there", 2: "there but not enabled", 3: "enabled but not working right now"}
+    on = [c.name + (" (used %d times)" % c.use_count if c.use_count else "") for c in caps if c.state >= State.TESTED]
+    off = ["%s: %s" % (c.name, words[c.state]) for c in caps if c.state < State.TESTED]
+    ns = ", ".join("%s%s" % (n.name, "" if n.reachable else " (offline)") for n in nodes)
+    return "Abilities I can use now (enabled and tested): %s. The rest: %s. ANI nodes: %s." % (
+        ", ".join(on) or "none", "; ".join(off) or "none", ns)
+
+
+# --- users (Phil, 2026-12-14: "just like in Fleet, we need a user profile, multiple users potentially") ---------
+@dataclasses.dataclass
+class User:
+    id: str
+    name: str = ""
+    preferences: dict = dataclasses.field(default_factory=lambda: {"answers": "short"})
+    tools: list = dataclasses.field(default_factory=lambda: ["*"])   # tools this person may use; "*" = all ready
+    memory_dir: str = ""     # "" = the memory volume's root (the first user); later users: users/<id>
+
+
+USERS_FILE = os.environ.get("ANI_USERS", "/memory/users.json")
+
+
+def users(path=None):
+    """The users list. Single user for now: the first person is the owner, memory at the volume root, so the
+    memory already saved stays where it is. More users get their own memory folder; memories are never mixed."""
+    try:
+        with open(path or USERS_FILE, encoding="utf-8") as f:
+            return [User(**u) for u in json.load(f)]
+    except (OSError, ValueError, TypeError):
+        return [User("owner", os.environ.get("ANI_USER_NAME", ""))]   # v1: no authentication, the user is just named

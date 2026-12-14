@@ -1,0 +1,7 @@
+meaning = "Hand one request to Claude Code."
+verify_tool = ""
+
+[config]
+prefix = "c:"
+mode = "read"
+note = "advocate console only, not in the pod yet"

@@ -1,0 +1,7 @@
+meaning = "Read the folders the person allowed, read only."
+verify_tool = "capabilities.check_files"
+
+[config]
+folders = "only those set in ani-permissions"
+write = false
+max_bytes = 5000000

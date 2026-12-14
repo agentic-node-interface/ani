@@ -1,0 +1,15 @@
+# The internet tool. Draft defaults 2026-12-14: Phil reviews this one first.
+meaning = "Reach the internet, checked live. Fetching pages for the person comes in a later version."
+verify_tool = "capabilities.check_internet"
+
+[config]
+path = "plain internet"            # plain internet | tailnet only | both
+destinations = "any public https site"
+methods = ["GET"]                  # read only: no POST
+max_bytes = 2000000
+timeout_s = 15
+proxy = "none (the host's own VPN applies)"
+verify_target = "https://ghcr.io/v2/"
+# The pod cannot pick the link; the host does. Fleet rule: wired first, house Wi-Fi second, relay third.
+# The host's link right now is added at start as current_link (from ANI_LINK).
+links_in_order = ["wired", "Wi-Fi BELL796_Phil", "phone hotspot or relay"]

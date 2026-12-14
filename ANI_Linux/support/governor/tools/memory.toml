@@ -1,0 +1,7 @@
+meaning = "Remember facts and chats with this person, encrypted, across restarts; never wiped by ANI."
+verify_tool = "memory.Memory state"
+
+[config]
+volume = "ani-memory"
+key = "desktop keyring"
+wipe = "uninstaller only"

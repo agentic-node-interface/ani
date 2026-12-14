@@ -1,0 +1,7 @@
+meaning = "Search the web for current information and return top results with their sources."
+verify_tool = ""
+
+[config]
+backend = "none yet"               # plan: SearXNG container in the pod (open source, no key), else a free search API
+max_results = 5
+note = "not in this version: absent until a backend exists"

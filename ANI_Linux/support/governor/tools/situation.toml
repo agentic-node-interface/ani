@@ -1,0 +1,6 @@
+meaning = "Know the date, the computer, what ANI can reach, its memory and its nodes, live."
+verify_tool = "situation.facts"
+
+[config]
+tools = ["time", "reach", "memory", "nodes", "registry", "config"]
+read_only = true

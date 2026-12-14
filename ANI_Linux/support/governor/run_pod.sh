@@ -6,6 +6,7 @@
 #   POD, GOV_IMAGE, IMAGE, FILE, VOLUME, MEMORY, KEYNAME
 #   ANI_PERMISSIONS="internet=off"   test switch only: overrides the person's settings file
 #   ANI_NETWORK=none                 test switch only: start the pod with no network ("network down")
+#   ANI_TAILSCALE=1                  add the Tailscale container (links ANI nodes); TS_AUTHKEY logs it in
 # The pod is on the network by default, on purpose (Phil, 2026-12-13); the model still listens only inside the pod.
 #
 # ANI's memory key lives in the desktop keyring (Secret Service, through secret-tool), under app=ani key=$KEYNAME.
@@ -105,8 +106,26 @@ while :; do
   podman pod create --name "$POD" $NET >/dev/null || exit 1
   podman run -d --pod "$POD" --name "$POD-model" -v "$VOLUME:/models:ro" --entrypoint /app/llama "$IMAGE" \
     serve -m "/models/$FILE" -c 4096 --host 127.0.0.1 --port 8080 --log-disable >/dev/null || exit 1
+  # The host's link right now (wired / Wi-Fi name), for the internet tool's record. The pod cannot choose it.
+  LINK=$(nmcli -t -f TYPE,STATE,CONNECTION dev status 2>/dev/null | awk -F: '$2=="connected" && ($1=="ethernet"||$1=="wifi"){print ($1=="ethernet"?"wired":"Wi-Fi ")$3; exit}')
+  TSMOUNT=""
+  if [ -n "${ANI_TAILSCALE:-}" ]; then
+    # The governor reads Tailscale's status (which ANI nodes are up) through its socket, shared in a pod volume.
+    TSMOUNT="-v ${TS_RUN_VOLUME:-ani-tsrun}:/tsrun"
+    # Tailscale links ANI nodes (Phil, 2026-12-14). A third container in the pod joins the tailnet as
+    # ani-<this computer>. Safe default until Phil decides who may reach it: userspace mode (no changes to
+    # the host's network), nothing served or advertised, no routes accepted, so the tailnet sees the node
+    # but can reach nothing in the pod. Login state stays in its own volume. TS_AUTHKEY, if set, logs in
+    # without a browser; without it the log shows a login link (podman logs $POD-tailscale).
+    podman run -d --pod "$POD" --name "$POD-tailscale" -v "${TS_VOLUME:-ani-tailscale}:/var/lib/tailscale" \
+      -v "${TS_RUN_VOLUME:-ani-tsrun}:/tsrun" -e TS_SOCKET=/tsrun/tailscaled.sock \
+      -e TS_USERSPACE=true -e TS_STATE_DIR=/var/lib/tailscale -e TS_ACCEPT_DNS=false \
+      -e "TS_HOSTNAME=${TS_HOSTNAME:-ani-$(hostname -s)}" -e "TS_AUTHKEY=${TS_AUTHKEY:-}" \
+      -e "TS_EXTRA_ARGS=--accept-routes=false --shields-up" \
+      "${TS_IMAGE:-docker.io/tailscale/tailscale:stable}" >/dev/null || echo "Note: Tailscale did not start; ANI runs without it."
+  fi
   permissions; SNAP=$(cat "$CONF" 2>/dev/null)
-  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" \
+  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$TSMOUNT \
     -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\""
   rc=$?
   # Stopped by ani-permissions after a change: start again with the new permissions.

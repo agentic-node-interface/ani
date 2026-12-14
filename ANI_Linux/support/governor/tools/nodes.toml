@@ -1,0 +1,6 @@
+meaning = "Know which ANI nodes exist on the tailnet and which are up."
+verify_tool = "situation.ani_nodes"
+
+[config]
+match = "tailnet hostnames starting ani-"
+read_only = true

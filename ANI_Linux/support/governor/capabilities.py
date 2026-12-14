@@ -20,7 +20,8 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 MANIFEST = os.environ.get("ANI_MANIFEST", os.path.join(HERE, "manifest.json"))
 # The update source. Any HTTP answer at all means the internet works; only a network failure means it does not.
-NET_URL = os.environ.get("ANI_NET_CHECK_URL", "https://ghcr.io/v2/")
+DEFAULT_NET_URL = "https://ghcr.io/v2/"
+NET_URL = os.environ.get("ANI_NET_CHECK_URL", DEFAULT_NET_URL)
 NAMES = ("internet", "files", "computer")
 # Folders the person allowed (ani-permissions allow files ...) are mounted here, read-only, one per folder.
 FILES_DIR = os.environ.get("ANI_FILES_DIR", "/files")
@@ -58,6 +59,12 @@ def _reach(url, wait):
 def check_internet(quick=True, url=None):
     """Quick: one tiny request, given up after 2 seconds in all (the socket timeout does not cover the name
     lookup, so the whole request runs in a thread with its own deadline). Full: up to two tries of 5 seconds."""
+    if url is None and NET_URL == DEFAULT_NET_URL:
+        try:                                    # the internet tool reads its own config record
+            import registry
+            url = registry.config_for("internet").get("verify_target")
+        except ImportError:
+            pass
     url, wait = url or NET_URL, 2 if quick else 5
     result = []
     for _ in range(1 if quick else 2):

@@ -17,6 +17,7 @@ import urllib.request
 import capabilities
 import gate
 import memory
+import situation
 
 MODEL = os.environ.get("ANI_MODEL_URL", "http://127.0.0.1:8080")
 LOG = os.environ.get("ANI_LOG", os.path.join(memory.MEM, "governor.log"))
@@ -93,6 +94,24 @@ def ask(messages, show=True, limit=350, one_line_only=False):
     return "".join(said).strip()
 
 
+def pick_tool(text):
+    """The short grammar-limited pass: the model may only name one of situation.TOOLS. Same shape as model_intent."""
+    grammar = "root ::= " + " | ".join('"%s"' % t for t in situation.TOOLS)
+    body = {"messages": [
+        {"role": "system", "content": "Decide if answering needs one live fact from ANI's governor. Answer with one "
+         "word. time = the date or time now. nodes = which ANI nodes or computers exist or are up. reach = what ANI "
+         "can reach or do right now (internet, files). memory = what ANI remembers or whether it has memory. "
+         "registry = the full list of ANI's abilities and nodes. config = the settings of one tool. none = nothing live is needed."},
+        {"role": "user", "content": text}],
+        "temperature": 0, "max_tokens": 4, "grammar": grammar, "stream": False}
+    try:
+        with post(body) as r:
+            word = json.loads(r.read())["choices"][0]["message"]["content"].strip().lower()
+    except (OSError, ValueError, KeyError, IndexError):
+        return "none"
+    return word if word in situation.TOOLS else "none"
+
+
 def model_intent(text):
     """The short constrained pass for an unclear request: the model may only answer one of gate.INTENTS."""
     grammar = "root ::= " + " | ".join('"%s"' % i for i in gate.INTENTS)
@@ -142,20 +161,55 @@ class Governor:
     def system(self, lang):
         reply_in = "The person writes in %s. Answer only in %s." % ((gate.LANG_NAMES[lang],) * 2)
         return {"role": "system", "content": capabilities.permissions_line(self.caps) + "\n" + SYS + " " +
-                reply_in + self.mem.for_model()}
+                reply_in + situation.facts(self.caps, self.mem) + self.mem.for_model()}
+
+    def tool_result(self, line, pick=None):
+        """Phil 2026-12-14: "it needs to query the tools first". Before the model answers, it may ask the governor
+        for ONE live fact (situation.TOOLS); the governor runs it and returns a system message, or None."""
+        name = (pick or pick_tool)(line)
+        import registry
+        user = registry.users()[0]          # IAM v1: one user, the owner; who-is-speaking comes later
+        if name != "none" and "*" not in user.tools and name not in user.tools:
+            log("tool %s refused for user %s" % (name, user.id))
+            return "\n\nThe %s check is not allowed for this person." % name
+        result = situation.run_tool(name, self.caps, self.mem, line) if name != "none" else ""
+        log("tool %s -> %s" % (name, "ok" if result else "none"))
+        return "\n\nResult of the %s check, run by the governor just now: %s Answer from this." % (name, result) \
+            if result else ""
 
     def gate(self, line, say=print, classify_unclear=model_intent):
         """(fixed reply or None, language). Runs before the model answers."""
         lang = gate.language(line)
         intent = gate.classify(line)
+        if intent in capabilities.VERIFY:
+            # Query the tool first: a question about what ANI can reach is answered from a check run now.
+            self.caps = capabilities.live(self.manifest)
         if intent == "unclear":
             say("\n" + gate.fixed("unsure", lang))
             intent = classify_unclear(line)
             if intent != "chat":   # the check: re-run the quick-check for what is needed, live
                 self.caps = capabilities.live(self.manifest) if intent in capabilities.VERIFY else self.caps
-        reply = gate.decide(intent, self.caps, lang, self.formats, line)
+        reply = ability_answer(intent, self.caps, line, lang) or gate.decide(intent, self.caps, lang, self.formats, line)
         log("gate intent=%s lang=%s -> %s" % (intent, lang, "fixed" if reply else "model"))
         return reply, lang
+
+
+ASKS_ABILITY = re.compile(r"^\s*(can|could|are|do|does|is)\s+(you|ani)\b.*\b(connect|reach|access|get on|online|use|"
+                         r"see|read|open)\b", re.I)
+
+
+def ability_answer(intent, caps, line, lang):
+    """Phil 2026-12-14: "can you connect to the internet?" is answered from the check just run, never from
+    training. Only for English yes/no questions about an ability; everything else goes on to gate.decide."""
+    if lang != "en" or intent not in capabilities.VERIFY or not ASKS_ABILITY.search(line):
+        return None
+    on, why = caps.get(intent, (False, "no check"))
+    if intent == "internet":
+        return ("Yes. I checked just now and I can reach the internet (%s). I can't browse pages for you yet; "
+                "that comes in a later version." % why) if on else (
+                "No, not right now. I checked just now: %s." % why)
+    return ("Yes, I can read the folders you allowed (checked just now)." if on else
+            "No. I checked just now: %s." % why)
 
 
 def heading(first):
@@ -241,7 +295,9 @@ def chat(gov):
         else:
             print()
             try:
-                answer = ask([gov.system(lang)] + trimmed(history + [{"role": "user", "content": line}]))
+                sysmsg = gov.system(lang)      # Gemma's template takes one system message only: the result joins it
+                sysmsg = dict(sysmsg, content=sysmsg["content"] + gov.tool_result(line))
+                answer = ask([sysmsg] + trimmed(history + [{"role": "user", "content": line}]))
             except KeyboardInterrupt:
                 print()
                 continue

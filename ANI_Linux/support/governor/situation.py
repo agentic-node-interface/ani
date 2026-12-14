@@ -1,0 +1,173 @@
+"""ANI's own situation, read live by the governor (Phil, 2026-12-14 14:11: Gemma must be context aware, and
+"within the context of ANI, it needs to query tools").
+
+Two parts:
+  facts()   a short block of live facts added to every model prompt: what ANI is, where it runs, the date and
+            time, what it can reach, its memory, and which ANI nodes exist on the tailnet.
+  TOOLS     what the model may ASK the governor for. The model never runs anything: a short grammar-limited
+            pass (pick_tool, same shape as governor.model_intent) lets it name ONE tool or "none"; the governor
+            runs that tool, checks the result is usable, and puts the result in the prompt for the real answer.
+            Nothing is parsed out of the model's free text.
+Every tool here is read-only. A tool that fails says so in plain words; it never guesses.
+"""
+import datetime
+import http.client
+import json
+import os
+import socket
+
+NODE = os.environ.get("ANI_NODE", "") or socket.gethostname()
+MODEL_NAME = os.environ.get("ANI_MODEL_NAME", "Gemma 3n E2B from Google")
+TS_SOCKET = os.environ.get("ANI_TS_SOCKET", "/tsrun/tailscaled.sock")
+NODE_PREFIX = "ani-"          # ANI pods join the tailnet as ani-<computer>
+
+
+class _UnixHTTP(http.client.HTTPConnection):
+    def __init__(self, path, timeout=3):
+        super().__init__("local-tailscaled.sock", timeout=timeout)
+        self.path = path
+
+    def connect(self):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self.path)
+        self.sock = s
+
+
+def tailnet_status(sock=TS_SOCKET):
+    """Tailscale's own status, from its LocalAPI in the pod's Tailscale container. None when there is none."""
+    if not os.path.exists(sock):
+        return None
+    try:
+        c = _UnixHTTP(sock)
+        c.request("GET", "/localapi/v0/status", headers={"Host": "local-tailscaled.sock"})
+        r = c.getresponse()
+        return json.loads(r.read()) if r.status == 200 else None
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+
+
+def ani_nodes(status=None, sock=TS_SOCKET):
+    """(this node's tailnet state, [(name, online), ...] of ANI nodes on the tailnet), or (state, None)."""
+    st = status if status is not None else tailnet_status(sock)
+    if st is None:
+        return "not connected (no Tailscale in this pod)", None
+    state = st.get("BackendState") or "unknown"
+    if state != "Running":
+        return "not logged in yet (%s)" % state, None
+    nodes = []
+    me = st.get("Self") or {}
+    if (me.get("HostName") or "").lower().startswith(NODE_PREFIX):
+        nodes.append((me.get("HostName"), True))
+    for p in (st.get("Peer") or {}).values():
+        name = p.get("HostName") or ""
+        if name.lower().startswith(NODE_PREFIX):
+            nodes.append((name, bool(p.get("Online"))))
+    return "connected", sorted(nodes)
+
+
+def tool_time():
+    now = datetime.datetime.now().astimezone()
+    return now.strftime("It is %A %d %B %Y, %H:%M (%Z).")
+
+
+def tool_nodes(sock=TS_SOCKET):
+    state, nodes = ani_nodes(sock=sock)
+    if nodes is None:
+        return "Tailnet: %s. The only ANI node known is this one, %s." % (state, NODE)
+    if not nodes:
+        return "Tailnet: connected. No ANI nodes are on it besides this one, %s." % NODE
+    return "ANI nodes on the tailnet: " + ", ".join(
+        "%s (%s)" % (n, "reachable" if up else "offline") for n, up in nodes) + "."
+
+
+def tool_reach(caps):
+    on = [n for n, (ok, _) in caps.items() if ok]
+    off = [n for n, (ok, _) in caps.items() if not ok]
+    return "Allowed and working now: %s. Off or not working: %s." % (", ".join(on) or "chat only", ", ".join(off) or "none")
+
+
+def tool_memory(mem):
+    if mem.state == "locked":
+        return "Memory exists but cannot be opened right now."
+    facts = len(mem.facts)
+    return "Permanent memory is on, encrypted on this computer, kept across restarts: %d saved fact%s about the person." % (
+        facts, "" if facts == 1 else "s")
+
+
+TOOLS = ("none", "time", "nodes", "reach", "memory", "registry", "config")
+REGISTRY = os.environ.get("ANI_REGISTRY", "/memory/registry.json")
+
+
+def tool_registry(caps, mem, path=None):
+    """Rebuild the registry from live checks, save it, and say it in plain words."""
+    path = path or REGISTRY
+    import registry
+    state, nodes = ani_nodes()
+    try:
+        previous = registry.load(path)[0]
+    except (OSError, ValueError, TypeError):
+        previous = None
+    c, n = registry.build(caps, mem, state, nodes, NODE, previous)
+    try:
+        registry.save(path, c, n)
+    except OSError:
+        pass
+    return registry.describe(c, n)
+
+
+def tool_config(line):
+    """Level 2, on demand: get_tool_config(name) for the tool named in the question."""
+    import registry
+    names = [n for n, _, _ in registry.KNOWN if n in line.lower()] or ["internet"]
+    cfg = registry.config_for(names[0])
+    return "Configuration of the %s tool: %s." % (names[0], "; ".join("%s = %s" % kv for kv in cfg.items()))
+
+
+USE_OF = {"time": "situation", "reach": "situation", "registry": "situation", "nodes": "nodes", "memory": "memory"}
+
+
+def run_tool(name, caps, mem, line=""):
+    """The governor runs the one tool the model asked for. Returns a plain sentence, or '' for none."""
+    if name in USE_OF:
+        import registry
+        if not os.path.exists(REGISTRY):
+            tool_registry(caps, mem, REGISTRY)
+        registry.record_use(REGISTRY, USE_OF[name])
+    try:
+        if name == "time":
+            return tool_time()
+        if name == "nodes":
+            return tool_nodes()
+        if name == "reach":
+            return tool_reach(caps)
+        if name == "memory":
+            return tool_memory(mem)
+        if name == "registry":
+            return tool_registry(caps, mem)
+        if name == "config":
+            return tool_config(line)
+    except Exception as exc:      # a broken tool must say so, never stop the chat
+        return "The %s check did not work just now (%s)." % (name, type(exc).__name__)
+    return ""
+
+
+def tool_list_now(caps, mem, state, nodes):
+    import registry
+    try:
+        previous = registry.load(REGISTRY)[0]
+    except (OSError, ValueError, TypeError):
+        previous = None
+    return registry.tool_list(registry.build(caps, mem, state, nodes, NODE, previous)[0])
+
+
+def facts(caps, mem):
+    """The live situation block for every prompt. Short: the model is small."""
+    state, nodes = ani_nodes()
+    node_line = ("only this one" if not nodes else ", ".join(
+        "%s %s" % (n, "up" if up else "offline") for n, up in nodes))
+    return ("\n\nYour situation right now (live, from the governor): You are ANI, the Agentic Node Interface, running "
+            "locally in the ANI pod on the computer %s. The model under you is %s; it runs here, not in the cloud. "
+            "Only the governor uses the network, never you. You only have the abilities in this list; use one only "
+            "when it is ready. %s Your tools: %s. ANI nodes: %s. %s"
+            % (NODE, MODEL_NAME, tool_time(), tool_list_now(caps, mem, state, nodes), node_line, tool_memory(mem)))

@@ -1,0 +1,6 @@
+meaning = "Run or change things on this computer."
+verify_tool = ""
+
+[config]
+allowed = []
+note = "no tool in this version"

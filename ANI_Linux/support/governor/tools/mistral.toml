@@ -1,0 +1,7 @@
+meaning = "Hand one request to Mistral's free tier."
+verify_tool = ""
+
+[config]
+prefix = "m:"
+limit = "2 per minute (free key)"
+note = "advocate console only, not in the pod yet"
