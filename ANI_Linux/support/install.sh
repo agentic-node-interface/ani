@@ -19,7 +19,8 @@ HELPER="docker.io/library/alpine:3.20"            # only used to download + chec
 GOV_IMAGE="localhost/ani-governor:latest"         # the governor, built here from governor/Containerfile
 VOLUME="${ANI_TEST_VOLUME:-ani-models}"
 MEMORY="${ANI_TEST_MEMORY:-ani-memory}"          # ANI's memory of your chats, encrypted; mounted at /memory in the chat
-KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory: a Podman secret, made by ANI at first start
+KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory, made by ANI at first start; kept in the
+                                                 # desktop keyring (secret-tool), else in Podman's secret store
 DEST="${ANI_TEST_DEST:-$HOME}"                   # where the launcher and icon go (the tests point this elsewhere)
 GOVDIR="$DEST/.local/share/ani/governor"         # the governor's files and run_pod.sh, which the launcher starts
 GOV_FILES="Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh"
@@ -120,6 +121,16 @@ if ! command -v podman >/dev/null 2>&1; then
   fi
 else
   say "Step 1 of 3: Podman, the program that runs ANI, is already installed"
+fi
+
+# secret-tool puts ANI's memory key in the desktop keyring. Without it ANI still works (the key stays in Podman's
+# store), so a failed install of it is only noted in the log.
+if [ "$OS" = "Linux" ] && ! command -v secret-tool >/dev/null 2>&1; then
+  note "installing secret-tool (keyring for ANI's memory key)"
+  if command -v apt-get >/dev/null 2>&1; then sudo apt-get install -y libsecret-tools >> "$LOG" 2>&1
+  elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y libsecret >> "$LOG" 2>&1
+  elif command -v pacman >/dev/null 2>&1; then sudo pacman -S --noconfirm --needed libsecret >> "$LOG" 2>&1
+  fi || note "secret-tool could not be installed; the memory key stays in Podman's store"
 fi
 
 # Rootless Podman needs a subordinate UID/GID range for this user. Debian/Ubuntu/Fedora add one when the user is

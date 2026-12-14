@@ -8,7 +8,7 @@
 # The version file (ANI_UPDATE_URL) is plain "key=value" lines and "file <path> <sha256>" lines, never run as code.
 # Offline, slow or broken source: nothing is said, the current version starts. Any failure before the switch leaves
 # the current version exactly as it was. ANI's memory volume and its key are never touched here: the new pod starts
-# on the same ones.
+# on the same ones. (The new run_pod.sh moves a key from Podman's secret store into the keyring at its first start.)
 # Needs, from the launcher: IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR (GOV_IMAGE optional).
 HERE=$(cd "$(dirname "$0")" && pwd)
 URL=${ANI_UPDATE_URL:-https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/latest.txt}

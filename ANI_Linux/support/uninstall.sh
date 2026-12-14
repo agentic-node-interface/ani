@@ -37,7 +37,7 @@ if command -v podman >/dev/null 2>&1; then
   done
   say "Removing ANI's memory of your chats, and the key that locked it"
   podman volume rm -f "$MEMORY" >/dev/null 2>&1 || true
-  podman secret rm "$KEYNAME" >/dev/null 2>&1 || true
+  podman secret rm "$KEYNAME" >/dev/null 2>&1 || true   # where earlier versions kept the key
   say "Removing the container images"
   podman rmi "$IMAGE" >/dev/null 2>&1 || true
   # The governor, and each version an upgrade built (localhost/ani-governor:<version>).
@@ -48,6 +48,11 @@ if command -v podman >/dev/null 2>&1; then
   podman rmi "$HELPER" >/dev/null 2>&1 || true   # left alone if another container still uses it
 else
   echo "Podman is not installed; nothing to remove inside it."
+fi
+
+# The key itself lives in the desktop keyring (app=ani).
+if command -v secret-tool >/dev/null 2>&1; then
+  timeout 15 secret-tool clear app ani key "$KEYNAME" >/dev/null 2>&1 || true
 fi
 
 say "Removing the launcher, icons and install log"
@@ -81,6 +86,8 @@ fi
 left=""
 [ -e "$HOME/.local/bin/ani-chat" ] && left="$left launcher"
 [ -e "$GOVDIR" ] && left="$left governor-files"
+command -v secret-tool >/dev/null 2>&1 && [ -n "$(timeout 15 secret-tool lookup app ani key "$KEYNAME" 2>/dev/null)" ] &&
+  left="$left keyring-key"
 if command -v podman >/dev/null 2>&1; then
   [ -n "$(podman volume ls -q 2>/dev/null | grep -E '^ani(-[a-z]+)?-models$')" ] && left="$left model"
   podman volume exists "$MEMORY" 2>/dev/null && left="$left memory"

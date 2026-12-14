@@ -9,7 +9,7 @@ PASS=0; FAIL=0
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/home"
 # Fake tools: any call means the installer went past its checks.
-for tool in podman sudo brew apt-get dnf pacman usermod; do
+for tool in podman sudo brew apt-get dnf pacman usermod secret-tool; do
   printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$tool" "$T" > "$T/bin/$tool"; chmod +x "$T/bin/$tool"
 done
 
@@ -107,13 +107,15 @@ cat > "$T/lbin/podman" <<'EOF'
 #!/bin/sh
 echo "podman $*" >> "$S/calls"
 case "$1 $2" in
-  "secret inspect") [ -e "$S/key" ] ;;
-  "secret create") cat > /dev/null; : > "$S/key" ;;
+  "secret inspect") [ -e "$S/key" ] || exit 1; case "$*" in *--showsecret*) cat "$S/key" ;; esac ;;
+  "secret create") cat > "$S/key" ;;
   "secret rm") rm -f "$S/key" ;;
   "volume exists") exit 1 ;;
   "run --rm") case "$*" in *"ls /memory"*) [ -e "$S/mem" ] ;; *age-keygen*) echo KEY ;; esac ;;
   "image exists") exit 0 ;;
   "run -i"|"run -it")
+    for a in "$@"; do case "$a" in *:/run/secrets/ani-memory-key:ro,z)
+      p=${a%%:*}; echo "$p" > "$S/seenpath"; cat "$p" > "$S/seen"; ls -ld "$(dirname "$p")" | cut -c1-10 > "$S/seenmode" ;; esac; done
     if [ -s "$S/rcs" ]; then
       rc=$(head -n 1 "$S/rcs"); sed -i.bak 1d "$S/rcs"
       exit "$rc"; fi; exit 0 ;;
@@ -121,12 +123,25 @@ case "$1 $2" in
 esac
 EOF
 chmod +x "$T/lbin/podman"
+# A stand-in keyring: works only when the file krok exists (so by default there is no keyring, and the real one is
+# never touched); the stored key is the file kr; krbroken makes "store" lose what it is given.
+cat > "$T/lbin/secret-tool" <<'EOF'
+#!/bin/sh
+echo "secret-tool $*" >> "$S/calls"
+[ -e "$S/krok" ] || { echo "no Secret Service" >&2; exit 1; }
+case "$1" in
+  lookup) [ -s "$S/kr" ] && cat "$S/kr" ;;
+  store) if [ -e "$S/krbroken" ]; then cat > /dev/null; else cat > "$S/kr"; fi ;;
+  clear) rm -f "$S/kr" ;;
+esac
+EOF
+chmod +x "$T/lbin/secret-tool"
 launch() {  # launch <key yes|no> <memory yes|no> <chat exit codes...> ; leaves the calls in $S/calls
-  rm -f "$S/calls" "$S/key" "$S/mem" "$S/rcs"
+  rm -f "$S/calls" "$S/key" "$S/mem" "$S/rcs" "$S/seen" "$S/seenpath" "$S/out"
   [ "$1" = yes ] && : > "$S/key"; [ "$2" = yes ] && : > "$S/mem"; shift 2
   for rc in "$@"; do echo "$rc" >> "$S/rcs"; done
   S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf VOLUME=ani-models MEMORY=ani-memory KEYNAME=ani-memory-key \
-    GOVDIR="$HERE/governor" sh "$HERE/launch.sh" </dev/null >/dev/null 2>&1
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/test GOVDIR="$HERE/governor" sh "$HERE/launch.sh" </dev/null >"$S/out" 2>&1
 }
 has() { grep -q -- "$1" "$S/calls"; }
 count() { grep -c -- "$1" "$S/calls"; }
@@ -228,14 +243,52 @@ check "A version with a new chat engine: the engine image is pulled and used" up
 published() { sh "$HERE/governor/upgrade.sh" publish | cmp -s - "$HERE/latest.txt"; }
 check "latest.txt matches this download (sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt)" published
 
+# The memory key in the desktop keyring (task 5927647a) ------------------------------------------------------------
+kr() {  # kr <keyring: ok|broken|none> <keyring key or -> <podman key or -> <memory yes|no>
+  rm -f "$S/krok" "$S/krbroken" "$S/kr"
+  [ "$1" != none ] && : > "$S/krok"; [ "$1" = broken ] && : > "$S/krbroken"
+  k=$2; p=$3; m=$4
+  rm -f "$S/calls" "$S/key" "$S/mem" "$S/rcs" "$S/seen" "$S/seenpath" "$S/out"; [ "$m" = yes ] && : > "$S/mem"
+  [ "$k" != - ] && printf '%s' "$k" > "$S/kr"; [ "$p" != - ] && printf '%s\n' "$p" > "$S/key"
+  S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf VOLUME=ani-models MEMORY=ani-memory KEYNAME=ani-memory-key \
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/test GOVDIR="$HERE/governor" sh "$HERE/launch.sh" </dev/null >"$S/out" 2>&1
+}
+gone() { [ -s "$S/seenpath" ] && [ ! -e "$(cat "$S/seenpath")" ] && [ ! -e "$(dirname "$(cat "$S/seenpath")")" ]; }
+no_env_key() { ! grep "name ani-governor" "$S/calls" | grep -q "KEY\|SECRET-KEY"; }
+kr_first() { kr ok - - no && [ "$(cat "$S/kr")" = KEY ] && ! has "secret create" && ! has "--secret" &&
+  [ "$(cat "$S/seen")" = KEY ] && [ "$(cat "$S/seenmode")" = drwx------ ] && gone && no_env_key; }
+check "Keyring, first run: key made into the keyring, handed over in a private tmpfs file, deleted after the chat" kr_first
+kr_normal() { kr ok K1 - yes && [ "$(cat "$S/seen")" = K1 ] && ! has "age-keygen" && ! has "secret create" && ! has "secret rm" &&
+  [ "$(cat "$S/kr")" = K1 ] && gone && no_env_key; }
+check "Keyring has the key, memory there: the same key is used, nothing made or removed" kr_normal
+kr_migrate() { kr ok - OLDKEY yes && [ "$(cat "$S/kr")" = OLDKEY ] && has "secret rm ani-memory-key" &&
+  [ "$(cat "$S/seen")" = OLDKEY ] && ! has "age-keygen" && ! has "--secret" && gone; }
+check "Upgrade from a Podman secret: the key is copied to the keyring, checked, then removed from Podman" kr_migrate
+kr_migrate_fail() { kr broken - OLDKEY yes && ! has "secret rm" && [ "$(cat "$S/key")" = OLDKEY ] &&
+  has "--secret ani-memory-key,target=ani-memory-key" && ! has "age-keygen"; }
+check "Keyring loses the key on the check: the Podman secret is kept and used, no new key" kr_migrate_fail
+kr_locked() { kr ok - - yes && ! has "age-keygen" && ! has "secret create" && [ ! -s "$S/kr" ] && [ ! -e "$S/seen" ] &&
+  ! has "--secret" && has "name ani-governor"; }
+check "Memory files but no key anywhere: no key is made, the chat still opens" kr_locked
+kr_headless() { kr none - - no && has "secret create ani-memory-key" && grep -q "no keyring" "$S/out" &&
+  has "--secret ani-memory-key,target=ani-memory-key" && [ ! -e "$S/seen" ]; }
+check "No keyring (ssh, no secret-tool): one plain line, the key goes to Podman's store as before" kr_headless
+kr_headless_kept() { kr none - OLDKEY yes && ! has "secret rm" && ! has "secret create" && has "--secret ani-memory-key,target=ani-memory-key"; }
+check "No keyring and a Podman secret: it is used as is, not moved, not removed" kr_headless_kept
+kr_nobus() { rm -f "$S/calls"; : > "$S/krok"; rm -f "$S/kr" "$S/key"; : > "$S/mem"
+  S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf VOLUME=ani-models MEMORY=ani-memory KEYNAME=ani-memory-key \
+    DBUS_SESSION_BUS_ADDRESS= XDG_RUNTIME_DIR=/nonexistent GOVDIR="$HERE/governor" sh "$HERE/launch.sh" </dev/null >/dev/null 2>&1
+  ! has "secret-tool"; }
+check "No session bus: the keyring is not even tried (no waiting)" kr_nobus
+
 uninstall_memory() {
   rm -f "$T/calls"; mkdir -p "$T/home2"
   out=$(HOME="$T/home2" PATH="$T/bin:$PATH" sh "$HERE/uninstall.sh" 2>&1)
   printf '%s' "$out" | grep -q "memory of your chats" && grep -q "podman volume rm -f ani-memory" "$T/calls" &&
     grep -q "podman secret rm ani-memory-key" "$T/calls" && grep -q "podman pod rm -f ani" "$T/calls" &&
-    grep -q "podman rmi localhost/ani-governor:latest" "$T/calls"
+    grep -q "podman rmi localhost/ani-governor:latest" "$T/calls" && grep -q "secret-tool clear app ani key ani-memory-key" "$T/calls"
 }
-check "Uninstall removes the memory volume, the key, any leftover pod and the governor image" uninstall_memory
+check "Uninstall removes the memory volume, the key (keyring and Podman), any leftover pod and the governor image" uninstall_memory
 installer_memory() {
   grep -q 'get_age.sh' "$HERE/install.sh" && grep -q 'AGE_SHA_AMD64="[0-9a-f]\{64\}"' "$HERE/install.sh" &&
   grep -q 'get_age.sh' "$ROOT/ANI_Windows/support/install.ps1" && grep -q 'launch.ps1' "$ROOT/ANI_Windows/support/install.ps1" &&
