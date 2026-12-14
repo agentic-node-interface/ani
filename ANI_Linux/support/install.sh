@@ -5,18 +5,22 @@
 #   sh install.sh            # Gemma 3n E2B (about 3 GB download, needs about 4 GB free RAM)
 #   sh install.sh --small    # Gemma 3 1B instead, for 4 GB boards such as a Raspberry Pi 4 (4 GB)
 #
-# After install, open the chat with Start_ANI, the ANI icon on the desktop, or `ani-chat`. The chat runs with
-# --network none, so it works with the network unplugged. The screen shows a few plain lines; the full detail
-# goes to the install log.
+# After install, open the chat with Start_ANI, the ANI icon on the desktop, or `ani-chat`. The chat runs as one
+# Podman pod with two containers (governor/run_pod.sh): the governor checks every message and keeps the memory,
+# the model answers on the pod's own loopback only. It works with the network unplugged. The screen shows a few
+# plain lines; the full detail goes to the install log.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 IMAGE="ghcr.io/ggml-org/llama.cpp:light-b12921"   # official llama.cpp CLI image, amd64 + arm64
 HELPER="docker.io/library/alpine:3.20"            # only used to download + checksum the model into the volume
+GOV_IMAGE="localhost/ani-governor:latest"         # the governor, built here from governor/Containerfile
 VOLUME="${ANI_TEST_VOLUME:-ani-models}"
 MEMORY="${ANI_TEST_MEMORY:-ani-memory}"          # ANI's memory of your chats, encrypted; mounted at /memory in the chat
 KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory: a Podman secret, made by ANI at first start
 DEST="${ANI_TEST_DEST:-$HOME}"                   # where the launcher and icon go (the tests point this elsewhere)
+GOVDIR="$DEST/.local/share/ani/governor"         # the governor's files and run_pod.sh, which the launcher starts
+GOV_FILES="Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh"
 AGE_VER="v1.4.0"                                 # age (https://age-encryption.org) does the encryption
 AGE_SHA_AMD64="63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
 AGE_SHA_ARM64="2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436"
@@ -153,12 +157,19 @@ say "Step 2 of 3: Getting the chat engine"
 note "pulling $IMAGE and $HELPER"
 podman pull -q "$IMAGE" >> "$LOG" 2>&1 || fail "The chat engine could not be downloaded. Is the internet working?"
 podman pull -q "$HELPER" >> "$LOG" 2>&1 || fail "A helper for the download could not be fetched. Is the internet working?"
+note "governor files into $GOVDIR; building $GOV_IMAGE"
+mkdir -p "$GOVDIR"
+for f in $GOV_FILES; do tr -d '\r' < "$HERE/governor/$f" > "$GOVDIR/$f" || fail "ANI's files could not be put in place."; done
+# Built fresh on every install, so a new version of ANI always gets the new governor.
+podman build -q -t "$GOV_IMAGE" -f "$GOVDIR/Containerfile" "$GOVDIR" >> "$LOG" 2>&1 \
+  || fail "ANI's governor could not be built. Is the internet working?"
 
 say "Step 3 of 3: Getting the AI model, $NAME ($ABOUT, the long part)"
 echo "  Gemma is provided under and subject to the Gemma Terms of Use: https://ai.google.dev/gemma/terms"
 note "model $URL into volume $VOLUME"
 podman volume create "$VOLUME" >/dev/null 2>&1 || true
-# The small programs that run inside the containers are kept in the volume, next to the model.
+# The small programs that run inside the containers are kept in the volume, next to the model. ani_chat.py is the
+# older single-container chat, kept only as a fallback; the launcher starts the governor pod.
 for f in get_model.sh get_age.sh ani_chat.sh ani_chat.py; do
   podman run --rm -i -v "$VOLUME:/models" "$HELPER" sh -c "tr -d '\\r' > /models/$f" < "$HERE/$f" 2>> "$LOG" \
     || fail "ANI's files could not be put in place."
@@ -179,6 +190,7 @@ BIN="$DEST/.local/bin"; mkdir -p "$BIN"
 {
   echo '#!/bin/sh'
   echo "IMAGE='$IMAGE'; FILE='$FILE'; VOLUME='$VOLUME'; MEMORY='$MEMORY'; KEYNAME='$KEYNAME'"
+  echo "GOV_IMAGE='$GOV_IMAGE'; GOVDIR='$GOVDIR'"
   tr -d '\r' < "$HERE/launch.sh"
 } > "$BIN/ani-chat"
 chmod +x "$BIN/ani-chat"
@@ -209,7 +221,8 @@ fi
 say "Checking that ANI answers with the network switched off"
 note "self-test"
 if podman run --rm --network none -v "$VOLUME:/models:ro" "$IMAGE" -m "/models/$FILE" -c 2048 \
-  -p "Reply with the single word: ready" -st -n 8 --temp 0 >> "$LOG" 2>&1; then
+  -p "Reply with the single word: ready" -st -n 8 --temp 0 >> "$LOG" 2>&1 &&
+  podman run --rm --network none --entrypoint python3 "$GOV_IMAGE" -c "import governor" >> "$LOG" 2>&1; then
   say "Ready. ANI is installed."
 else
   fail "ANI was installed, but its first test answer did not come back."

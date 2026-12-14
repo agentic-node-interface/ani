@@ -3,7 +3,7 @@
 # Normally started by Uninstall_ANI in the folder above. By hand:
 #
 #   sh uninstall.sh           # removes the chat launcher, desktop icon, AI model, ANI's memory and its key,
-#                             # the install log and the container images
+#                             # the install log, the governor's files, any leftover ANI pod and the container images
 #   sh uninstall.sh --purge   # also removes Podman itself (and, on macOS, its VM)
 #
 # Safe to run more than once.
@@ -11,6 +11,10 @@ set -u
 
 IMAGE="ghcr.io/ggml-org/llama.cpp:light-b12921"
 HELPER="docker.io/library/alpine:3.20"
+GOV_IMAGE="localhost/ani-governor:latest"
+GOV_BASE="docker.io/library/python:3.12-alpine"   # what the governor image is built on
+POD="ani"
+GOVDIR="$HOME/.local/share/ani/governor"
 VOLUME="ani-models"
 MEMORY="ani-memory"
 KEYNAME="ani-memory-key"
@@ -21,8 +25,11 @@ say() { printf '\n%s\n' "$*"; }
 if command -v podman >/dev/null 2>&1; then
   [ "$OS" = "Darwin" ] && podman machine start >/dev/null 2>&1
   say "Stopping any running chat"
-  ids=$(podman ps -aq --filter "ancestor=$IMAGE" 2>/dev/null)
-  [ -n "$ids" ] && podman rm -f $ids >/dev/null 2>&1
+  podman pod rm -f "$POD" >/dev/null 2>&1 || true
+  for i in "$IMAGE" "$GOV_IMAGE"; do
+    ids=$(podman ps -aq --filter "ancestor=$i" 2>/dev/null)
+    [ -n "$ids" ] && podman rm -f $ids >/dev/null 2>&1
+  done
   say "Removing the AI model"
   # Earlier versions used a longer volume name (ani-<word>-models); remove that too.
   for v in "$VOLUME" $(podman volume ls -q 2>/dev/null | grep -E '^ani-[a-z]+-models$'); do
@@ -33,6 +40,8 @@ if command -v podman >/dev/null 2>&1; then
   podman secret rm "$KEYNAME" >/dev/null 2>&1 || true
   say "Removing the container images"
   podman rmi "$IMAGE" >/dev/null 2>&1 || true
+  podman rmi "$GOV_IMAGE" >/dev/null 2>&1 || true
+  podman rmi "$GOV_BASE" >/dev/null 2>&1 || true   # left alone if another container still uses it
   podman rmi "$HELPER" >/dev/null 2>&1 || true   # left alone if another container still uses it
 else
   echo "Podman is not installed; nothing to remove inside it."
@@ -46,6 +55,10 @@ rm -f "$HOME/.local/bin/ani-chat" \
       "$HOME/Desktop/ani-chat.desktop" \
       "$HOME/Desktop/ANI_Chat.command" \
       "$HOME/Desktop/ANI Chat.command"   # name used by earlier versions
+for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh; do
+  rm -f "$GOVDIR/$f"
+done
+rmdir "$GOVDIR" "$HOME/.local/share/ani" 2>/dev/null
 
 if [ "$PURGE" = 1 ] && command -v podman >/dev/null 2>&1; then
   say "Removing Podman (--purge)"
@@ -62,11 +75,14 @@ fi
 # Report what is left, so "deleted" is checkable.
 left=""
 [ -e "$HOME/.local/bin/ani-chat" ] && left="$left launcher"
+[ -e "$GOVDIR" ] && left="$left governor-files"
 if command -v podman >/dev/null 2>&1; then
   [ -n "$(podman volume ls -q 2>/dev/null | grep -E '^ani(-[a-z]+)?-models$')" ] && left="$left model"
   podman volume exists "$MEMORY" 2>/dev/null && left="$left memory"
   podman secret inspect "$KEYNAME" >/dev/null 2>&1 && left="$left key"
   podman image exists "$IMAGE" 2>/dev/null && left="$left image"
+  podman image exists "$GOV_IMAGE" 2>/dev/null && left="$left governor-image"
+  podman pod exists "$POD" 2>/dev/null && left="$left pod"
 fi
 if [ -z "$left" ]; then say "Done. ANI is removed."
 else say "Some parts could not be removed:$left"; exit 1

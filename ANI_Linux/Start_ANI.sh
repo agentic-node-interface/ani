@@ -9,6 +9,8 @@ ONLY=0; for a in "$@"; do [ "$a" = "--install-only" ] && ONLY=1; done
 installed() {
   [ -x "$HOME/.local/bin/ani-chat" ] && command -v podman >/dev/null 2>&1 || return 1
   grep -q "KEYNAME=" "$HOME/.local/bin/ani-chat" || return 1   # a launcher from before ANI had a memory: install again
+  # A launcher from before the governor pod: install again (the model and memory are kept, nothing is downloaded twice).
+  [ "$(uname -s)" = "Linux" ] && { grep -q "GOVDIR=" "$HOME/.local/bin/ani-chat" || return 1; }
   [ "$(uname -s)" = "Darwin" ] && podman machine start >/dev/null 2>&1
   podman volume exists ani-models 2>/dev/null
 }
