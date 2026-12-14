@@ -47,6 +47,82 @@ def tailnet_status(sock=TS_SOCKET):
         return None
 
 
+def request_login(sock=TS_SOCKET):
+    """Ask Tailscale for a fresh login link (no key needed). True when the request was taken."""
+    try:
+        c = _UnixHTTP(sock, timeout=10)
+        c.request("POST", "/localapi/v0/login-interactive",
+                  headers={"Host": "local-tailscaled.sock", "Sec-Tailscale": "localapi", "Content-Length": "0"})
+        return c.getresponse().status in (200, 204)
+    except (OSError, http.client.HTTPException):
+        return False
+
+
+def login_url(status=None, sock=TS_SOCKET, ask=True):
+    """Tailscale's login link when this ANI is not signed in yet ('' when signed in, or no Tailscale).
+    ANI joins the person's own tailnet by itself (Phil, 2026-12-14): no hand-made key, the person opens this
+    link once and signs in to their own Tailscale account; the login is kept, so it is asked only once.
+    With no link yet, ANI asks Tailscale for one and reads the status again."""
+    st = status if status is not None else tailnet_status(sock)
+    if not st or st.get("BackendState") == "Running":
+        return ""
+    url = st.get("AuthURL") or ""
+    if not url and ask and st.get("BackendState") in ("NeedsLogin", "NoState", "Stopped") and request_login(sock):
+        import time
+        for _ in range(10):
+            time.sleep(0.5)
+            url = (tailnet_status(sock) or {}).get("AuthURL") or ""
+            if url:
+                break
+    return url
+
+
+def login_line(url):
+    return "To link this ANI to your other ANI computers, open: %s" % url if url else ""
+
+
+def link(sock=TS_SOCKET):
+    """The one tailscale-link action, shared by the model's `tailscale` tool, the API (POST /v1/tailscale/link) and
+    the installer (`python3 situation.py link`). Signs this ANI in to Tailscale with no key: returns a dict with
+    signed_in, login_url and one plain sentence for the person."""
+    st = tailnet_status(sock)
+    if st is None:
+        return {"present": False, "signed_in": False, "login_url": None,
+                "message": "Tailscale is not part of this ANI right now, so I can't link to other computers."}
+    if st.get("BackendState") == "Running":
+        state, nodes = ani_nodes(status=st)
+        others = [n for n, _ in nodes or [] if n.lower() != (NODE_PREFIX + NODE).lower()]
+        up = sum(1 for n, u in nodes or [] if u and n in others)
+        return {"present": True, "signed_in": True, "login_url": None,
+                "message": "Already linked: I'm signed in to Tailscale. %d other ANI computer%s, %d up right now."
+                           % (len(others), "" if len(others) == 1 else "s", up)}
+    url = login_url(status=st, sock=sock)
+    return {"present": True, "signed_in": False, "login_url": url or None,
+            "message": login_line(url) + " Sign in there with your own Tailscale account; I only ask once." if url
+            else "I asked Tailscale for a login link but it has not given one yet. Try again in a minute."}
+
+
+LAST_LINK = {}
+
+
+def tool_tailscale():
+    """The model's tailscale tool: already linked, or a login link (the console also shows it as a QR code)."""
+    r = link()
+    LAST_LINK.clear()
+    LAST_LINK.update(r)
+    return r["message"]
+
+
+def qr_text(url):
+    """The link as a terminal QR code (qrencode in the governor image), or '' when it cannot be drawn."""
+    import subprocess
+    try:
+        return subprocess.run(["qrencode", "-t", "UTF8", "-m", "1", url], capture_output=True, text=True,
+                              timeout=5).stdout.rstrip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def ani_nodes(status=None, sock=TS_SOCKET):
     """(this node's tailnet state, [(name, online), ...] of ANI nodes on the tailnet), or (state, None)."""
     st = status if status is not None else tailnet_status(sock)
@@ -54,6 +130,9 @@ def ani_nodes(status=None, sock=TS_SOCKET):
         return "not connected (no Tailscale in this pod)", None
     state = st.get("BackendState") or "unknown"
     if state != "Running":
+        url = st.get("AuthURL") or ""
+        if state == "NeedsLogin" or url:
+            return ("needs login: %s" % url) if url else "needs login (no link yet)", None
         return "not logged in yet (%s)" % state, None
     nodes = []
     me = st.get("Self") or {}
@@ -73,6 +152,10 @@ def tool_time():
 
 def tool_nodes(sock=TS_SOCKET):
     state, nodes = ani_nodes(sock=sock)
+    if nodes is None and state.startswith("needs login"):
+        url = state.split(": ", 1)[1] if ": " in state else ""
+        return ("I'm the only ANI node right now: %s. I'm not signed in to Tailscale yet, so I can't see any others. %s"
+                % (NODE, login_line(url) or "Tailscale has not given a login link yet.")).strip()
     if nodes is None:
         return "I'm the only ANI node right now: %s. The tailnet is %s, so I can't see any others." % (NODE, state)
     if not nodes:
@@ -95,7 +178,7 @@ def tool_memory(mem):
         facts, "" if facts == 1 else "s")
 
 
-TOOLS = ("none", "time", "nodes", "reach", "memory", "registry", "config", "web_search")
+TOOLS = ("none", "time", "nodes", "reach", "memory", "registry", "config", "web_search", "tailscale")
 SEARCH_URL = os.environ.get("ANI_SEARCH_URL", "http://127.0.0.1:8888")
 BUILDER = os.environ.get("ANI_BUILDER", "Phil")
 
@@ -151,7 +234,7 @@ def tool_config(line):
     return "Configuration of the %s tool: %s." % (names[0], "; ".join("%s = %s" % kv for kv in cfg.items()))
 
 
-USE_OF = {"web_search": "web_search", "time": "situation", "reach": "situation", "registry": "situation", "nodes": "nodes", "memory": "memory"}
+USE_OF = {"tailscale": "tailscale", "web_search": "web_search", "time": "situation", "reach": "situation", "registry": "situation", "nodes": "nodes", "memory": "memory"}
 
 
 def run_tool(name, caps, mem, line=""):
@@ -176,6 +259,8 @@ def run_tool(name, caps, mem, line=""):
             return tool_config(line)
         if name == "web_search":
             return web_search(line) if search_ready() else "Web search is not working right now."
+        if name == "tailscale":
+            return tool_tailscale()
     except Exception as exc:      # a broken tool must say so, never stop the chat
         return "The %s check did not work just now (%s)." % (name, type(exc).__name__)
     return ""
@@ -200,3 +285,15 @@ def facts(caps, mem):
             "Only the governor uses the network, never you. You only have the abilities in this list; use one only "
             "when it is ready. %s Your tools: %s. ANI nodes: %s. %s"
             % (NODE, MODEL_NAME, tool_time(), tool_list_now(caps, mem, state, nodes), node_line, tool_memory(mem)))
+
+
+if __name__ == "__main__":
+    # For the installer: `python3 situation.py link` prints the login link (or "Already linked") and exits 0 when
+    # signed in, 2 while a sign-in is still needed, 1 when there is no Tailscale. Same code path as the tool.
+    import sys
+    if sys.argv[1:2] == ["link"]:
+        r = link()
+        print(r["message"])
+        sys.exit(0 if r["signed_in"] else (2 if r["present"] else 1))
+    print("usage: situation.py link")
+    sys.exit(64)

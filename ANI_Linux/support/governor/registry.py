@@ -84,7 +84,23 @@ def tool_file(name):
     cfg = dict(d.get("config", {}))
     if name == "internet":
         cfg["current_link"] = os.environ.get("ANI_LINK", "unknown")
+    if name == "tailscale":
+        cfg.update(tailscale_live())
     return d.get("meaning", ""), cfg
+
+
+def tailscale_live():
+    """The tailscale tool's live part, read from the pod's Tailscale socket at every call (never from a saved
+    record): signed in or not, and the login link while not (Phil, 2026-12-14: ANI joins by itself, no key)."""
+    import situation
+    st = situation.tailnet_status()
+    if st is None:
+        return {"signed_in": False, "login": "no Tailscale in this pod"}
+    if st.get("BackendState") == "Running":
+        me = st.get("Self") or {}
+        return {"signed_in": True, "login": "signed in", "tailnet_name": me.get("DNSName", "").rstrip(".")}
+    url = situation.login_url(status=st)
+    return {"signed_in": False, "login": "needs login", "login_url": url or "not given yet"}
 
 
 def now():
@@ -99,7 +115,10 @@ def config_for(name, path=None):
     try:
         for c in load(path or REGISTRY_FILE)[0]:
             if c.name == name and c.config:
-                return dict(c.config)
+                cfg = dict(c.config)
+                if name == "tailscale":
+                    cfg.update(tailscale_live())
+                return cfg
     except (OSError, ValueError, TypeError):
         pass
     return tool_file(name)[1]

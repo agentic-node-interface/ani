@@ -6,7 +6,8 @@
 #   POD, GOV_IMAGE, IMAGE, FILE, VOLUME, MEMORY, KEYNAME
 #   ANI_PERMISSIONS="internet=off"   test switch only: overrides the person's settings file
 #   ANI_NETWORK=none                 test switch only: start the pod with no network ("network down")
-#   ANI_TAILSCALE=1                  add the Tailscale container (links ANI nodes); TS_AUTHKEY logs it in
+#   ANI_TAILSCALE=1                  add the Tailscale container (links ANI nodes); signs in by a login link ANI
+#                                    shows (no key); ANI_TS_AUTHKEY is an optional override for headless installs
 # The pod is on the network by default, on purpose (Phil, 2026-12-13); the model still listens only inside the pod.
 #
 # ANI's memory key lives in the desktop keyring (Secret Service, through secret-tool), under app=ani key=$KEYNAME.
@@ -120,11 +121,6 @@ while :; do
   fi
   # Test runs only: ANI_CAPTURE_DIR=<host folder> writes training rows (capture.py) to <folder>/exchanges.jsonl.
   CAPMOUNT=""; [ -n "${ANI_CAPTURE_DIR:-}" ] && CAPMOUNT="-v $ANI_CAPTURE_DIR:/capture:z -e ANI_CAPTURE=/capture/exchanges.jsonl"
-  if [ "${ANI_API:-1}" = 1 ]; then
-    # The ANI API (api.py, docs in API.md): same governor image, its own process, port 8790 in the pod.
-    podman run -d --pod "$POD" --name "$POD-api" -e "TZ=$ZONE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=${ANI_PERMISSIONS:-}" \
-      -v "$MEMORY:/memory:ro" $SECRET $MOUNT $CAPMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
-  fi
   TSMOUNT=""
   if [ -n "${ANI_TAILSCALE:-}" ]; then
     # The governor reads Tailscale's status (which ANI nodes are up) through its socket, shared in a pod volume.
@@ -132,14 +128,21 @@ while :; do
     # Tailscale links ANI nodes (Phil, 2026-12-14). A third container in the pod joins the tailnet as
     # ani-<this computer>. Safe default until Phil decides who may reach it: userspace mode (no changes to
     # the host's network), nothing served or advertised, no routes accepted, so the tailnet sees the node
-    # but can reach nothing in the pod. Login state stays in its own volume. TS_AUTHKEY, if set, logs in
-    # without a browser; without it the log shows a login link (podman logs $POD-tailscale).
+    # but can reach nothing in the pod. Login state stays in its own volume, so it signs in only once.
+    # No key needed (Phil, 2026-12-14: ANI joins by itself): ANI shows Tailscale's login link in the chat, in
+    # the tailscale tool and at GET /v1/tailscale; the person opens it and signs in to their own Tailscale.
+    # ANI_TS_AUTHKEY (or TS_AUTHKEY) is an optional override for installs with nobody to click the link.
     podman run -d --pod "$POD" --name "$POD-tailscale" -v "${TS_VOLUME:-ani-tailscale}:/var/lib/tailscale" \
       -v "${TS_RUN_VOLUME:-ani-tsrun}:/tsrun" -e TS_SOCKET=/tsrun/tailscaled.sock \
       -e TS_USERSPACE=true -e TS_STATE_DIR=/var/lib/tailscale -e TS_ACCEPT_DNS=false \
-      -e "TS_HOSTNAME=${TS_HOSTNAME:-ani-$(hostname -s)}" -e "TS_AUTHKEY=${TS_AUTHKEY:-}" \
+      -e "TS_HOSTNAME=${TS_HOSTNAME:-ani-$(hostname -s)}" -e "TS_AUTHKEY=${ANI_TS_AUTHKEY:-${TS_AUTHKEY:-}}" \
       -e "TS_EXTRA_ARGS=--accept-routes=false --shields-up" \
       "${TS_IMAGE:-docker.io/tailscale/tailscale:stable}" >/dev/null || echo "Note: Tailscale did not start; ANI runs without it."
+  fi
+  if [ "${ANI_API:-1}" = 1 ]; then
+    # The ANI API (api.py, docs in API.md): same governor image, its own process, port 8790 in the pod.
+    podman run -d --pod "$POD" --name "$POD-api" -e "TZ=$ZONE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=${ANI_PERMISSIONS:-}" \
+      -v "$MEMORY:/memory:ro" $SECRET $MOUNT $CAPMOUNT $TSMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
   fi
   permissions; SNAP=$(cat "$CONF" 2>/dev/null)
   eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \

@@ -16,12 +16,26 @@ The communications channel for reaching your own ANI from your own devices. Plai
 | GET | `/v1/tools` | `{"tools": [{"name", "state", "meaning"}, ...]}`: the tool index |
 | GET | `/v1/tools/<name>` | the full record of one tool, including its `config` |
 | GET | `/v1/nodes` | `{"nodes": [{"name", "tailnet_name", "has_ani_pod", "reachable", "last_seen"}, ...]}` |
+| GET | `/v1/tailscale` | parked (Tailscale is off in v1): `{"present", "signed_in", "state", "login_url", "message", "ani_nodes"}` |
+| POST | `/v1/tailscale/link` | parked: the same keyless link step as the model's `tailscale` tool; returns the login link or "Already linked" |
 | POST | `/v1/ask` | body `{"text": "your question"}`, returns `{"answer": "...", "tool": "<tool used or null>"}` |
 
 Tool states: 1 not there, 2 there but off, 3 on but not working now, 4 ready (tested just now), 5 ready and used before.
 
 Questions go through the same checks and tools as the chat window. In version 1 the API reads ANI's memory but does
 not add to it.
+
+## Opening the console
+
+On trailblazer: `sh ~/ani-governor-v1/ANI_Linux/support/governor/ani_console.sh` starts the pod and opens the chat;
+`/exit` closes it and stops the pod.
+
+## Linking ANI computers
+
+v1 (Phil, 2026-12-14 17:55): ANI computers find each other by local discovery on the same home network (mDNS),
+no Tailscale, no server, no clicks; not built yet. Linking over the internet comes in a later version. The keyless
+Tailscale login link (with a QR code in the console) is parked behind `ANI_TAILSCALE=1`, off by default.
+Installer hook for linking: TODO, later.
 
 ## Example
 

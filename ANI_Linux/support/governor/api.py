@@ -43,6 +43,16 @@ def tools_now():
     return caps, ns
 
 
+def tailscale_now():
+    """Tailscale as this ANI sees it, read live from the pod's Tailscale socket."""
+    st = situation.tailnet_status()
+    state, nodes = situation.ani_nodes(status=st)
+    url = situation.login_url(status=st) if st is not None else ""
+    return {"present": st is not None, "signed_in": bool(st) and st.get("BackendState") == "Running",
+            "state": state, "login_url": url or None, "message": situation.login_line(url) or None,
+            "ani_nodes": [{"name": n, "online": up} for n, up in nodes or []]}
+
+
 def ask(text):
     """One question through the same gate and tools as the chat window. Returns (answer, tool used or None)."""
     gov = _Gov.get()
@@ -93,11 +103,18 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/v1/nodes":
                 _, ns = tools_now()
                 return self.send(200, {"nodes": [registry.dataclasses.asdict(n) for n in ns]})
+            if self.path == "/v1/tailscale":
+                return self.send(200, tailscale_now())
             return self.send(404, {"error": "unknown path"})
         except Exception as exc:            # one bad request never stops the API
             return self.send(500, {"error": type(exc).__name__})
 
     def do_POST(self):
+        if self.path == "/v1/tailscale/link":
+            try:
+                return self.send(200, situation.link())       # same code path as the model's tailscale tool
+            except Exception as exc:
+                return self.send(500, {"error": type(exc).__name__})
         if self.path != "/v1/ask":
             return self.send(404, {"error": "unknown path"})
         try:

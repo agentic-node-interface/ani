@@ -102,7 +102,7 @@ def pick_tool(text):
         {"role": "system", "content": "Decide if answering needs one live fact from ANI's governor. Answer with one "
          "word. time = the date or time now. nodes = which ANI nodes or computers exist or are up. reach = what ANI "
          "can reach or do right now (internet, files). memory = what ANI remembers or whether it has memory. "
-         "registry = the full list of ANI's abilities and nodes. config = the settings of one tool. none = nothing live is needed."},
+         "registry = the full list of ANI's abilities and nodes. config = the settings of one tool. tailscale = link or connect this ANI to the person's other computers, set up or sign in to Tailscale. none = nothing live is needed."},
         {"role": "user", "content": text}],
         "temperature": 0, "max_tokens": 4, "grammar": grammar, "stream": False}
     LAST_PICK["messages"], LAST_PICK["pick"] = body["messages"], "none"
@@ -189,6 +189,9 @@ class Governor:
         if name == "web_search":
             return ("\n\nThe governor searched the web just now for this question. Results: %s Answer from these "
                     "results only, in two or three sentences, and end with the sources as their web addresses." % result)
+        if name == "tailscale":
+            return ("\n\nThe governor ran the Tailscale link step just now. Result: %s Tell the person this result in "
+                    "one or two sentences. If it has a web address, repeat it exactly, in full." % result)
         return "\n\nResult of the %s check, run by the governor just now: %s Answer from this." % (name, result)
 
     def gate(self, line, say=print, classify_unclear=model_intent):
@@ -203,6 +206,10 @@ class Governor:
         if lang == "en" and CONFIG_Q.search(line):
             self.forced = "config"                          # answered from the tool's own file, never "upgrade"
             log("gate config lang=en -> model")
+            return None, lang
+        if lang == "en" and TAILSCALE_Q.search(line):
+            self.forced = "tailscale"                       # sign in by login link, no key
+            log("gate tailscale lang=en -> model")
             return None, lang
         if lang == "en" and SEARCH_Q.search(line) and situation.search_ready():
             self.forced = "web_search"                      # search first, no "let me check" preamble
@@ -226,6 +233,10 @@ ASKS_ABILITY = re.compile(r"^\s*(can|could|are|do|does|is)\s+(you|ani)\b.*\b(con
 
 
 CONFIG_Q = re.compile(r"\b(config|configuration|settings?)\b", re.I)
+# "Link me to my other computers", "set up Tailscale": run the tailscale-link action (Phil, 2026-12-14).
+TAILSCALE_Q = re.compile(r"\b(set ?up|sign in to|log ?in to|connect|join|turn on|start|enable)\b.*\btailscale\b|"
+                         r"\btailscale\b.*\b(set ?up|sign in|log ?in|connect|link|join)\b|"
+                         r"\b(link|connect)\b.*\b(my )?(other )?(ani )?(computers|machines|devices|nodes)\b", re.I)
 SEARCH_Q = re.compile(r"\b(search|find|look up|latest|news|current events?)\b", re.I)
 CREATOR_Q = re.compile(r"\bwho (made|created|built|wrote|developed|trained) you\b|\bwho is your (maker|creator)\b", re.I)
 NODES_Q = re.compile(r"\b(which|what|how many|list)\b.*\b(ani )?nodes?\b", re.I)
@@ -292,6 +303,17 @@ def show_memory(mem, arg):
     print("Type /memory and a day, such as /memory %s, to see it." % (days[-1] if days else memory.stamp()[:10]))
 
 
+def show_link(url, line=True):
+    """The Tailscale login link as a QR code in the console, so a phone can scan it (Phil, 2026-12-14)."""
+    if not url:
+        return
+    if line:
+        print("\n" + situation.login_line(url))
+    q = situation.qr_text(url)
+    if q:
+        print("Or scan this with your phone:\n" + q)
+
+
 def chat(gov):
     mem, history = gov.mem, []
     if mem.state == "first" and mem.on and not mem.can_save:
@@ -302,6 +324,13 @@ def chat(gov):
     elif mem.state == "known":
         name = mem.name()
         print("\nHi %s, good to see you again." % name if name else "\nHi, good to see you again.")
+    try:                    # Tailscale on but not signed in yet: show its login link and QR once per start
+        url = situation.login_url()
+        if url:
+            print("\n" + situation.login_line(url))
+            show_link(url, line=False)
+    except Exception:
+        pass
     while True:
         try:
             line = input("\n> ").strip()
@@ -348,6 +377,8 @@ def chat(gov):
                 tool = getattr(gov, "last_tool", (None, ""))
                 capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0],
                             tool[1], answer, False, situation.NODE, LAST_PICK["messages"], LAST_PICK["pick"])
+                if tool[0] == "tailscale":
+                    show_link(situation.LAST_LINK.get("login_url"))
             except KeyboardInterrupt:
                 print()
                 continue

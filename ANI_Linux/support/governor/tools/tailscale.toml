@@ -2,6 +2,7 @@ meaning = "Join the tailnet so ANI nodes can find each other."
 verify_tool = "situation.tailnet_status"
 
 [config]
+join = "by itself: login link, the person signs in to their own Tailscale once; no hand-made key (ANI_TS_AUTHKEY optional, headless installs)"
 hostname = "ani-<computer>"
 mode = "userspace"
 serves = "nothing yet"
