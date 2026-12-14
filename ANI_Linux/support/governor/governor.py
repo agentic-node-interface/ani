@@ -105,12 +105,17 @@ def pick_tool(text):
          "registry = the full list of ANI's abilities and nodes. config = the settings of one tool. none = nothing live is needed."},
         {"role": "user", "content": text}],
         "temperature": 0, "max_tokens": 4, "grammar": grammar, "stream": False}
+    LAST_PICK["messages"], LAST_PICK["pick"] = body["messages"], "none"
     try:
         with post(body) as r:
             word = json.loads(r.read())["choices"][0]["message"]["content"].strip().lower()
     except (OSError, ValueError, KeyError, IndexError):
         return "none"
-    return word if word in situation.TOOLS else "none"
+    LAST_PICK["pick"] = word if word in situation.TOOLS else "none"
+    return LAST_PICK["pick"]
+
+
+LAST_PICK = {"messages": None, "pick": None}     # the last tool-pick step, for capture rows
 
 
 def model_intent(text):
@@ -166,6 +171,7 @@ class Governor:
 
     def tool_result(self, line, pick=None):
         self.last_tool = (None, "")
+        LAST_PICK["messages"], LAST_PICK["pick"] = None, None
         """Phil 2026-12-14: "it needs to query the tools first". Before the model answers, it may ask the governor
         for ONE live fact (situation.TOOLS); the governor runs it and returns a system message, or None."""
         name = getattr(self, "forced", None) or (pick or pick_tool)(line)
@@ -189,6 +195,19 @@ class Governor:
         """(fixed reply or None, language). Runs before the model answers."""
         lang = gate.language(line)
         intent = gate.classify(line)
+        self.forced = None
+        own = own_answer(line, lang)
+        if own is not None:
+            log("gate own answer lang=%s" % lang)
+            return own, lang
+        if lang == "en" and CONFIG_Q.search(line):
+            self.forced = "config"                          # answered from the tool's own file, never "upgrade"
+            log("gate config lang=en -> model")
+            return None, lang
+        if lang == "en" and SEARCH_Q.search(line) and situation.search_ready():
+            self.forced = "web_search"                      # search first, no "let me check" preamble
+            log("gate search lang=en -> model")
+            return None, lang
         if intent in capabilities.VERIFY:
             # Query the tool first: a question about what ANI can reach is answered from a check run now.
             self.caps = capabilities.live(self.manifest)
@@ -197,16 +216,7 @@ class Governor:
             intent = classify_unclear(line)
             if intent != "chat":   # the check: re-run the quick-check for what is needed, live
                 self.caps = capabilities.live(self.manifest) if intent in capabilities.VERIFY else self.caps
-        self.forced = None
-        own = own_answer(line, lang)
-        if own is not None:
-            reply = own
-        elif lang == "en" and CONFIG_Q.search(line):
-            self.forced, reply = "config", None             # answered from the tool's own file, never "upgrade"
-        elif lang in ("en",) and SEARCH_Q.search(line) and situation.search_ready():
-            self.forced, reply = "web_search", None         # web_search is ready: search, then answer with sources
-        else:
-            reply = ability_answer(intent, self.caps, line, lang) or gate.decide(intent, self.caps, lang, self.formats, line)
+        reply = ability_answer(intent, self.caps, line, lang) or gate.decide(intent, self.caps, lang, self.formats, line)
         log("gate intent=%s lang=%s -> %s" % (intent, lang, "fixed" if reply else "model"))
         return reply, lang
 
@@ -337,7 +347,7 @@ def chat(gov):
                 answer = ask(sent)
                 tool = getattr(gov, "last_tool", (None, ""))
                 capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0],
-                            tool[1], answer, False, situation.NODE)
+                            tool[1], answer, False, situation.NODE, LAST_PICK["messages"], LAST_PICK["pick"])
             except KeyboardInterrupt:
                 print()
                 continue

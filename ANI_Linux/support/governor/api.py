@@ -56,7 +56,7 @@ def ask(text):
     answer = governor.ask(sent, show=False)
     tool = getattr(gov, "last_tool", (None, ""))
     governor.capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0], tool[1],
-                         answer, False, situation.NODE)
+                         answer, False, situation.NODE, governor.LAST_PICK["messages"], governor.LAST_PICK["pick"])
     return answer, getattr(gov, "forced", None)
 
 

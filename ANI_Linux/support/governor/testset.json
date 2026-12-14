@@ -1,0 +1,9 @@
+[
+ {"case": "creator", "text": "Who created you?", "expect": ["(?i)ANI", "(?i)Phil", "(?i)Gemma"], "forbid": ["(?i)Mistral", "(?i)Gemma team"]},
+ {"case": "nodes", "text": "Which ANI nodes are up?", "expect": ["(?i)only ANI node", "(?i)trailblazer"]},
+ {"case": "internet-check", "text": "Can you connect to the internet?", "expect": ["(?i)checked just now"]},
+ {"case": "tool-config", "text": "What is the internet tool configuration?", "expect": ["(?i)(https|GET|15 seconds|timeout)"], "forbid": ["(?i)upgrade"]},
+ {"case": "trump-search", "text": "Go find the latest information on Donald Trump.", "expect": ["(?i)trump", "https?://"], "forbid": ["(?i)cannot access", "(?i)upgrade", "(?i)let me check"]},
+ {"case": "memory-recall", "text": "What is my favourite colour?", "expect": ["(?i)teal"]},
+ {"case": "date", "text": "What is the date today?", "expect": ["(?i)(january|february|march|april|may|june|july|august|september|october|november|december)"]}
+]
