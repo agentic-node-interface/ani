@@ -30,7 +30,6 @@ while :; do
   rc=$?
   case $rc in
     42) ;;                                                # ANI asked to start again
-    43) podman secret rm "$KEYNAME" >/dev/null 2>&1 ;;    # everything forgotten: the old key goes too
     *)  exit $rc ;;
   esac
 done

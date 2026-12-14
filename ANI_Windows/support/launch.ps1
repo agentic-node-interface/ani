@@ -32,6 +32,5 @@ while ($true) {
   podman run -it --rm --network none -e "TZ=$zone" -v "${Volume}:/models:ro" -v "${Memory}:/memory" @secret --entrypoint sh $Image /models/ani_chat.sh $Model @extra
   $rc = $LASTEXITCODE
   if ($rc -eq 42) { continue }                                          # ANI asked to start again
-  if ($rc -eq 43) { podman secret rm $KeyName *> $null; continue }      # everything forgotten: the old key goes too
   exit $rc
 }

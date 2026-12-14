@@ -104,7 +104,6 @@ case "$1 $2" in
   "run -i"|"run -it")
     if [ -s "$S/rcs" ]; then
       rc=$(head -n 1 "$S/rcs"); sed -i.bak 1d "$S/rcs"
-      [ "$rc" = 43 ] && rm -f "$S/mem"   # the real chat erases the memory files before it exits with 43
       exit "$rc"; fi; exit 0 ;;
   *) exit 0 ;;
 esac
@@ -126,8 +125,8 @@ key_lost() { launch no yes && ! has "secret create" && ! has "age-keygen" && ! h
 check "Memory files but no key: no new key is made, the chat still opens" key_lost
 normal() { launch yes yes && ! has "secret create" && ! has "secret rm" && has "--secret ani-memory-key,target=ani-memory-key" && [ "$(count ani_chat.sh)" = 1 ]; }
 check "Key and memory both there: nothing is made or removed, one chat" normal
-forgot() { launch yes yes 43 && has "secret rm ani-memory-key" && has "secret create ani-memory-key" && [ "$(count ani_chat.sh)" = 2 ]; }
-check "Forget everything (chat exit 43): the old key is removed, a new one made, the chat opens again" forgot
+no_wipe() { launch yes yes 43; [ $? = 43 ] && ! has "secret rm" && [ "$(count ani_chat.sh)" = 1 ]; }
+check "Exit 43 is not special any more (no wipe, task c03b3ea8): the key stays, the code is passed on" no_wipe
 again() { launch yes no 42 && ! has "secret rm" && [ "$(count ani_chat.sh)" = 2 ]; }
 check "Start again (chat exit 42): the chat opens again, the key stays" again
 passes_exit() { launch yes yes 7; [ $? = 7 ]; }
@@ -151,7 +150,7 @@ check "Linux/Mac and Windows installers fetch the same checked files (model and 
 no_passphrase() { ! grep -r -i -q "passphrase" ANI_Linux ANI_Mac ANI_Windows; }
 check "Nobody is asked for a passphrase" no_passphrase
 if command -v python3 >/dev/null 2>&1; then
-  CASE="ANI's memory: file format, the three start-up cases, forget everything (test_memory.py)"
+  CASE="ANI's memory: file format, the three start-up cases, no wipe (test_memory.py)"
   if python3 "$ROOT/.github/tests/test_memory.py" > "$T/mem.out" 2>&1; then PASS=$((PASS+1)); echo "ok   $CASE ($(tail -n 1 "$T/mem.out"))"
   else FAIL=$((FAIL+1)); echo "FAIL $CASE"; sed 's/^/    /' "$T/mem.out"; fi
 fi

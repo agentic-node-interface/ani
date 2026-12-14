@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks for ANI's memory (ani_chat.py): file format, the three start-up cases, forget everything, start fresh.
+"""Checks for ANI's memory (ani_chat.py): file format, the three start-up cases, no wipe, start fresh.
 Runs anywhere with Python 3 and a POSIX shell; no Podman or AI model needed. A stand-in replaces age.
     python3 .github/tests/test_memory.py
 """
@@ -111,10 +111,13 @@ check("after start fresh: first run again", m.state == "first" and m.can_save)
 m.save_turn("my name is Sam", "Hello Sam.")
 check("after start fresh: new memory works beside the set-aside files", ani.Memory().name() == "Sam")
 
-# 4. Forget everything.
-ani.Memory().forget_everything()
-check("forget everything: the memory folder is empty, set-aside files included", os.listdir(MEM) == [])
-check("after forgetting: first run again", ani.Memory().state == "first")
+# 4. No wipe (task c03b3ea8): the chat has no way to erase all memory.
+check("no forget_everything in Memory", not hasattr(ani.Memory, "forget_everything"))
+check("no 'forget everything erases' exit code", not hasattr(ani, "FORGOT"))
+with open(os.path.join(ROOT, "ANI_Linux", "support", "ani_chat.py")) as f:
+    src = f.read()
+check("'forget everything' gets the fixed can't-erase reply", "I can't erase my memory myself. To delete it, uninstall ANI and remove its memory too." in src)
+check("no rmtree of the memory folder", "rmtree" not in src)
 
 # 5. Wording rules.
 check("the introduction is the approved wording", ani.INTRO == "I am ANI, a chatbot running on your computer. "

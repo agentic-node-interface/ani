@@ -12,14 +12,14 @@ shown in local time. Each file is encrypted with age (https://age-encryption.org
 itself; the key is a Podman secret, kept apart from the memory volume. The readable text exists only in this
 program's working memory, never on disk.
 
-Exit codes for the launcher: 0 = closed, 42 = start again, 43 = everything forgotten (make a new key, start again).
+Exit codes for the launcher: 0 = closed, 42 = start again. There is no exit code for erasing memory: ANI never
+erases all of its memory itself (Phil, 12-13; task c03b3ea8). Uninstalling ANI is the way to delete it.
 """
 import datetime
 import glob
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -29,7 +29,7 @@ MEM = os.environ.get("ANI_MEMORY_DIR", "/memory")
 KEY = os.environ.get("ANI_KEY_FILE", "/run/secrets/ani-memory-key")
 AGE = os.environ.get("ANI_AGE", "/models/bin/age")
 URL = "http://127.0.0.1:8080"
-RESTART, FORGOT = 42, 43
+RESTART = 42
 
 MAX_FACTS = 30          # facts kept
 RECENT_ENTRIES = 12     # lines of the most recent day given to the model
@@ -212,15 +212,6 @@ class Memory:
         for f in self.files():
             os.replace(f, os.path.join(aside, os.path.basename(f)))
 
-    def forget_everything(self):
-        for name in os.listdir(MEM):
-            p = os.path.join(MEM, name)
-            if os.path.isdir(p) and not os.path.islink(p):
-                shutil.rmtree(p)
-            else:
-                os.remove(p)
-        self.facts, self.days, self.recent, self.asked = [], {}, [], []
-
     def for_model(self):
         """The part of memory the model is given: facts first, then the most recent day. Kept small."""
         if self.state == "locked":
@@ -337,7 +328,7 @@ def show_memory(mem, arg):
         print("  %s (learned %s)" % ("Your name is " + text if kind == "name" else text, local(ts, "%d %b %Y")))
     days = mem.day_names()
     print("Days we chatted: %s" % (", ".join(days) if days else "none yet"))
-    print('Type /memory and a day, such as /memory %s, to see it. Type "forget everything" to erase it all.'
+    print('Type /memory and a day, such as /memory %s, to see it.'
           % (days[-1] if days else stamp()[:10]))
 
 
@@ -347,7 +338,7 @@ def heading(first):
         print("  ANI is a chatbot running on your computer.")
         print("  Right now it can't see any of your files or reach the internet. It can only chat with you here.")
         print("  You can give it permission to do more later.")
-        print('  It remembers your chats, kept encrypted on this computer. Type "forget everything" to erase them.')
+        print('  It remembers your chats, kept encrypted on this computer.')
         print("  Type a question and press Enter. Type /exit to quit.\n")
     print("  Starting, one moment...", flush=True)
 
@@ -388,7 +379,7 @@ def chat(mem):
                     sys.stdout.write(".")
             except (OSError, KeyboardInterrupt):
                 pass
-        print('\n  Type a question and press Enter. Type /exit to quit. Type "forget everything" to erase my memory.')
+        print('\n  Type a question and press Enter. Type /exit to quit.')
     while True:
         try:
             line = input("\n> ").strip()
@@ -407,20 +398,8 @@ def chat(mem):
                 print("\nI could not open that part of my memory.")
             continue
         if "forget everything" in p or (p == "forget" and line.startswith("/")):
-            if not mem.on:
-                print("\nI have no memory to forget.")
-                continue
-            print("\nThis erases everything I remember about you and our chats, for good.")
-            try:
-                sure = input("Type yes to erase it, or anything else to keep it: ")
-            except (EOFError, KeyboardInterrupt):
-                print()
-                return 0
-            if plain(sure) == "yes":
-                mem.forget_everything()
-                print("\nDone. I have forgotten everything. Starting again as new...")
-                return FORGOT
-            print("\nNothing was erased.")
+            # Never a wipe: people say this while talking about something else (task c03b3ea8).
+            print("\nI can't erase my memory myself. To delete it, uninstall ANI and remove its memory too.")
             continue
         if mem.state == "locked" and p == "start fresh":
             print("\nI will begin a new memory. The memories I can't open are kept, set aside, not deleted.")
