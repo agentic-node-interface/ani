@@ -5,10 +5,11 @@ The communications channel for reaching your own ANI from your own devices. Plai
 ## Where it listens
 
 - On the computer running ANI: `http://127.0.0.1:8790` (loopback only, nothing else on your network can reach it).
-- On your other devices: through your own tailnet, once you turn on serving in ANI's Tailscale container. Off by default.
+- On your other devices on the same home network: start ANI with `ANI_API_LAN=1` (off by default). Plain HTTP in v1,
+  so the pairing code and token cross the home network unencrypted. Over the internet (tailnet): a later version.
 - Every call except `GET /v1/version` and `POST /v1/pair` needs a paired program's token
   (`Authorization: Bearer <token>`), otherwise `401`. How to pair: PAIRING.md.
-- `ANI_API_LAN=1` opens the port to the home network (still token-guarded). Off by default.
+- `ANI_API_LAN=1` keeps every call token-guarded.
 
 ## Endpoints
 

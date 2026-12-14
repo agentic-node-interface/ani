@@ -39,5 +39,6 @@ writes the ANIs it sees to a shared volume (`ani-discovery`), read by the consol
 
 Built on python-zeroconf (LGPL-2.1, github.com/python-zeroconf/python-zeroconf).
 
-Note for version 1: the API itself still listens on the computer's loopback only, so other ANIs can see this one
-but cannot ask it anything yet. Opening the API to the home network is a separate step.
+Note for version 1: the API listens on the computer's loopback only by default, so other ANIs and devices can see
+this one but cannot ask it anything. Starting ANI with `ANI_API_LAN=1` opens the API to the home network, guarded by
+pairing (PAIRING.md); it is plain HTTP in version 1.

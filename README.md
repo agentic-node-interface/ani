@@ -1,8 +1,9 @@
 # Agentic Node Interface (ANI)
 
-ANI is a chatbot running on your computer. Right now it can't see any of your files or reach the internet.
-It can only chat with you here. You can give it permission to do more later (that part is coming soon).
-Once it is installed it keeps working with the internet unplugged.
+ANI is a chatbot running on your computer. On Linux you decide what it may do with the `ani-permissions` program: by
+default it may use the internet (to check it is online and to search the web for you), and it can't see any of your
+files until you allow a folder. On Windows and Mac it can't reach the internet or see your files yet; it can only
+chat with you. Once it is installed it keeps working with the internet unplugged.
 
 **Where is the AI model?** It is not in this download. The installer fetches Google's Gemma model (Gemma 3n E2B,
 about 3 GB) from Hugging Face while it installs, so you need a working internet connection for the install.
@@ -59,8 +60,10 @@ If your computer can't run it, the installer says so and changes nothing.
 ## What it does to your computer
 
 - It installs [Podman](https://podman.io), a free program that runs ANI in a sealed box (a container).
-- The chat runs with the network switched off and with no access to your files. It can only read its own AI model
-  and its own memory.
+- The chat runs in that sealed box. On Linux it can read its own AI model, its own memory and only the folders you allow
+  (read-only), and it uses the network only while internet is allowed (`ani-permissions revoke internet` turns it
+  off). On Windows and Mac it runs with the network switched off and no access to your files.
+- On Linux it finds other ANI computers on your home network by itself (see "Other ANIs and other programs" below).
 - While it installs, the screen shows a few plain lines. The full detail is kept in an install log:
   `%LOCALAPPDATA%\ANI\install.log` on Windows, `~/Library/Logs/ANI/install.log` on a Mac,
   `~/.local/state/ani/install.log` on Linux.
@@ -70,16 +73,27 @@ If your computer can't run it, the installer says so and changes nothing.
 ANI remembers your chats, so next time it knows your name and where you left off.
 
 - The memory is kept on this computer only, inside Podman (a storage volume named `ani-memory`), not in your
-  own folders. Nothing is sent anywhere: the chat has no network.
+  own folders. The memory never leaves this computer.
 - It is one file per day, one line per thing said, each line with its date and time, plus one small file of
   facts about you (such as your name).
 - Every file is encrypted with [age](https://age-encryption.org). ANI makes its own key the first time it starts.
-  You never choose or type a password. The key is kept by Podman, apart from the memory files.
+  You never choose or type a password. The key is kept in your desktop keyring (or by Podman when there is no
+  keyring), apart from the memory files.
 - What the encryption protects: a copy or backup of the memory files is unreadable without the key. What it does
-  not protect: someone who is logged in to this computer as you can start ANI, and could get the key from Podman.
+  not protect: someone who is logged in to this computer as you can start ANI, and could get the key.
 - Type `forget everything` in the chat and ANI erases all of it, and its key, after asking once.
 - Type `/memory` to see what ANI remembers.
 - If ANI ever finds memory files it cannot open, it says so, leaves them exactly as they are, and still chats.
+
+## Other ANIs and other programs (Linux, this version)
+
+- **Other ANIs:** every ANI announces itself on your home network and finds the others by itself, with no account
+  and no clicks. Type `/nodes` in the chat to list them. Details: `ANI_Linux/support/governor/DISCOVERY.md`.
+- **Other programs** (a script, a phone app, a home hub) can use ANI through its API once you pair them, like a
+  Bluetooth device: type `/pair` in the chat and enter the 6-digit code in the program. `/paired` lists them and
+  `/unpair <name>` removes one. Anyone can write such a connector: `ANI_Linux/support/governor/PAIRING.md` and
+  `API.md`. ANI comes with no connections to anything built in.
+- Linking ANIs over the internet comes in a later version.
 
 ## Problems?
 
