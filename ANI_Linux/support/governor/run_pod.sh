@@ -5,7 +5,8 @@
 # Settings (the installer will write these; the names below are the defaults):
 #   POD, GOV_IMAGE, IMAGE, FILE, VOLUME, MEMORY, KEYNAME
 #   ANI_PERMISSIONS="internet=off"   the person's own setting (until the permissions tool exists)
-#   ANI_NETWORK=none                 start the pod with no network at all (tests: "network down")
+#   ANI_NETWORK=none                 test switch only: start the pod with no network ("network down")
+# The pod is on the network by default, on purpose (Phil, 2026-12-13); the model still listens only inside the pod.
 HERE=$(cd "$(dirname "$0")" && pwd)
 POD=${POD:-ani}
 GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}

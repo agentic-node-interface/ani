@@ -87,10 +87,10 @@ no_internal() { ! grep -r -i -q "thal""amus" --exclude-dir=.git .; }
 check "No internal project names in the download" no_internal
 no_network() {
   P=ANI_Linux/support/governor/run_pod.sh
-  grep -q -- "--network none" ANI_Linux/support/install.sh && ! grep "podman run --rm" $P | grep -v -q -- "--network none" &&
+  grep -q 'NET=""; \[ "${ANI_NETWORK:-}" = none \]' $P && ! grep "podman run --rm" $P | grep -v -q -- "--network none" &&
   grep -q -- "--host 127.0.0.1" $P && ! grep -q -- " -p [0-9]\|--publish" $P && grep -q -- "--log-disable" $P
 }
-check "Pod: the model listens on the pod's loopback only, no published port, helpers have no network" no_network
+check "Pod: on the network on purpose, the model listens on the pod's loopback only, no published port" no_network
 starts_pod() {
   grep -q 'exec sh "$GOVDIR/run_pod.sh"' "$HERE/launch.sh" && ! grep -q "ani_chat" "$HERE/launch.sh" &&
   grep -q "GOVDIR='\$GOVDIR'" "$HERE/install.sh" && grep -q 'tr -d .* < "$HERE/launch.sh"' "$HERE/install.sh" &&
@@ -155,6 +155,78 @@ no_govdir() {
   [ "$rc" = 1 ] && printf '%s' "$out" | grep -q "Start_ANI" && printf '%s' "$out" | grep -q "memory is kept"
 }
 check "Governor files missing: one plain line, nothing is started" no_govdir
+
+# In-place upgrade (task b0da54ee): the launcher looks for a newer ANI, offers it with one yes, and on yes builds the
+# new governor and starts the new pod on the same memory volume and key. A stand-in curl serves file:// URLs.
+cat > "$T/lbin/curl" <<'EOF'
+#!/bin/sh
+echo "curl $*" >> "$S/calls"
+[ -e "$S/offline" ] && exit 7
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; -*) ;; *) url=$1 ;; esac; shift; done
+f=${url#file://}; [ -f "$f" ] || exit 22
+if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
+EOF
+chmod +x "$T/lbin/curl"
+PUB="$T/pub"; INST="$T/inst"; ENGINE=$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$HERE/install.sh")
+publish() {  # publish <version> : a newer ANI, served from $PUB
+  rm -rf "$PUB"; mkdir -p "$PUB/governor"
+  cp "$HERE"/governor/*.py "$HERE"/governor/*.sh "$HERE/governor/Containerfile" "$HERE/governor/manifest.json" "$PUB/governor/"
+  cp "$HERE/launch.sh" "$HERE/install.sh" "$PUB/"
+  sed -i.bak "s/\"version\": *\"[0-9.]*\"/\"version\": \"$1\"/" "$PUB/governor/manifest.json"; rm -f "$PUB/governor/manifest.json.bak"
+  sh "$PUB/governor/upgrade.sh" publish | sed "s|^base=.*|base=file://$PUB/|" > "$PUB/latest.txt"
+}
+installed() {  # a fresh install of this download, launcher written the way install.sh writes it
+  rm -rf "$INST"; mkdir -p "$INST/gov"
+  for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh; do
+    cp "$HERE/governor/$f" "$INST/gov/"; done
+  { echo '#!/bin/sh'
+    echo "IMAGE='$ENGINE'; FILE='model.gguf'; VOLUME='ani-models'; MEMORY='ani-memory'; KEYNAME='ani-memory-key'"
+    echo "GOV_IMAGE='localhost/ani-governor:latest'; GOVDIR='$INST/gov'"
+    cat "$HERE/launch.sh"; } > "$INST/ani-chat"; chmod +x "$INST/ani-chat"
+}
+upgrade() {  # upgrade <answer|-> [tty] : runs the installed launcher; key and memory exist; output in $S/out
+  rm -f "$S/calls" "$S/rcs"; : > "$S/key"; : > "$S/mem"
+  if [ "$1" = - ]; then in=/dev/null; else printf '%s\n' "$1" > "$S/in"; in="$S/in"; fi
+  S="$S" PATH="$T/lbin:$PATH" ANI_UPDATE_URL="file://$PUB/latest.txt" ANI_TEST_TTY=${2-1} \
+    sh "$INST/ani-chat" < "$in" > "$S/out" 2>&1
+}
+ver() { sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' "$INST/gov/manifest.json"; }
+CURV=$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' "$HERE/governor/manifest.json")
+memory_kept() { ! has "secret rm" && ! has "secret create" && ! has "volume rm" && ! has "age-keygen" &&
+  has "-v ani-memory:/memory --secret ani-memory-key,target=ani-memory-key"; }
+up_yes() {
+  publish 9.9.9; installed; upgrade yes || return 1
+  grep -q "newer version of ANI" "$S/out" && grep -q "upgraded to 9.9.9" "$S/out" && [ "$(ver)" = 9.9.9 ] &&
+  has "build -q -t localhost/ani-governor:9.9.9" && has "tag localhost/ani-governor:9.9.9 localhost/ani-governor:latest" &&
+  has "pod rm -f ani" && [ "$(count "$GOV")" = 1 ] && memory_kept && ! has "get_model" && ! has "pull" &&
+  grep -q "^IMAGE='$ENGINE'; FILE='model.gguf'; VOLUME='ani-models'; MEMORY='ani-memory'; KEYNAME='ani-memory-key'$" "$INST/ani-chat" &&
+  grep -q "GOVDIR='$INST/gov'" "$INST/ani-chat" && grep -qx upgrade.sh "$INST/gov/files.txt"
+}
+check "Upgrade offered, yes: new governor built, new pod on the same memory and key, model not fetched again" up_yes
+up_no() { publish 9.9.9; installed; upgrade "" && grep -q "newer version of ANI" "$S/out" && [ "$(ver)" = "$CURV" ] &&
+  ! has "build" && ! has "tag " && [ "$(count "$GOV")" = 1 ] && memory_kept; }
+check "Upgrade offered, declined: nothing changes, the current version starts" up_no
+up_offline() { publish 9.9.9; installed; : > "$S/offline"; upgrade yes; rc=$?; rm -f "$S/offline"
+  [ $rc = 0 ] && [ ! -s "$S/out" ] && has "curl" && ! has "build" && [ "$(ver)" = "$CURV" ] && [ "$(count "$GOV")" = 1 ] && memory_kept; }
+check "Offline: no message at all, the current version starts" up_offline
+up_same() { publish "$CURV"; installed; upgrade yes && [ ! -s "$S/out" ] && ! has "build" && [ "$(count "$GOV")" = 1 ]; }
+check "Same version published: nothing is offered" up_same
+up_notty() { publish 9.9.9; installed; upgrade yes "" && ! grep -q "newer version" "$S/out" && ! has "build" && [ "$(ver)" = "$CURV" ]; }
+check "Nobody at the keyboard: nothing is offered, the chat starts" up_notty
+up_bad() { publish 9.9.9; echo "# changed" >> "$PUB/governor/gate.py"; installed; upgrade yes &&
+  grep -q "did not work, nothing was changed" "$S/out" && ! has "build" && [ "$(ver)" = "$CURV" ] &&
+  cmp -s "$INST/gov/gate.py" "$HERE/governor/gate.py" && [ "$(count "$GOV")" = 1 ] && memory_kept; }
+check "A download that fails its checksum: nothing changes, the current version starts" up_bad
+up_model() { publish 9.9.9; echo "model model.gguf new-model.gguf https://example.invalid/new-model.gguf $(printf %064d 0) 123" >> "$PUB/latest.txt"
+  installed; upgrade yes && has "get_model.sh" && has "FILE=new-model.gguf" && grep -q "FILE='new-model.gguf'" "$INST/ani-chat" &&
+  has "/models/new-model.gguf" && memory_kept; }
+check "A version with a new model: only then is the model fetched, and the launcher uses it" up_model
+up_engine() { publish 9.9.9; sed -i.bak 's|^image=.*|image=ghcr.io/ggml-org/llama.cpp:light-b99999|' "$PUB/latest.txt"; installed; upgrade yes &&
+  has "pull -q ghcr.io/ggml-org/llama.cpp:light-b99999" && grep -q "IMAGE='ghcr.io/ggml-org/llama.cpp:light-b99999'" "$INST/ani-chat"; }
+check "A version with a new chat engine: the engine image is pulled and used" up_engine
+published() { sh "$HERE/governor/upgrade.sh" publish | cmp -s - "$HERE/latest.txt"; }
+check "latest.txt matches this download (sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt)" published
 
 uninstall_memory() {
   rm -f "$T/calls"; mkdir -p "$T/home2"

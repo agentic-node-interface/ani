@@ -40,7 +40,10 @@ if command -v podman >/dev/null 2>&1; then
   podman secret rm "$KEYNAME" >/dev/null 2>&1 || true
   say "Removing the container images"
   podman rmi "$IMAGE" >/dev/null 2>&1 || true
-  podman rmi "$GOV_IMAGE" >/dev/null 2>&1 || true
+  # The governor, and each version an upgrade built (localhost/ani-governor:<version>).
+  for i in "$GOV_IMAGE" $(podman images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep '^localhost/ani-governor:'); do
+    podman rmi "$i" >/dev/null 2>&1 || true
+  done
   podman rmi "$GOV_BASE" >/dev/null 2>&1 || true   # left alone if another container still uses it
   podman rmi "$HELPER" >/dev/null 2>&1 || true   # left alone if another container still uses it
 else
@@ -55,7 +58,9 @@ rm -f "$HOME/.local/bin/ani-chat" \
       "$HOME/Desktop/ani-chat.desktop" \
       "$HOME/Desktop/ANI_Chat.command" \
       "$HOME/Desktop/ANI Chat.command"   # name used by earlier versions
-for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh; do
+# The installed files, plus any an upgrade added (listed by name in files.txt).
+for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh \
+         $(grep -x '[A-Za-z_][A-Za-z0-9_.]*' "$GOVDIR/files.txt" 2>/dev/null) files.txt; do
   rm -f "$GOVDIR/$f"
 done
 rmdir "$GOVDIR" "$HOME/.local/share/ani" 2>/dev/null

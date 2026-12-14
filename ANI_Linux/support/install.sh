@@ -7,8 +7,10 @@
 #
 # After install, open the chat with Start_ANI, the ANI icon on the desktop, or `ani-chat`. The chat runs as one
 # Podman pod with two containers (governor/run_pod.sh): the governor checks every message and keeps the memory,
-# the model answers on the pod's own loopback only. It works with the network unplugged. The screen shows a few
-# plain lines; the full detail goes to the install log.
+# the model answers on the pod's own loopback only. The pod is on the network on purpose (for ANI's internet
+# capability and upgrades) but also works with the network unplugged. Later versions come in through the launcher
+# (governor/upgrade.sh), so nobody installs twice. The screen shows a few plain lines; the full detail goes to the
+# install log.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 
@@ -20,7 +22,7 @@ MEMORY="${ANI_TEST_MEMORY:-ani-memory}"          # ANI's memory of your chats, e
 KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory: a Podman secret, made by ANI at first start
 DEST="${ANI_TEST_DEST:-$HOME}"                   # where the launcher and icon go (the tests point this elsewhere)
 GOVDIR="$DEST/.local/share/ani/governor"         # the governor's files and run_pod.sh, which the launcher starts
-GOV_FILES="Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh"
+GOV_FILES="Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh"
 AGE_VER="v1.4.0"                                 # age (https://age-encryption.org) does the encryption
 AGE_SHA_AMD64="63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
 AGE_SHA_ARM64="2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436"

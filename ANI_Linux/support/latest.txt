@@ -1,0 +1,14 @@
+# ANI version source. The launcher fetches this file to see whether a newer ANI exists. Regenerate it with:
+#   sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt
+version=0.3.0
+base=https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/
+image=ghcr.io/ggml-org/llama.cpp:light-b12921
+file governor/Containerfile 6207c59d57033a6cd7ce6e3308f9e8d10df703534a5772a2c0f5e0491b2c33a2
+file governor/manifest.json db5fce6332c2f325f00a2aa58236ea666a79adbadd6f034bae2fed78f38d8ab3
+file governor/capabilities.py 0d67e5a11958d33aa592330d829c92118e5aeb5411b8bb895b5c91c4d9af8d19
+file governor/gate.py 19e573720156dbb5ab1c1a1e3fcdeec6e0835757b2f7673270a50c7e0bd61ce1
+file governor/memory.py 8415fc485c05de4fe99aaaac8a0ab338edb5d69f32291fd6aba86bbaa008c250
+file governor/governor.py f6463db33b58ae2eb8f2ce9f37877368829bc655aa3e95b8b7e5ac0569eeac99
+file governor/run_pod.sh ea07257ac23ee4f1fbede4f54c5b4d1faaea36fad3636fcc88781df28dc7cbb8
+file governor/upgrade.sh c22bd36b034132e43960081a9beb382d6226d4a0552a11000e08961a911b1884
+file launch.sh 73ad0ca08e14b2f2bc844def3d0d19f7ee9f66299b620c78ff1efa32c10f6e3e

@@ -1,0 +1,104 @@
+#!/bin/sh
+# ANI in-place upgrade. Runs OUTSIDE the pod, from the launcher (launch.sh), before the pod starts:
+#
+#   sh upgrade.sh check LAUNCHER   looks for a newer ANI; offers it with one yes; on yes upgrades in place
+#   sh upgrade.sh publish          prints the version file (latest.txt) for the files in this download
+#
+# check exits 0 = nothing changed (start the current version), 10 = upgraded (the launcher starts again, new version).
+# The version file (ANI_UPDATE_URL) is plain "key=value" lines and "file <path> <sha256>" lines, never run as code.
+# Offline, slow or broken source: nothing is said, the current version starts. Any failure before the switch leaves
+# the current version exactly as it was. ANI's memory volume and its key are never touched here: the new pod starts
+# on the same ones.
+# Needs, from the launcher: IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR (GOV_IMAGE optional).
+HERE=$(cd "$(dirname "$0")" && pwd)
+URL=${ANI_UPDATE_URL:-https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/latest.txt}
+HELPER="docker.io/library/alpine:3.20"
+GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
+POD=${POD:-ani}
+
+version_of() { sed -n 's/.*"version": *"\([0-9][0-9.]*\)".*/\1/p' "$1" | head -n 1; }
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+
+if [ "${1:-}" = publish ]; then
+  S=$(cd "$HERE/.." && pwd)
+  echo "# ANI version source. The launcher fetches this file to see whether a newer ANI exists. Regenerate it with:"
+  echo "#   sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt"
+  echo "version=$(version_of "$HERE/manifest.json")"
+  echo "base=https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/"
+  echo "image=$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$S/install.sh")"
+  # A model change, when there is one: "model <old file> <new file> <url> <sha256> <bytes>". None in this version.
+  for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh; do
+    echo "file governor/$f $(sha "$HERE/$f")"
+  done
+  echo "file launch.sh $(sha "$S/launch.sh")"
+  exit 0
+fi
+
+[ "${1:-}" = check ] || { echo "usage: sh upgrade.sh check LAUNCHER | publish"; exit 2; }
+LAUNCHER=$2
+fetch() {  # fetch URL [OUT]: short timeout, quiet
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --max-time 5 ${2:+-o "$2"} "$1" 2>/dev/null
+  elif command -v wget >/dev/null 2>&1; then wget -q -T 5 -O "${2:--}" "$1" 2>/dev/null
+  else return 1; fi
+}
+W=$(mktemp -d) || exit 0
+trap 'rm -rf "$W"' EXIT
+fetch "$URL" "$W/latest.txt" || exit 0
+val() { sed -n "s/^$1=//p" "$W/latest.txt" | head -n 1 | tr -d '\r'; }
+NEW=$(val version); BASE=$(val base); NIMAGE=$(val image)
+CUR=$(version_of "$GOVDIR/manifest.json")
+case "$NEW" in ""|*[!0-9.]*) exit 0 ;; esac
+case "$BASE" in https://*|file://*) ;; *) exit 0 ;; esac
+case "$NIMAGE" in ""|*[!A-Za-z0-9./:_@-]*) NIMAGE=$IMAGE ;; esac
+[ -n "$CUR" ] || CUR=0
+[ "$NEW" != "$CUR" ] && [ "$(printf '%s\n%s\n' "$CUR" "$NEW" | sort -V | tail -n 1)" = "$NEW" ] || exit 0
+
+# Only ask when someone is there to answer (ANI_TEST_TTY lets the tests answer on standard input).
+[ -t 0 ] || [ -n "${ANI_TEST_TTY:-}" ] || exit 0
+printf '\nA newer version of ANI is ready (%s, you have %s). Your memory is kept.\n' "$NEW" "$CUR"
+printf 'Type yes to upgrade now, or press Enter to start this version: '
+read -r answer || exit 0
+case "$(printf '%s' "$answer" | tr 'A-Z' 'a-z' | tr -d ' ')" in yes|y) ;; *) exit 0 ;; esac
+
+no() { printf '\nThe upgrade did not work, nothing was changed. Starting the version you have.\n'; exit 0; }
+echo "Upgrading ANI. This needs the internet and can take a few minutes."
+# 1. Download and check every file. Only known kinds of names are accepted.
+mkdir -p "$W/new/governor"
+grep '^file ' "$W/latest.txt" | tr -d '\r' > "$W/files"
+[ -s "$W/files" ] || no
+while read -r _ f want; do
+  case "$f" in governor/*/*|*..*) no ;; governor/[A-Za-z_]*|launch.sh) ;; *) no ;; esac
+  case "$want" in *[!0-9a-f]*|"") no ;; esac
+  fetch "$BASE$f" "$W/new/$f" || no
+  [ "$(sha "$W/new/$f")" = "$want" ] || no
+done < "$W/files"
+[ -f "$W/new/governor/Containerfile" ] && [ -f "$W/new/governor/run_pod.sh" ] && [ -f "$W/new/launch.sh" ] || no
+# 2. Build the new governor; get the new chat engine only if it changed.
+podman build -q -t "localhost/ani-governor:$NEW" -f "$W/new/governor/Containerfile" "$W/new/governor" >/dev/null 2>&1 || no
+[ "$NIMAGE" = "$IMAGE" ] || podman pull -q "$NIMAGE" >/dev/null 2>&1 || no
+# 3. The model: fetched only if this version names a new one for the model this computer has.
+NFILE=$FILE
+m=$(grep "^model $FILE " "$W/latest.txt" | head -n 1 | tr -d '\r')
+if [ -n "$m" ]; then
+  set -- $m
+  case "$3$5$6" in *[!A-Za-z0-9._-]*) no ;; esac
+  echo "Getting the new AI model (the long part)."
+  podman run --rm -v "$VOLUME:/models" -e FILE="$3" -e URL="$4" -e SHA="$5" -e SIZE="$6" \
+    "$HELPER" sh /models/get_model.sh || no
+  NFILE=$3
+fi
+# 4. The switch: stop the old pod, put the new files in place, rewrite the launcher. Memory and key stay as they are.
+podman pod rm -f "$POD" >/dev/null 2>&1
+podman tag "localhost/ani-governor:$NEW" "$GOV_IMAGE" >/dev/null 2>&1 || no
+for f in "$W"/new/governor/*; do
+  cp "$f" "$GOVDIR/.new" && mv "$GOVDIR/.new" "$GOVDIR/$(basename "$f")"
+done
+grep '^file governor/' "$W/files" | sed 's/^file governor\///; s/ .*//' > "$GOVDIR/files.txt"   # for the uninstaller
+{
+  echo '#!/bin/sh'
+  echo "IMAGE='$NIMAGE'; FILE='$NFILE'; VOLUME='$VOLUME'; MEMORY='$MEMORY'; KEYNAME='$KEYNAME'"
+  echo "GOV_IMAGE='$GOV_IMAGE'; GOVDIR='$GOVDIR'"
+  tr -d '\r' < "$W/new/launch.sh"
+} > "$LAUNCHER.new" && chmod +x "$LAUNCHER.new" && mv "$LAUNCHER.new" "$LAUNCHER"
+echo "ANI is upgraded to $NEW."
+exit 10
