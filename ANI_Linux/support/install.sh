@@ -23,7 +23,7 @@ KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory, made
                                                  # desktop keyring (secret-tool), else in Podman's secret store
 DEST="${ANI_TEST_DEST:-$HOME}"                   # where the launcher and icon go (the tests point this elsewhere)
 GOVDIR="$DEST/.local/share/ani/governor"         # the governor's files and run_pod.sh, which the launcher starts
-GOV_FILES="Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh"
+GOV_FILES="Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh"
 AGE_VER="v1.4.0"                                 # age (https://age-encryption.org) does the encryption
 AGE_SHA_AMD64="63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
 AGE_SHA_ARM64="2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436"
@@ -207,6 +207,9 @@ BIN="$DEST/.local/bin"; mkdir -p "$BIN"
   tr -d '\r' < "$HERE/launch.sh"
 } > "$BIN/ani-chat"
 chmod +x "$BIN/ani-chat"
+# ani-permissions: the person's own tool for what ANI may do (governor/permissions.sh). ANI never runs it.
+printf '#!/bin/sh\nexec sh "%s/permissions.sh" "$@"\n' "$GOVDIR" > "$BIN/ani-permissions"
+chmod +x "$BIN/ani-permissions"
 
 if [ "$OS" = "Darwin" ]; then
   printf '#!/bin/sh\nexec "%s"\n' "$BIN/ani-chat" > "$DEST/Desktop/ANI_Chat.command"
@@ -241,4 +244,5 @@ else
   fail "ANI was installed, but its first test answer did not come back."
 fi
 echo "Next time, open it with Start_ANI or the ANI icon on your desktop."
+echo "To see or change what ANI may do (internet, your folders), run: ani-permissions"
 echo "ANI remembers your chats. That memory is kept encrypted, inside Podman on this computer, and nowhere else."

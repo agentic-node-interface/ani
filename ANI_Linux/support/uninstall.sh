@@ -2,7 +2,8 @@
 # Agentic Node Interface (ANI): remove everything install.sh added (Linux, Raspberry Pi OS, macOS).
 # Normally started by Uninstall_ANI in the folder above. By hand:
 #
-#   sh uninstall.sh           # removes the chat launcher, desktop icon, AI model, ANI's memory and its key,
+#   sh uninstall.sh           # removes the chat launcher, ani-permissions and its settings, desktop icon, AI
+#                             # model, ANI's memory and its key,
 #                             # the install log, the governor's files, any leftover ANI pod and the container images
 #   sh uninstall.sh --purge   # also removes Podman itself (and, on macOS, its VM)
 #
@@ -58,17 +59,20 @@ fi
 say "Removing the launcher, icons and install log"
 rm -f "$HOME/Library/Logs/ANI/install.log" "${XDG_STATE_HOME:-$HOME/.local/state}/ani/install.log"
 rmdir "$HOME/Library/Logs/ANI" "${XDG_STATE_HOME:-$HOME/.local/state}/ani" 2>/dev/null
-rm -f "$HOME/.local/bin/ani-chat" \
+rm -f "$HOME/.local/bin/ani-chat" "$HOME/.local/bin/ani-permissions" \
       "$HOME/.local/share/applications/ani-chat.desktop" \
       "$HOME/Desktop/ani-chat.desktop" \
       "$HOME/Desktop/ANI_Chat.command" \
       "$HOME/Desktop/ANI Chat.command"   # name used by earlier versions
 # The installed files, plus any an upgrade added (listed by name in files.txt).
-for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh \
+for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh \
          $(grep -x '[A-Za-z_][A-Za-z0-9_.]*' "$GOVDIR/files.txt" 2>/dev/null) files.txt; do
   rm -f "$GOVDIR/$f"
 done
 rmdir "$GOVDIR" "$HOME/.local/share/ani" 2>/dev/null
+# The permissions the person set with ani-permissions.
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions"
+rmdir "${XDG_CONFIG_HOME:-$HOME/.config}/ani" 2>/dev/null
 
 if [ "$PURGE" = 1 ] && command -v podman >/dev/null 2>&1; then
   say "Removing Podman (--purge)"

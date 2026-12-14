@@ -22,6 +22,8 @@ MANIFEST = os.environ.get("ANI_MANIFEST", os.path.join(HERE, "manifest.json"))
 # The update source. Any HTTP answer at all means the internet works; only a network failure means it does not.
 NET_URL = os.environ.get("ANI_NET_CHECK_URL", "https://ghcr.io/v2/")
 NAMES = ("internet", "files", "computer")
+# Folders the person allowed (ani-permissions allow files ...) are mounted here, read-only, one per folder.
+FILES_DIR = os.environ.get("ANI_FILES_DIR", "/files")
 
 
 def load_manifest(path=MANIFEST):
@@ -30,8 +32,9 @@ def load_manifest(path=MANIFEST):
 
 
 def settings():
-    """The person's own settings, for now from ANI_PERMISSIONS such as "internet=off". The permissions tool
-    (a later task) replaces this. Unknown names and values are ignored."""
+    """The person's own settings, from ANI_PERMISSIONS such as "internet=off files=on". run_pod.sh fills it from
+    the settings file that the ani-permissions program (permissions.sh, outside the pod) writes; ANI never changes
+    it. Unknown names and values are ignored."""
     out = {}
     for part in os.environ.get("ANI_PERMISSIONS", "").replace(",", " ").split():
         name, _, value = part.partition("=")
@@ -66,7 +69,18 @@ def check_internet(quick=True, url=None):
     return result[-1] if result else (False, "network: no answer within %d seconds" % wait)
 
 
-VERIFY = {"internet": check_internet}     # files and computer have no verify tool in this version
+def check_files(quick=True, path=None):
+    """Works when at least one allowed folder is mounted and readable. Never looks inside the folders."""
+    path = path or FILES_DIR
+    try:
+        names = sorted(n for n in os.listdir(path) if os.path.isdir(os.path.join(path, n))
+                       and os.access(os.path.join(path, n), os.R_OK | os.X_OK))
+    except OSError:
+        names = []
+    return (True, "can read " + ", ".join(names)) if names else (False, "no folder shared")
+
+
+VERIFY = {"internet": check_internet, "files": check_files}     # computer has no verify tool in this version
 
 
 def live(manifest=None, quick=True):

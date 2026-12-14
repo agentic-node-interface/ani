@@ -13,6 +13,10 @@ if [ ! -f "$GOVDIR/run_pod.sh" ]; then
   echo "ANI's files are missing. Start ANI with Start_ANI to install it again; your memory is kept."
   exit 1
 fi
+# ani-permissions (the person's tool for what ANI may do) arrived in a later version: put it in place if missing.
+B=$(dirname "$0")
+[ "$(basename "$0")" != ani-chat ] || [ -e "$B/ani-permissions" ] || [ ! -f "$GOVDIR/permissions.sh" ] || [ ! -w "$B" ] ||
+  { printf '#!/bin/sh\nexec sh "%s/permissions.sh" "$@"\n' "$GOVDIR" > "$B/ani-permissions" && chmod +x "$B/ani-permissions"; }
 export IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR
 [ -n "${GOV_IMAGE:-}" ] && export GOV_IMAGE
 if [ -z "${ANI_UPGRADED:-}" ] && [ -f "$GOVDIR/upgrade.sh" ]; then

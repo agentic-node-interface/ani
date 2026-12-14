@@ -4,7 +4,7 @@
 #   model     the llama.cpp server with Gemma, listening on the pod's own loopback only (no published port)
 # Settings (the installer will write these; the names below are the defaults):
 #   POD, GOV_IMAGE, IMAGE, FILE, VOLUME, MEMORY, KEYNAME
-#   ANI_PERMISSIONS="internet=off"   the person's own setting (until the permissions tool exists)
+#   ANI_PERMISSIONS="internet=off"   test switch only: overrides the person's settings file
 #   ANI_NETWORK=none                 test switch only: start the pod with no network ("network down")
 # The pod is on the network by default, on purpose (Phil, 2026-12-13); the model still listens only inside the pod.
 #
@@ -15,6 +15,11 @@
 # No keyring (secret-tool missing, or no Secret Service, as over ssh): the key stays in, or is made in, Podman's
 # secret store as before, so the memory keeps working; it moves to the keyring at the next start that has one.
 # A key is made only when there is no memory yet. Nothing here ever deletes memory.
+#
+# Permissions: the person sets them with the ani-permissions program (permissions.sh, next to this file); ANI never
+# sets its own. They are read at every start: internet on/off goes to the governor as ANI_PERMISSIONS, and each
+# folder the person allowed is mounted read-only into the governor at /files/<name>. When ani-permissions changes
+# them while the chat is open, it stops the governor, and the loop below starts ANI again with the new settings.
 HERE=$(cd "$(dirname "$0")" && pwd)
 POD=${POD:-ani}
 GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
@@ -38,6 +43,25 @@ kr_put() { timeout 15 secret-tool store --label="ANI memory key" app ani key "$K
 memory_files() { podman run --rm --network none -v "$MEMORY:/memory:ro" --entrypoint sh "$GOV_IMAGE" \
   -c 'ls /memory/*.age >/dev/null 2>&1'; }
 NET=""; [ "${ANI_NETWORK:-}" = none ] && NET="--network none"
+CONF=${ANI_PERMISSIONS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions}
+export ANI_PERMISSIONS_FILE="$CONF"
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # shell-quote one word
+# Sets PERMS (for the governor) and FMOUNT (quoted -v options, one per allowed folder, read-only).
+permissions() {
+  PERMS=${ANI_PERMISSIONS:-$(sh "$HERE/permissions.sh" settings)}
+  FMOUNT=""; USED=" "
+  [ -n "${ANI_PERMISSIONS:-}" ] && return
+  while IFS= read -r d; do
+    [ -n "$d" ] && [ -d "$d" ] || continue        # a folder that was moved or deleted is skipped, not an error
+    n=$(basename "$d" | tr -c 'A-Za-z0-9._\n-' '_'); m=$n; i=2
+    while case "$USED" in *" $m "*) true ;; *) false ;; esac; do m="$n-$i"; i=$((i+1)); done
+    USED="$USED$m "
+    FMOUNT="$FMOUNT -v $(q "$d:/files/$m:ro")"
+  done <<EOF
+$(sh "$HERE/permissions.sh" folders)
+EOF
+  [ -n "$FMOUNT" ] && FMOUNT="--security-opt label=disable$FMOUNT"   # SELinux: read the folder without relabelling it
+}
 RUN=""
 cleanup() { podman pod rm -f "$POD" >/dev/null 2>&1; [ -n "$RUN" ] && rm -f "$RUN/key" && rmdir "$RUN" 2>/dev/null; }
 trap cleanup EXIT
@@ -81,9 +105,14 @@ while :; do
   podman pod create --name "$POD" $NET >/dev/null || exit 1
   podman run -d --pod "$POD" --name "$POD-model" -v "$VOLUME:/models:ro" --entrypoint /app/llama "$IMAGE" \
     serve -m "/models/$FILE" -c 4096 --host 127.0.0.1 --port 8080 --log-disable >/dev/null || exit 1
-  # shellcheck disable=SC2086
-  podman run $TTY --rm --pod "$POD" --name "$POD-governor" -e "TZ=$ZONE" -e "ANI_PERMISSIONS=${ANI_PERMISSIONS:-}" \
-    -v "$MEMORY:/memory" $SECRET $MOUNT "$GOV_IMAGE" "$@"
+  permissions; SNAP=$(cat "$CONF" 2>/dev/null)
+  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" \
+    -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\""
   rc=$?
+  # Stopped by ani-permissions after a change: start again with the new permissions.
+  if [ "$rc" != 0 ] && [ "$rc" != 42 ] && [ "$(cat "$CONF" 2>/dev/null)" != "$SNAP" ]; then
+    echo "Starting ANI again with the new permissions..."
+    continue
+  fi
   [ "$rc" = 42 ] || exit $rc     # 42: the person chose "start fresh"; nothing else restarts, nothing is wiped
 done

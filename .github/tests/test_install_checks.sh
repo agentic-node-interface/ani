@@ -103,6 +103,7 @@ check "Desktop launcher runs ani-chat, which starts governor/run_pod.sh; install
 # A stand-in podman that remembers whether a key exists (file key), whether memory files exist (file mem), and what
 # the chat should exit with (file rcs, one code per line).
 S="$T/state"; mkdir -p "$S" "$T/lbin"
+export ANI_PERMISSIONS_FILE="$S/perms"   # the person's permissions (ani-permissions); never the real one here
 cat > "$T/lbin/podman" <<'EOF'
 #!/bin/sh
 echo "podman $*" >> "$S/calls"
@@ -114,6 +115,7 @@ case "$1 $2" in
   "run --rm") case "$*" in *"ls /memory"*) [ -e "$S/mem" ] ;; *age-keygen*) echo KEY ;; esac ;;
   "image exists") exit 0 ;;
   "run -i"|"run -it")
+    [ -e "$S/changeperm" ] && rm -f "$S/changeperm" && echo "internet=off" >> "$ANI_PERMISSIONS_FILE"
     for a in "$@"; do case "$a" in *:/run/secrets/ani-memory-key:ro,z)
       p=${a%%:*}; echo "$p" > "$S/seenpath"; cat "$p" > "$S/seen"; ls -ld "$(dirname "$p")" | cut -c1-10 > "$S/seenmode" ;; esac; done
     if [ -s "$S/rcs" ]; then
@@ -171,6 +173,28 @@ no_govdir() {
 }
 check "Governor files missing: one plain line, nothing is started" no_govdir
 
+# Permissions (task 0150a93e): set by the person with ani-permissions (governor/permissions.sh), read by run_pod.sh.
+PERM="sh $HERE/governor/permissions.sh"
+perm_mounts() { rm -f "$S/perms"; mkdir -p "$T/docs" "$T/My Notes"
+  $PERM allow files "$T/docs" && $PERM allow files "$T/My Notes" && $PERM revoke internet && launch yes yes &&
+  has "-e ANI_PERMISSIONS=internet=off files=on " && has "-v $T/docs:/files/docs:ro" &&
+  has "-v $T/My Notes:/files/My_Notes:ro" && has "label=disable"; }
+check "Permissions file: internet off goes to the governor, each allowed folder is mounted read-only at /files" perm_mounts
+perm_none() { rm -f "$S/perms"; launch yes yes && has "-e ANI_PERMISSIONS=internet=on files=off " && ! has "/files/"; }
+check "No permissions set: internet on, files off, no folder mounted" perm_none
+perm_env() { rm -f "$S/perms"; $PERM allow files "$T/docs" >/dev/null && ANI_PERMISSIONS="internet=off" launch yes yes &&
+  has "-e ANI_PERMISSIONS=internet=off " && ! has "/files/"; }
+check "ANI_PERMISSIONS (test switch) overrides the permissions file" perm_env
+perm_restart() { rm -f "$S/perms"; : > "$S/changeperm"; launch yes yes 143 && [ "$(count "$GOV")" = 2 ] &&
+  grep -q "new permissions" "$S/out" && has "-e ANI_PERMISSIONS=internet=off"; }
+check "Chat stopped by ani-permissions after a change: ANI starts again with the new permissions" perm_restart
+perm_norestart() { rm -f "$S/perms" "$S/changeperm"; launch yes yes 143; [ $? = 143 ] && [ "$(count "$GOV")" = 1 ]; }
+check "Chat stopped with no permission change: no restart, the code is passed on" perm_norestart
+perm_installed() { grep -q 'GOV_FILES=.*permissions.sh' "$HERE/install.sh" && grep -q 'BIN/ani-permissions' "$HERE/install.sh" &&
+  grep -q 'local/bin/ani-permissions' "$HERE/uninstall.sh" && grep -q 'ani/permissions"' "$HERE/uninstall.sh" &&
+  grep -q 'upgrade.sh permissions.sh' "$HERE/uninstall.sh" && grep -q 'upgrade.sh permissions.sh; do' "$HERE/governor/upgrade.sh"; }
+check "Install puts ani-permissions in place; upgrade carries it; uninstall removes it and its settings" perm_installed
+
 # In-place upgrade (task b0da54ee): the launcher looks for a newer ANI, offers it with one yes, and on yes builds the
 # new governor and starts the new pod on the same memory volume and key. A stand-in curl serves file:// URLs.
 cat > "$T/lbin/curl" <<'EOF'
@@ -193,7 +217,7 @@ publish() {  # publish <version> : a newer ANI, served from $PUB
 }
 installed() {  # a fresh install of this download, launcher written the way install.sh writes it
   rm -rf "$INST"; mkdir -p "$INST/gov"
-  for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh; do
+  for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh; do
     cp "$HERE/governor/$f" "$INST/gov/"; done
   { echo '#!/bin/sh'
     echo "IMAGE='$ENGINE'; FILE='model.gguf'; VOLUME='ani-models'; MEMORY='ani-memory'; KEYNAME='ani-memory-key'"

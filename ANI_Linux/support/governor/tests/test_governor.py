@@ -80,7 +80,17 @@ c = caps_with(DOWN)
 check("network down: not live, quick-check failed", not c["internet"][0] and "not working" in c["internet"][1],
       c["internet"])
 c = caps_with(UP, "files=on computer=on")
-check("files=on with no verify tool is still off", not c["files"][0] and c["files"][1] == "no verify tool")
+check("files=on but no folder mounted: off", not c["files"][0] and c["files"][1].endswith("no folder shared"), c["files"])
+check("computer=on: no verify tool, still off", c["computer"] == (False, "no verify tool"), c["computer"])
+FD = os.path.join(T, "files"); os.makedirs(os.path.join(FD, "Documents"))
+capabilities.FILES_DIR = FD
+c = caps_with(UP, "files=on")
+check("files=on and a folder mounted: live", c["files"][0] and "Documents" in c["files"][1], c["files"])
+check("permissions line, files on", capabilities.permissions_line(c) ==
+      "[permissions: internet=on files=on computer=off]", capabilities.permissions_line(c))
+c = caps_with(UP, "files=off")
+check("files turned off with a folder mounted: off", c["files"] == (False, "turned off"), c["files"])
+capabilities.FILES_DIR = os.path.join(T, "nowhere")
 import time  # noqa: E402
 t0 = time.time()
 capabilities.check_internet(quick=True, url="http://10.255.255.1/")
@@ -162,6 +172,32 @@ os.remove(KEY)
 locked = memory.Memory()
 check("key missing: memory is locked, files untouched", locked.state == "locked" and len(locked.files()) >= 2)
 check("key-missing reply unchanged", memory.LOCKED.startswith("I have memories from before, but I can't open them"))
+
+# permission requests: ANI never changes its own permissions; it names the command the person can run --------------
+def perm(text):
+    return gate.decide(gate.classify(text), {}, "en", text=text)
+
+
+check("'allow you to use the internet' names the command", gate.classify("Can I allow you to use the internet?") ==
+      "permission" and perm("Can I allow you to use the internet?").endswith("ani-permissions allow internet"))
+check("'stop using the internet' names the revoke command",
+      perm("please stop using the internet").endswith("ani-permissions revoke internet"))
+check("'let you see my documents' names allow files ~/Documents",
+      perm("I want to let you see my documents").endswith("ani-permissions allow files ~/Documents"))
+check("a named folder goes into the command",
+      perm("allow you to read ~/Projects/notes").endswith("ani-permissions allow files ~/Projects/notes"))
+check("'give you access to my downloads' names ~/Downloads",
+      perm("give you access to my downloads folder").endswith("allow files ~/Downloads"))
+check("'turn off your file access' names revoke files", perm("turn off your file access").endswith("revoke files"))
+check("computer: not in this version, even with permission", "can't do things on your computer" in
+      perm("allow you to install apps"))
+check("permission with no ability named: ani-permissions show", perm("what permissions do you have").endswith(
+      "ani-permissions show"))
+check("'I'll let you know' is ordinary chat", gate.classify("I'll let you know tomorrow") == "chat")
+check("permission replies never claim ANI changed anything", "can't change my own permissions" in
+      perm("allow you to use the internet"))
+check("files on but no file tool in this version: upgrade reply", gate.decide("files", {"files": (True, "")}, "en")
+      == "To read your files, I need to upgrade to the newer version of ANI.")
 
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

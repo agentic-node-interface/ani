@@ -153,7 +153,7 @@ class Governor:
             intent = classify_unclear(line)
             if intent != "chat":   # the check: re-run the quick-check for what is needed, live
                 self.caps = capabilities.live(self.manifest) if intent in capabilities.VERIFY else self.caps
-        reply = gate.decide(intent, self.caps, lang, self.formats)
+        reply = gate.decide(intent, self.caps, lang, self.formats, line)
         log("gate intent=%s lang=%s -> %s" % (intent, lang, "fixed" if reply else "model"))
         return reply, lang
 
