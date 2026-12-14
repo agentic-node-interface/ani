@@ -18,6 +18,7 @@ import capabilities
 import gate
 import capture
 import discovery
+import pairing
 import memory
 import situation
 
@@ -274,7 +275,7 @@ def heading(first):
     if first:
         print("  ANI is a chatbot running on your computer. What it can do depends on what you allow it to do.")
         print("  It remembers your chats, kept encrypted on this computer.")
-        print("  Type a question and press Enter. Type /nodes to see other ANI computers here, /exit to quit.\n")
+        print("  Type a question and press Enter. Type /nodes to see other ANI computers here,\n  /pair to connect a program to ANI, /exit to quit.\n")
     print("  Starting, one moment...", flush=True)
 
 
@@ -343,6 +344,24 @@ def chat(gov):
         p = plain(line)
         if p in ("exit", "quit") and line.startswith("/"):
             return 0
+        if p == "pair" and line.startswith("/"):
+            try:
+                code = pairing.new_code()
+                print("\nPairing code: %s\nType it into the program you want to connect. It works once, for 5 minutes."
+                      % " ".join((code[:3], code[3:])))
+            except OSError:
+                print("\nPairing is not available in this ANI.")
+            continue
+        if p == "paired" and line.startswith("/"):
+            cl = pairing.clients()
+            print("\n" + ("\n".join(["Paired programs:"] + ["  %s  (since %s)" % (c["name"], c["paired"]) for c in cl])
+                          if cl else "No programs are paired with this ANI."))
+            continue
+        if p.startswith("unpair") and line.startswith("/"):
+            name = line[7:].strip()
+            print("\n" + ("%s can no longer use this ANI." % name if name and pairing.unpair(name)
+                          else "No paired program is called that. Type /paired to see them."))
+            continue
         if p == "nodes" and line.startswith("/"):
             found, why = discovery.read()
             print("\n" + ("\n".join(discovery.lines(found)) if found is not None else "I can't see other ANI computers: %s." % why))

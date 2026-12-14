@@ -14,11 +14,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capabilities  # noqa: E402
+import discovery  # noqa: E402
 import governor  # noqa: E402
+import pairing  # noqa: E402
 import registry  # noqa: E402
 import situation  # noqa: E402
 
 API_VERSION = "1"
+OPEN = {("GET", "/v1/version"), ("POST", "/v1/pair")}   # everything else needs a paired client's token
 PORT = int(os.environ.get("ANI_API_PORT", "8790"))
 HOST = os.environ.get("ANI_API_HOST", "0.0.0.0")     # inside the pod; the host publishes it on loopback only
 MAX_BODY = 16_000
@@ -84,7 +87,22 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):      # requests are not logged: they may carry what the person asked
         pass
 
+    def authorized(self, method):
+        """Pairing gate: only /v1/version and /v1/pair are open; the rest need "Authorization: Bearer <token>"."""
+        if (method, self.path) in OPEN or pairing.client_for(self.headers.get("Authorization")):
+            return True
+        self.send(401, {"error": "not paired: type /pair in the ANI console, then POST /v1/pair with the code"})
+        return False
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > MAX_BODY:
+            raise ValueError("size")
+        return json.loads(self.rfile.read(n))
+
     def do_GET(self):
+        if not self.authorized("GET"):
+            return
         try:
             if self.path == "/v1/version":
                 return self.send(200, {"api": API_VERSION, "ani": _Gov.get().manifest.get("version"),
@@ -102,7 +120,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": "no such tool"})
             if self.path == "/v1/nodes":
                 _, ns = tools_now()
-                return self.send(200, {"nodes": [registry.dataclasses.asdict(n) for n in ns]})
+                found, why = discovery.read()
+                return self.send(200, {"nodes": [registry.dataclasses.asdict(n) for n in ns],
+                                       "local": found if found is not None else [], "local_note": why})
             if self.path == "/v1/tailscale":
                 return self.send(200, tailscale_now())
             return self.send(404, {"error": "unknown path"})
@@ -110,6 +130,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(500, {"error": type(exc).__name__})
 
     def do_POST(self):
+        if self.path == "/v1/pair":
+            try:
+                b = self.body()
+                token, why = pairing.pair(b.get("code"), b.get("client"))
+            except (ValueError, AttributeError):
+                return self.send(400, {"error": "body must be JSON: {\"code\": \"123456\", \"client\": \"name\"}"})
+            if token is None:
+                return self.send(403, {"error": why})
+            return self.send(200, {"token": token, "client": b.get("client").strip(), "node": situation.NODE})
+        if not self.authorized("POST"):
+            return
         if self.path == "/v1/tailscale/link":
             try:
                 return self.send(200, situation.link())       # same code path as the model's tailscale tool
@@ -118,16 +149,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/v1/ask":
             return self.send(404, {"error": "unknown path"})
         try:
-            n = int(self.headers.get("Content-Length") or 0)
-            if n <= 0 or n > MAX_BODY:
-                return self.send(400, {"error": "body must be JSON up to %d bytes" % MAX_BODY})
-            text = str(json.loads(self.rfile.read(n)).get("text", "")).strip()
+            text = str(self.body().get("text", "")).strip()
             if not text:
                 return self.send(400, {"error": "missing text"})
             answer, tool = ask(text)
             return self.send(200, {"answer": answer, "tool": tool})
-        except ValueError:
-            return self.send(400, {"error": "body is not JSON"})
+        except (ValueError, AttributeError):
+            return self.send(400, {"error": "body must be a JSON object up to %d bytes" % MAX_BODY})
         except Exception as exc:
             return self.send(500, {"error": type(exc).__name__})
 

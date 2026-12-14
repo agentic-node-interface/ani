@@ -104,7 +104,10 @@ while :; do
   KEY=""; OLD=""
   podman pod rm -f "$POD" >/dev/null 2>&1
   # shellcheck disable=SC2086
-  API_PORT=""; [ "${ANI_API:-1}" = 1 ] && [ -z "$NET" ] && API_PORT="-p 127.0.0.1:${ANI_API_PORT:-8790}:8790"
+  # The API is on this computer's loopback only, unless ANI_API_LAN=1 opens it to the home network (every call but
+  # /v1/version and /v1/pair still needs a paired client's token, see PAIRING.md).
+  API_BIND="127.0.0.1:"; [ "${ANI_API_LAN:-0}" = 1 ] && API_BIND=""
+  API_PORT=""; [ "${ANI_API:-1}" = 1 ] && [ -z "$NET" ] && API_PORT="-p ${API_BIND}${ANI_API_PORT:-8790}:8790"
   podman pod create --name "$POD" $NET $API_PORT >/dev/null || exit 1
   podman run -d --pod "$POD" --name "$POD-model" -v "$VOLUME:/models:ro" --entrypoint /app/llama "$IMAGE" \
     serve -m "/models/$FILE" -c 4096 --host 127.0.0.1 --port 8080 --log-disable >/dev/null || exit 1
@@ -152,13 +155,15 @@ while :; do
       /governor/discovery.py >/dev/null || echo "Note: local discovery did not start; ANI runs without it."
     DISCMOUNT="-v $DISC_VOLUME:/discovery:ro"
   fi
+  # Pairing (PAIRING.md): the console makes the codes, the API checks them and the tokens. Shared volume, both read-write.
+  PAIRMOUNT="-v ${PAIR_VOLUME:-ani-pairing}:/pairing"
   if [ "${ANI_API:-1}" = 1 ]; then
     # The ANI API (api.py, docs in API.md): same governor image, its own process, port 8790 in the pod.
     podman run -d --pod "$POD" --name "$POD-api" -e "TZ=$ZONE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=${ANI_PERMISSIONS:-}" \
-      -v "$MEMORY:/memory:ro" $SECRET $MOUNT $CAPMOUNT $TSMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
+      -v "$MEMORY:/memory:ro" $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
   fi
   permissions; SNAP=$(cat "$CONF" 2>/dev/null)
-  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \
+  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \
     -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\""
   rc=$?
   # Stopped by ani-permissions after a change: start again with the new permissions.

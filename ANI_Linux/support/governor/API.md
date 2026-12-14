@@ -6,16 +6,19 @@ The communications channel for reaching your own ANI from your own devices. Plai
 
 - On the computer running ANI: `http://127.0.0.1:8790` (loopback only, nothing else on your network can reach it).
 - On your other devices: through your own tailnet, once you turn on serving in ANI's Tailscale container. Off by default.
-- There is no sign-in in version 1. Anyone who can reach the address can ask. Keep it on loopback and your own tailnet.
+- Every call except `GET /v1/version` and `POST /v1/pair` needs a paired program's token
+  (`Authorization: Bearer <token>`), otherwise `401`. How to pair: PAIRING.md.
+- `ANI_API_LAN=1` opens the port to the home network (still token-guarded). Off by default.
 
 ## Endpoints
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/v1/version` | `{"api": "1", "ani": "<version>", "node": "<computer>"}` |
+| GET | `/v1/version` | `{"api": "1", "ani": "<version>", "node": "<computer>"}` (no token needed) |
+| POST | `/v1/pair` | body `{"code": "123456", "client": "<name>"}`, returns `{"token", "client", "node"}` (no token needed, see PAIRING.md) |
 | GET | `/v1/tools` | `{"tools": [{"name", "state", "meaning"}, ...]}`: the tool index |
 | GET | `/v1/tools/<name>` | the full record of one tool, including its `config` |
-| GET | `/v1/nodes` | `{"nodes": [{"name", "tailnet_name", "has_ani_pod", "reachable", "last_seen"}, ...]}` |
+| GET | `/v1/nodes` | `{"nodes": [{"name", "tailnet_name", "has_ani_pod", "reachable", "last_seen"}, ...], "local": [{"name", "ip", "port", "version", "api", "this_computer", "last_seen"}, ...], "local_note"}`: `local` = ANIs found on the home network (DISCOVERY.md) |
 | GET | `/v1/tailscale` | parked (Tailscale is off in v1): `{"present", "signed_in", "state", "login_url", "message", "ani_nodes"}` |
 | POST | `/v1/tailscale/link` | parked: the same keyless link step as the model's `tailscale` tool; returns the login link or "Already linked" |
 | POST | `/v1/ask` | body `{"text": "your question"}`, returns `{"answer": "...", "tool": "<tool used or null>"}` |
@@ -40,8 +43,10 @@ Installer hook for linking: TODO, later.
 ## Example
 
 ```
-curl -s http://127.0.0.1:8790/v1/tools
-curl -s -X POST http://127.0.0.1:8790/v1/ask -H 'Content-Type: application/json' -d '{"text": "What is the date today?"}'
+# once: type /pair in the ANI console, then
+TOKEN=$(curl -s -X POST http://127.0.0.1:8790/v1/pair -d '{"code": "123456", "client": "my script"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8790/v1/tools
+curl -s -H "Authorization: Bearer $TOKEN" -X POST http://127.0.0.1:8790/v1/ask -H 'Content-Type: application/json' -d '{"text": "What is the date today?"}'
 ```
 
 ## Versions
