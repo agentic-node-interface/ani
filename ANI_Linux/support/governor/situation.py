@@ -3,7 +3,8 @@
 
 Two parts:
   facts()   a short block of live facts added to every model prompt: what ANI is, where it runs, the date and
-            time, what it can reach, its memory, and which ANI nodes exist on the tailnet.
+            time, what it can reach, its memory, and which ANI nodes are up on this home
+            network (local discovery, _ani._tcp.local; the v1 way ANIs find each other) and, if Tailscale is on, the tailnet.
   TOOLS     what the model may ASK the governor for. The model never runs anything: a short grammar-limited
             pass (pick_tool, same shape as governor.model_intent) lets it name ONE tool or "none"; the governor
             runs that tool, checks the result is usable, and puts the result in the prompt for the real answer.
@@ -150,18 +151,40 @@ def tool_time():
     return now.strftime("It is %A %d %B %Y, %H:%M (%Z).")
 
 
-def tool_nodes(sock=TS_SOCKET):
+def local_nodes(found=None, why=None):
+    """ANI computers on this home network, from local discovery (_ani._tcp.local, discovery.py): the v1 way ANIs
+    find each other (Phil 2026-12-14 17:55). Returns ([(name, this_computer)], None) or (None, reason)."""
+    if found is None and why is None:
+        import discovery
+        found, why = discovery.read()
+    if found is None:
+        return None, why
+    out = [(n.get("name") or "?", bool(n.get("this_computer"))) for n in found]
+    if not any(me for _, me in out):
+        out.append((NODE, True))
+    return sorted(out, key=lambda x: (not x[1], x[0].lower())), None
+
+
+def _tailnet_extra(sock):
+    """One short sentence about ANI nodes on the tailnet, only when Tailscale is on and linked; else ''."""
     state, nodes = ani_nodes(sock=sock)
-    if nodes is None and state.startswith("needs login"):
-        url = state.split(": ", 1)[1] if ": " in state else ""
-        return ("I'm the only ANI node right now: %s. I'm not signed in to Tailscale yet, so I can't see any others. %s"
-                % (NODE, login_line(url) or "Tailscale has not given a login link yet.")).strip()
-    if nodes is None:
-        return "I'm the only ANI node right now: %s. The tailnet is %s, so I can't see any others." % (NODE, state)
     if not nodes:
-        return "I'm the only ANI node on the tailnet right now: %s." % NODE
-    return "ANI nodes on the tailnet: " + ", ".join(
-        "%s (%s)" % (n, "reachable" if up else "offline") for n, up in nodes) + "."
+        return ""
+    return " Over Tailscale: " + ", ".join("%s (%s)" % (n, "reachable" if up else "offline") for n, up in nodes) + "."
+
+
+def tool_nodes(sock=TS_SOCKET, found=None, why=None):
+    """Which ANI nodes are up: local discovery on this home network first (v1), Tailscale only as an extra."""
+    local, why = local_nodes(found, why)
+    extra = _tailnet_extra(sock)
+    if local is None:
+        return ("I can only vouch for myself right now: %s. I can't see other ANI computers on this home network "
+                "because %s.%s" % (NODE, why, extra))
+    others = [n for n, me in local if not me]
+    if not others:
+        return "I'm the only ANI node on this home network right now: %s.%s" % (NODE, extra)
+    return ("ANI nodes on this home network: %s (this computer), %s.%s"
+            % (NODE, ", ".join(others), extra))
 
 
 def tool_reach(caps):
@@ -278,8 +301,10 @@ def tool_list_now(caps, mem, state, nodes):
 def facts(caps, mem):
     """The live situation block for every prompt. Short: the model is small."""
     state, nodes = ani_nodes()
-    node_line = ("only this one" if not nodes else ", ".join(
-        "%s %s" % (n, "up" if up else "offline") for n, up in nodes))
+    local, _ = local_nodes()
+    others = [n for n, me in local or [] if not me]
+    node_line = ("only this one on this home network" if not others else
+                 "this one and %s on this home network" % ", ".join(others))
     return ("\n\nYour situation right now (live, from the governor): You are ANI, the Agentic Node Interface, running "
             "locally in the ANI pod on the computer %s. The model under you is %s; it runs here, not in the cloud. "
             "Only the governor uses the network, never you. You only have the abilities in this list; use one only "

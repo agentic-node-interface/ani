@@ -199,5 +199,17 @@ check("permission replies never claim ANI changed anything", "can't change my ow
 check("files on but no file tool in this version: upgrade reply", gate.decide("files", {"files": (True, "")}, "en")
       == "To read your files, I need to upgrade to the newer version of ANI.")
 
+# Nodes answer comes from local discovery (_ani._tcp.local), v1 linking (Phil 2026-12-14 17:55); no tailnet here.
+import situation  # noqa: E402
+NOSOCK = os.path.join(T, "no-tailscaled.sock")
+me = situation.NODE
+alone = situation.tool_nodes(NOSOCK, found=[{"name": me, "this_computer": True}], why=None)
+check("nodes: alone on the home network", "only ANI node on this home network" in alone and me in alone
+      and "tailnet" not in alone)
+two = situation.tool_nodes(NOSOCK, found=[{"name": me, "this_computer": True}, {"name": "testani2"}], why=None)
+check("nodes: lists another ANI found by discovery", "ANI nodes on this home network" in two and "testani2" in two)
+down = situation.tool_nodes(NOSOCK, found=None, why="local discovery is not running")
+check("nodes: discovery off says why, never claims others", "local discovery is not running" in down and me in down)
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
