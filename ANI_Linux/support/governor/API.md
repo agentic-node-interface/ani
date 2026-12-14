@@ -33,7 +33,7 @@ On trailblazer: `sh ~/ani-governor-v1/ANI_Linux/support/governor/ani_console.sh`
 ## Linking ANI computers
 
 v1 (Phil, 2026-12-14 17:55): ANI computers find each other by local discovery on the same home network (mDNS),
-no Tailscale, no server, no clicks; not built yet. Linking over the internet comes in a later version. The keyless
+no Tailscale, no server, no clicks. The service name is `_ani._tcp.local`, LOCKED: see DISCOVERY.md. Console: `/nodes`. Linking over the internet comes in a later version. The keyless
 Tailscale login link (with a QR code in the console) is parked behind `ANI_TAILSCALE=1`, off by default.
 Installer hook for linking: TODO, later.
 

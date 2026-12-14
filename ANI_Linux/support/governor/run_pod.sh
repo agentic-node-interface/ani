@@ -65,7 +65,7 @@ EOF
   [ -n "$FMOUNT" ] && FMOUNT="--security-opt label=disable$FMOUNT"   # SELinux: read the folder without relabelling it
 }
 RUN=""
-cleanup() { podman pod rm -f "$POD" >/dev/null 2>&1; [ -n "$RUN" ] && rm -f "$RUN/key" && rmdir "$RUN" 2>/dev/null; }
+cleanup() { podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-discovery" >/dev/null 2>&1; [ -n "$RUN" ] && rm -f "$RUN/key" && rmdir "$RUN" 2>/dev/null; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
@@ -139,13 +139,26 @@ while :; do
       -e "TS_EXTRA_ARGS=--accept-routes=false --shields-up" \
       "${TS_IMAGE:-docker.io/tailscale/tailscale:stable}" >/dev/null || echo "Note: Tailscale did not start; ANI runs without it."
   fi
+  DISCMOUNT=""
+  if [ "${ANI_DISCOVERY:-1}" = 1 ] && [ -z "$NET" ]; then
+    # Local discovery (v1 node linking, Phil 2026-12-14): advertises this ANI as _ani._tcp.local (LOCKED name, see
+    # DISCOVERY.md) and lists the other ANIs on the home network. mDNS is multicast, which cannot leave the pod's
+    # private network, so this one small container runs on the HOST network, outside the pod. It only speaks mDNS
+    # (UDP 5353); it serves nothing else. Its list goes to the governor through a shared volume.
+    DISC_VOLUME=${DISC_VOLUME:-ani-discovery}
+    podman rm -f "$POD-discovery" >/dev/null 2>&1
+    podman run -d --rm --network host --name "$POD-discovery" -e "ANI_NODE=$(hostname -s)" \
+      -e "ANI_API_PORT=${ANI_API_PORT:-8790}" -v "$DISC_VOLUME:/discovery" --entrypoint python3 "$GOV_IMAGE" \
+      /governor/discovery.py >/dev/null || echo "Note: local discovery did not start; ANI runs without it."
+    DISCMOUNT="-v $DISC_VOLUME:/discovery:ro"
+  fi
   if [ "${ANI_API:-1}" = 1 ]; then
     # The ANI API (api.py, docs in API.md): same governor image, its own process, port 8790 in the pod.
     podman run -d --pod "$POD" --name "$POD-api" -e "TZ=$ZONE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=${ANI_PERMISSIONS:-}" \
       -v "$MEMORY:/memory:ro" $SECRET $MOUNT $CAPMOUNT $TSMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
   fi
   permissions; SNAP=$(cat "$CONF" 2>/dev/null)
-  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \
+  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \
     -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\""
   rc=$?
   # Stopped by ani-permissions after a change: start again with the new permissions.

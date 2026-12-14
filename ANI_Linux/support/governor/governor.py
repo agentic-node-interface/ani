@@ -17,6 +17,7 @@ import urllib.request
 import capabilities
 import gate
 import capture
+import discovery
 import memory
 import situation
 
@@ -273,7 +274,7 @@ def heading(first):
     if first:
         print("  ANI is a chatbot running on your computer. What it can do depends on what you allow it to do.")
         print("  It remembers your chats, kept encrypted on this computer.")
-        print("  Type a question and press Enter. Type /exit to quit.\n")
+        print("  Type a question and press Enter. Type /nodes to see other ANI computers here, /exit to quit.\n")
     print("  Starting, one moment...", flush=True)
 
 
@@ -342,6 +343,10 @@ def chat(gov):
         p = plain(line)
         if p in ("exit", "quit") and line.startswith("/"):
             return 0
+        if p == "nodes" and line.startswith("/"):
+            found, why = discovery.read()
+            print("\n" + ("\n".join(discovery.lines(found)) if found is not None else "I can't see other ANI computers: %s." % why))
+            continue
         if p.startswith("memory") and line.startswith("/"):
             try:
                 show_memory(mem, line[7:].strip())
