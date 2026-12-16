@@ -40,8 +40,13 @@ keyring() {
   [ -z "${ANI_NO_KEYRING:-}" ] && command -v secret-tool >/dev/null 2>&1 &&
   { [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ]; }
 }
-kr_get() { timeout 15 secret-tool lookup app ani key "$KEYNAME" 2>/dev/null; }
-kr_put() { timeout 15 secret-tool store --label="ANI memory key" app ani key "$KEYNAME" 2>/dev/null; }
+# Stored as ONE line, "b64:" + base64: a raw age key file has line breaks, and a multi-line secret corrupts a
+# plaintext (no-password) GNOME login.keyring so the whole keyring fails to load at the next login (2026-12-16,
+# task 49236433). kr_get still reads an older raw value; the loop below rewrites it in the one-line form.
+kr_raw() { timeout 15 secret-tool lookup app ani key "$KEYNAME" 2>/dev/null; }
+kr_get() { v=$(kr_raw); case "$v" in b64:*) printf '%s' "${v#b64:}" | base64 -d 2>/dev/null ;; *) printf '%s' "$v" ;; esac; }
+kr_put() { v=$(cat); printf 'b64:%s' "$(printf '%s' "$v" | base64 | tr -d '\n')" |
+  timeout 15 secret-tool store --label="ANI memory key" app ani key "$KEYNAME" 2>/dev/null; }
 memory_files() { podman run --rm --network none -v "$MEMORY:/memory:ro" --entrypoint sh "$GOV_IMAGE" \
   -c 'ls /memory/*.age >/dev/null 2>&1'; }
 NET=""; [ "${ANI_NETWORK:-}" = none ] && NET="--network none"
@@ -65,7 +70,7 @@ EOF
   [ -n "$FMOUNT" ] && FMOUNT="--security-opt label=disable$FMOUNT"   # SELinux: read the folder without relabelling it
 }
 RUN=""
-cleanup() { podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-discovery" >/dev/null 2>&1; [ -n "$RUN" ] && rm -f "$RUN/key" && rmdir "$RUN" 2>/dev/null; }
+cleanup() { podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-discovery" >/dev/null 2>&1; [ -n "$RUN" ] && rm -f "$RUN/key" "$RUN/searxng.yml" && rmdir "$RUN" 2>/dev/null; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
@@ -73,6 +78,10 @@ while :; do
   KEY=""; SECRET=""; MOUNT=""
   if keyring; then
     KEY=$(kr_get)
+    if [ -n "$KEY" ]; then case "$(kr_raw)" in b64:*) ;; *)
+      # Older raw (multi-line) value: rewrite it one-line, keep using it whatever the rewrite's outcome.
+      printf '%s\n' "$KEY" | kr_put && [ "$(kr_get)" = "$KEY" ] || echo "Note: could not rewrite ANI's keyring entry in the one-line form." ;;
+    esac; fi
     if [ -z "$KEY" ] && in_podman; then
       # Earlier versions kept the key in Podman's secret store: move it to the keyring, checked first.
       OLD=$(podman secret inspect --showsecret --format '{{.SecretData}}' "$KEYNAME" 2>/dev/null)

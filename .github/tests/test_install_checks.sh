@@ -279,13 +279,19 @@ kr() {  # kr <keyring: ok|broken|none> <keyring key or -> <podman key or -> <mem
 }
 gone() { [ -s "$S/seenpath" ] && [ ! -e "$(cat "$S/seenpath")" ] && [ ! -e "$(dirname "$(cat "$S/seenpath")")" ]; }
 no_env_key() { ! grep "name ani-governor" "$S/calls" | grep -q "KEY\|SECRET-KEY"; }
-kr_first() { kr ok - - no && [ "$(cat "$S/kr")" = KEY ] && ! has "secret create" && ! has "--secret" &&
+# The keyring holds "b64:" + base64 (one line, task 49236433); krval decodes what the stand-in keyring holds.
+krval() { v=$(cat "$S/kr"); case "$v" in b64:*) printf '%s' "${v#b64:}" | base64 -d ;; *) printf 'RAW:%s' "$v" ;; esac; }
+kr_first() { kr ok - - no && [ "$(krval)" = KEY ] && ! has "secret create" && ! has "--secret" &&
   [ "$(cat "$S/seen")" = KEY ] && [ "$(cat "$S/seenmode")" = drwx------ ] && gone && no_env_key; }
 check "Keyring, first run: key made into the keyring, handed over in a private tmpfs file, deleted after the chat" kr_first
 kr_normal() { kr ok K1 - yes && [ "$(cat "$S/seen")" = K1 ] && ! has "age-keygen" && ! has "secret create" && ! has "secret rm" &&
-  [ "$(cat "$S/kr")" = K1 ] && gone && no_env_key; }
-check "Keyring has the key, memory there: the same key is used, nothing made or removed" kr_normal
-kr_migrate() { kr ok - OLDKEY yes && [ "$(cat "$S/kr")" = OLDKEY ] && has "secret rm ani-memory-key" &&
+  [ "$(krval)" = K1 ] && gone && no_env_key; }
+check "Keyring has the key, memory there: the same key is used, nothing made or removed (old raw entry rewritten one-line)" kr_normal
+kr_multiline() { kr ok "$(printf '# created: x\n# public key: age1x\nAGE-SECRET-KEY-1X')" - yes &&
+  [ "$(wc -l < "$S/kr")" -eq 0 ] && [ "$(krval)" = "$(printf '# created: x\n# public key: age1x\nAGE-SECRET-KEY-1X')" ] &&
+  [ "$(cat "$S/seen")" = "$(printf '# created: x\n# public key: age1x\nAGE-SECRET-KEY-1X')" ] && ! has "age-keygen" && gone; }
+check "A multi-line key in the keyring is used and rewritten as ONE line (a raw one breaks a plaintext login.keyring)" kr_multiline
+kr_migrate() { kr ok - OLDKEY yes && [ "$(krval)" = OLDKEY ] && has "secret rm ani-memory-key" &&
   [ "$(cat "$S/seen")" = OLDKEY ] && ! has "age-keygen" && ! has "--secret" && gone; }
 check "Upgrade from a Podman secret: the key is copied to the keyring, checked, then removed from Podman" kr_migrate
 kr_migrate_fail() { kr broken - OLDKEY yes && ! has "secret rm" && [ "$(cat "$S/key")" = OLDKEY ] &&
