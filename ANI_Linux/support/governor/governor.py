@@ -168,8 +168,10 @@ class Governor:
 
     def system(self, lang):
         reply_in = "The person writes in %s. Answer only in %s." % ((gate.LANG_NAMES[lang],) * 2)
-        return {"role": "system", "content": capabilities.permissions_line(self.caps) + "\n" + SYS + " " +
-                reply_in + situation.facts(self.caps, self.mem) + self.mem.for_model() + situation.clock()}
+        # Fixed text first, then what changes rarely, then per-message lines LAST: llama.cpp re-reads everything
+        # after the first changed token (task 690a2855).
+        return {"role": "system", "content": capabilities.permissions_line(self.caps) + "\n" + SYS +
+                situation.facts(self.caps, self.mem) + self.mem.for_model() + "\n\n" + reply_in + situation.clock()}
 
     def tool_result(self, line, pick=None):
         self.last_tool = (None, "")

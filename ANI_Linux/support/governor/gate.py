@@ -65,7 +65,8 @@ LANG_NAMES = {"en": "English", "es": "Spanish", "fr": "French", "pt": "Portugues
               "hi": "Hindi", "ar": "Arabic", "fa": "Persian", "ru": "Russian", "id": "Indonesian", "de": "German",
               "ja": "Japanese", "ko": "Korean", "it": "Italian"}
 STOP = {
-    "en": "the you what who how is are i my me can do your and of to it this that please",
+    "en": "the you what who how is are i my me can do your and of to it this that please a an for at in on with "
+          "from about be have has will should would there some any one give tell need not all or if get why when where",
     "es": "el la los las qué que quién quien cómo como eres es mi me puedes por favor y de un una hola gracias",
     "fr": "le la les qui que quoi comment es tu je mon moi peux vous et de un une bonjour merci est",
     "pt": "o a os as quem que como você voce é eu meu me pode por favor e de um uma olá obrigado não",

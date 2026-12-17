@@ -113,7 +113,10 @@ for text, want in cases.items():
 # 4. language -----------------------------------------------------------------------------------------------------
 langs = {"Hola, ¿quién eres?": "es", "Bonjour, qui es-tu ?": "fr", "你是谁？": "zh", "आप कौन हैं?": "hi",
          "Wer bist du?": "de", "Who are you?": "en", "Chi sei?": "it", "Quem é você?": "pt", "Кто ты?": "ru",
-         "あなたは誰ですか": "ja", "누구세요?": "ko", "من أنت؟": "ar", "تو کی هستی؟": "fa", "Siapa kamu?": "id"}
+         "あなたは誰ですか": "ja", "누구세요?": "ko", "من أنت؟": "ar", "تو کی هستی؟": "fa", "Siapa kamu?": "id",
+         # naboo 2026-12-17: "me" + "a" outscored English and the model answered in Portuguese
+         "Give me one tip for a power outage at night.": "en", "Tell me a joke": "en",
+         "Me dê uma dica para um apagão": "pt", "Dame un consejo para la noche": "es"}
 for text, want in langs.items():
     got = gate.language(text)
     check("language %r -> %s" % (text, want), got == want, got)
