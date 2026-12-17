@@ -169,7 +169,7 @@ class Governor:
     def system(self, lang):
         reply_in = "The person writes in %s. Answer only in %s." % ((gate.LANG_NAMES[lang],) * 2)
         return {"role": "system", "content": capabilities.permissions_line(self.caps) + "\n" + SYS + " " +
-                reply_in + situation.facts(self.caps, self.mem) + self.mem.for_model()}
+                reply_in + situation.facts(self.caps, self.mem) + self.mem.for_model() + situation.clock()}
 
     def tool_result(self, line, pick=None):
         self.last_tool = (None, "")

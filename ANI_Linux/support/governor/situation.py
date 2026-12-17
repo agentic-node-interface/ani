@@ -2,8 +2,8 @@
 "within the context of ANI, it needs to query tools").
 
 Two parts:
-  facts()   a short block of live facts added to every model prompt: what ANI is, where it runs, the date and
-            time, what it can reach, its memory, and which ANI nodes are up on this home
+  facts()   a short block of live facts added to every model prompt: what ANI is, where it runs (the date and time come from clock(), put LAST in the prompt),
+            what it can reach, its memory, and which ANI nodes are up on this home
             network (local discovery, _ani._tcp.local; the v1 way ANIs find each other) and, if Tailscale is on, the tailnet.
   TOOLS     what the model may ASK the governor for. The model never runs anything: a short grammar-limited
             pass (pick_tool, same shape as governor.model_intent) lets it name ONE tool or "none"; the governor
@@ -308,8 +308,15 @@ def facts(caps, mem):
     return ("\n\nYour situation right now (live, from the governor): You are ANI, the Agentic Node Interface, running "
             "locally in the ANI pod on the computer %s. The model under you is %s; it runs here, not in the cloud. "
             "Only the governor uses the network, never you. You only have the abilities in this list; use one only "
-            "when it is ready. %s Your tools: %s. ANI nodes: %s. %s"
-            % (NODE, MODEL_NAME, tool_time(), tool_list_now(caps, mem, state, nodes), node_line, tool_memory(mem)))
+            "when it is ready. Your tools: %s. ANI nodes: %s. %s"
+            % (NODE, MODEL_NAME, tool_list_now(caps, mem, state, nodes), node_line, tool_memory(mem)))
+
+
+def clock():
+    """The time line, kept apart from facts() so the governor can put it LAST in the prompt: it changes every
+    minute, and llama.cpp re-reads everything after the first changed token (on 1 Arm core that was ~250 tokens,
+    about 28 s, per message; naboo 2026-12-17, task 690a2855)."""
+    return "\n\n" + tool_time()
 
 
 if __name__ == "__main__":
