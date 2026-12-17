@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- ANI phone page: served by api.py at GET / (open, holds no secrets). Pair once with the 6-digit code from /pair;
+     the token stays in this browser's localStorage and goes only to this same ANI as "Authorization: Bearer". -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ANI</title>
+<style>
+ body{font:17px/1.4 system-ui,sans-serif;margin:0;background:#111;color:#eee;display:flex;flex-direction:column;height:100vh}
+ header{padding:.6em 1em;background:#222;font-weight:600}
+ header small{font-weight:400;color:#999}
+ #log{flex:1;overflow-y:auto;padding:1em}
+ .m{margin:.4em 0;padding:.5em .8em;border-radius:12px;max-width:85%;white-space:pre-wrap}
+ .you{background:#2b4a7a;margin-left:auto}.ani{background:#2a2a2a}.err{background:#6a2222}
+ form{display:flex;gap:.5em;padding:.6em;background:#222}
+ input{flex:1;min-width:0;font:inherit;padding:.6em;border-radius:8px;border:0}
+ button{font:inherit;padding:.6em 1em;border-radius:8px;border:0;background:#4a7ad0;color:#fff}
+ button:disabled{opacity:.5}
+</style></head><body>
+<header>ANI <small id="node"></small></header>
+<div id="log"></div>
+<form id="pair" hidden>
+ <input id="code" inputmode="numeric" maxlength="6" placeholder="6-digit code from /pair" autocomplete="off">
+ <input id="client" maxlength="40" placeholder="name for this phone" value="phone">
+ <button>Pair</button>
+</form>
+<form id="ask" hidden>
+ <input id="text" placeholder="Ask ANI" autocomplete="off">
+ <button id="send">Send</button>
+</form>
+<script>
+const $ = id => document.getElementById(id), KEY = "ani_token";
+function say(text, cls) { const d = document.createElement("div"); d.className = "m " + cls; d.textContent = text;
+  $("log").appendChild(d); $("log").scrollTop = 1e9; return d; }
+function show() { const t = localStorage.getItem(KEY); $("pair").hidden = !!t; $("ask").hidden = !t; (t ? $("text") : $("code")).focus(); }
+async function call(method, path, body) {
+  const h = {"Content-Type": "application/json"}, t = localStorage.getItem(KEY);
+  if (t) h.Authorization = "Bearer " + t;
+  const r = await fetch(path, {method, headers: h, body: body ? JSON.stringify(body) : undefined});
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  return [r.status, j];
+}
+fetch("/v1/version").then(r => r.json()).then(v => { $("node").textContent = "on " + v.node; }).catch(() => {});
+$("pair").onsubmit = async e => { e.preventDefault();
+  const [s, j] = await call("POST", "/v1/pair", {code: $("code").value.trim(), client: $("client").value.trim()});
+  if (s === 200 && j.token) { localStorage.setItem(KEY, j.token); say("Paired as " + j.client + ".", "ani"); }
+  else say("Pairing failed: " + (j.error || s), "err");
+  $("code").value = ""; show(); };
+$("ask").onsubmit = async e => { e.preventDefault();
+  const text = $("text").value.trim(); if (!text) return;
+  say(text, "you"); $("text").value = ""; $("send").disabled = true;
+  const wait = say("…", "ani"), t0 = Date.now();
+  try {
+    const [s, j] = await call("POST", "/v1/ask", {text});
+    if (s === 401) { localStorage.removeItem(KEY); wait.className = "m err"; wait.textContent = "Not paired any more. Get a new code with /pair."; show(); }
+    else if (s === 200) wait.textContent = j.answer + "  (" + Math.round((Date.now() - t0) / 1000) + " s)";
+    else { wait.className = "m err"; wait.textContent = "Error: " + (j.error || s); }
+  } catch (err) { wait.className = "m err"; wait.textContent = "Can't reach ANI: " + err; }
+  $("send").disabled = false; $("text").focus(); };
+show();
+</script></body></html>

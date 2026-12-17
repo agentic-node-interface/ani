@@ -73,6 +73,10 @@ def call(method, path, body=None, token=None):
 
 
 check("version open", call("GET", "/v1/version")[0] == 200)
+with urllib.request.urlopen(BASE + "/", timeout=5) as r:
+    page = r.read().decode()
+    check("phone page open, html, no token in it", r.status == 200 and r.headers["Content-Type"].startswith("text/html")
+          and "/v1/pair" in page and "Bearer" in page, r.status)
 check("tools closed without token", call("GET", "/v1/tools")[0] == 401)
 check("ask closed without token", call("POST", "/v1/ask", {"text": "hi"})[0] == 401)
 check("pair with no code -> 403", call("POST", "/v1/pair", {"code": "1", "client": "c"})[0] == 403)

@@ -21,7 +21,8 @@ import registry  # noqa: E402
 import situation  # noqa: E402
 
 API_VERSION = "1"
-OPEN = {("GET", "/v1/version"), ("POST", "/v1/pair")}   # everything else needs a paired client's token
+OPEN = {("GET", "/"), ("GET", "/v1/version"), ("POST", "/v1/pair")}   # everything else needs a paired client's token
+PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat.html")   # phone page: pair + ask, no secrets
 PORT = int(os.environ.get("ANI_API_PORT", "8790"))
 HOST = os.environ.get("ANI_API_HOST", "0.0.0.0")     # inside the pod; the host publishes it on loopback only
 MAX_BODY = 16_000
@@ -103,6 +104,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.authorized("GET"):
             return
+        if self.path == "/":
+            try:
+                page = open(PAGE, "rb").read()
+            except OSError:
+                return self.send(404, {"error": "no phone page in this build"})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+            self.end_headers()
+            return self.wfile.write(page)
         try:
             if self.path == "/v1/version":
                 return self.send(200, {"api": API_VERSION, "ani": _Gov.get().manifest.get("version"),
