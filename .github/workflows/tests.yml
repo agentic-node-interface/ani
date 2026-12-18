@@ -23,6 +23,9 @@ jobs:
       - name: ANI governor (/user NAME switches the person at the console)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_user_switch.py
+      - name: ANI governor (/forget WORDS lists matches, removes them only after a typed yes, day logs untouched)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_forget.py
       - name: ani-users host tool (add, remove keeps or deletes memory, safe ids, list)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_users_tool.py

@@ -371,7 +371,9 @@ def heading(first):
     if first:
         print("  ANI is a chatbot running on your computer. What it can do depends on what you allow it to do.")
         print("  It remembers your chats, kept encrypted on this computer.")
-        print("  Type a question and press Enter. Type /nodes to see other ANI computers here,\n  /pair to connect a program to ANI, /exit to quit.\n")
+        print("  Type a question and press Enter. Type /nodes to see other ANI computers here,\n"
+              "  /pair to connect a program to ANI, /forget and a few words to remove something ANI remembers,\n"
+              "  /exit to quit.\n")
     print("  Starting, one moment...", flush=True)
 
 
@@ -399,6 +401,47 @@ def show_memory(mem, arg):
     days = mem.day_names()
     print("Days we chatted: %s" % (", ".join(days) if days else "none yet"))
     print("Type /memory and a day, such as /memory %s, to see it." % (days[-1] if days else memory.stamp()[:10]))
+
+
+FORGET_CMD = re.compile(r"/forget(?:\s+(.*))?$", re.I | re.S)
+
+
+def forget_facts(mem, words, ask=None):
+    """/forget WORDS in the console (V1-MEMORY-IAM-PLAN 2026-12-18, section 2). Only this person's facts (mem is
+    the memory of whoever is talking now). Every match is listed first, then nothing changes unless the person
+    types exactly yes, the same rule as ani-permissions (and the planned ani-memory delete): " yes", "Yes" or
+    "yes please" keep everything. Day files are never edited. ask is input unless a test passes its own."""
+    ask = ask or input                  # looked up now, so a test that replaces governor.input is used
+    words = (words or "").strip()
+    if not words:
+        print("\nType /forget and the words to look for, such as /forget pizza.")
+        return
+    if mem.state == "locked" or not mem.can_save:
+        print("\nMy memory can't be changed right now, so nothing was forgotten.")
+        return
+    found = mem.matching_facts(words)
+    if not found:
+        print("\nNothing I remember matches %s." % words)
+        return
+    print("\nI remember:")
+    for l in found:
+        print("  " + memory.Memory.shown(l))
+    try:
+        sure = ask(("Delete this one?" if len(found) == 1 else "Delete these %d?" % len(found)) +
+                   " Type yes to delete, or anything else to keep: ")
+    except (EOFError, KeyboardInterrupt):
+        sure = ""
+    if sure.rstrip("\r\n") != "yes":
+        print("\nNothing was forgotten.")
+        return
+    try:
+        n = mem.forget(found)
+    except OSError:
+        log("forget failed")
+        print("\nI could not change my memory, so nothing was forgotten.")
+        return
+    log("forget %d facts" % n)              # how many, never which: the log has no chat text
+    print("\nForgotten. Our chats saved by day are kept as they were.")
 
 
 def show_link(url, line=True):
@@ -486,6 +529,10 @@ def chat(gov):
                 show_memory(mem, line[7:].strip())
             except OSError:
                 print("\nI could not open that part of my memory.")
+            continue
+        cmd = FORGET_CMD.match(line)
+        if cmd:
+            forget_facts(mem, cmd.group(1))   # before the gate, so "/forget me" is never its "forget" refusal
             continue
         if mem.state == "locked" and p == "start fresh":
             print("\nI will begin a new memory. The memories I can't open are kept, set aside, not deleted.")
