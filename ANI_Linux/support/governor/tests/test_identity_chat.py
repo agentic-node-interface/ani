@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 GOV = os.path.dirname(HERE)
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(GOV)))   # repository top
+os.umask(0o022)    # the usual umask, so the 0600 check below tests the code, not the shell
 T = tempfile.mkdtemp()
 MEM, KEY = os.path.join(T, "memory"), os.path.join(T, "key")
 os.makedirs(MEM)
@@ -96,6 +97,8 @@ check("9: first run writes self.json.age", os.path.exists(identity.path()))
 check("9: first run asks the model nothing", naming_calls() == [] and SENT == [], SENT)
 check("9: 'what's your name?' -> My name is ANI.", "My name is ANI." in out, out)
 check("9: record is encrypted", open(identity.path(), "rb").read().startswith(b"FAKE-AGE "))
+check("9: record is owner-only (0600), like users.json", os.stat(identity.path()).st_mode & 0o777 == 0o600,
+      oct(os.stat(identity.path()).st_mode & 0o777))
 first = identity.load()
 check("8: record has version and an empty pod key fingerprint (plan item 6)",
       first["version"] == "test" and first["pod_key_fingerprint"] == "" and first["born"] and first["name"] == "ANI",

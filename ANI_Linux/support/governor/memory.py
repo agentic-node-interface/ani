@@ -73,7 +73,14 @@ def chat_text(line):
 
 # --- encryption: age does all of it ----------------------------------------------------------------------------
 def encrypt_to(path, text):
+    """Encrypt text to path, owner-only (0600) like users.json: the file exists at 0600 before age writes into it,
+    so no reader ever sees it wider, whatever the umask."""
     tmp = path + ".tmp"
+    try:
+        os.remove(tmp)                                     # a stale tmp could carry a wider mode or be a link
+    except FileNotFoundError:
+        pass
+    os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600))
     done = subprocess.run([AGE, "-e", "-i", KEY, "-o", tmp], input=text.encode(), capture_output=True)
     if done.returncode != 0:
         try:
@@ -81,6 +88,7 @@ def encrypt_to(path, text):
         except OSError:
             pass
         raise OSError("could not encrypt")
+    os.chmod(tmp, 0o600)                                   # in case the writer replaced the file
     os.replace(tmp, path)
 
 
