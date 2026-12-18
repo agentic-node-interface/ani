@@ -23,7 +23,8 @@
 # Needs, from the launcher: IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR (GOV_IMAGE optional).
 HERE=$(cd "$(dirname "$0")" && pwd)
 URL=${ANI_UPDATE_URL:-https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/latest.txt}
-HELPER="docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"   # = manifest.json images.helper
+pin() { sed -n 's/^ *"'"$1"'": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$HERE/manifest.json" | head -n 1; }
+HELPER=$(pin helper)   # manifest.json images.helper: the one list, as in run_pod.sh
 GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
 POD=${POD:-ani}
 SCOPE="ghcr.io/phillipabell/ani-governor"   # the only image path ANI's signature rule covers
@@ -58,7 +59,7 @@ if [ "${1:-}" = publish ]; then
   echo "#   sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt"
   echo "version=$(version_of "$HERE/manifest.json")"
   echo "base=https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/"
-  echo "image=$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$S/install.sh")"
+  echo "image=$(pin model)"                    # manifest.json images.model, the pin install.sh uses too
   # The signed governor, once CI has built, pushed and signed it (ANI_GOVERNOR_REF=<SCOPE>@sha256:...).
   [ -n "${ANI_GOVERNOR_REF:-}" ] && echo "governor=$ANI_GOVERNOR_REF"
   # A model change, when there is one: "model <old file> <new file> <url> <sha256> <bytes>". None in this version.
@@ -141,6 +142,7 @@ m=$(grep "^model $FILE " "$W/latest.txt" | head -n 1 | tr -d '\r')
 if [ -n "$m" ]; then
   set -- $m
   case "$3$5$6" in *[!A-Za-z0-9._-]*) no ;; esac
+  [ -n "$HELPER" ] || no                                 # no helper pin in manifest.json: never pull an unpinned image
   echo "Getting the new AI model (the long part)."
   podman run --rm -v "$VOLUME:/models" -e FILE="$3" -e URL="$4" -e SHA="$5" -e SIZE="$6" \
     "$HELPER" sh /models/get_model.sh || no

@@ -234,7 +234,7 @@ f=${url#file://}; [ -f "$f" ] || exit 22
 if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
 EOF
 chmod +x "$T/lbin/curl"
-PUB="$T/pub"; INST="$T/inst"; ENGINE=$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$HERE/install.sh")
+PUB="$T/pub"; INST="$T/inst"; ENGINE=$(sed -n 's/^ *"model": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$HERE/governor/manifest.json" | head -n 1)
 publish() {  # publish <version> : a newer ANI, served from $PUB
   rm -rf "$PUB"; mkdir -p "$PUB/governor"
   for f in $(sh "$HERE/governor/upgrade.sh" files); do mkdir -p "$PUB/governor/$(dirname "$f")"; cp "$HERE/governor/$f" "$PUB/governor/$f"; done
@@ -454,15 +454,17 @@ images_pinned() {
   G="$HERE/governor"; M="$G/manifest.json"
   pin() { sed -n 's/^ *"'"$1"'": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$M" | head -n 1; }
   for k in model search tailscale helper base; do [ -n "$(pin $k)" ] || return 1; done
-  [ "$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$HERE/install.sh")" = "$(pin model)" ] &&
-  [ "$(sed -n 's/^HELPER="\([^"]*\)".*/\1/p' "$HERE/install.sh")" = "$(pin helper)" ] &&
-  [ "$(sed -n 's/^HELPER="\([^"]*\)".*/\1/p' "$G/upgrade.sh")" = "$(pin helper)" ] &&
+  # install.sh and upgrade.sh read the pins from manifest.json themselves (no copy): run their own pin lines.
+  grep -E '^(pin\(\) |(IMAGE|HELPER|PYBASE)=\$\(pin )' "$HERE/install.sh" > "$T/ipins.sh" &&
+  [ "$(HERE="$HERE" sh -c '. "$1"; echo "$IMAGE|$HELPER|$PYBASE"' sh "$T/ipins.sh")" = "$(pin model)|$(pin helper)|$(pin base)" ] &&
+  grep -E '^(pin\(\) |HELPER=\$\(pin )' "$G/upgrade.sh" > "$T/upins.sh" &&
+  [ "$(HERE="$G" sh -c '. "$1"; echo "$HELPER"' sh "$T/upins.sh")" = "$(pin helper)" ] &&
+  ! grep -q '@sha256:[0-9a-f]\{64\}' "$HERE/install.sh" "$G/upgrade.sh" &&
   [ "$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$ROOT/ANI_Mac/support/install.sh")" = "$(pin model)" ] &&
   [ "$(sed -n 's/^HELPER="\([^"]*\)".*/\1/p' "$ROOT/ANI_Mac/support/install.sh")" = "$(pin helper)" ] &&
   [ "$(sed -n 's/^\$Image *= *"\([^"]*\)".*/\1/p' "$ROOT/ANI_Windows/support/install.ps1" | tr -d '\r')" = "$(pin model)" ] &&
   [ "$(sed -n 's/^\$Helper *= *"\([^"]*\)".*/\1/p' "$ROOT/ANI_Windows/support/install.ps1" | tr -d '\r')" = "$(pin helper)" ] &&
   [ "$(sed -n 's/^FROM //p' "$G/Containerfile")" = "$(pin base)" ] &&
-  [ "$(sed -n 's/^PYBASE="\([^"]*\)".*/\1/p' "$HERE/install.sh")" = "$(pin base)" ] &&
   [ "$(sed -n 's/^PYBASE="\([^"]*\)".*/\1/p' "$HERE/uninstall.sh")" = "$(pin base)" ] &&
   grep -q '^image=.*@sha256:' "$HERE/latest.txt" &&
   ! grep -n -E '(docker\.io|ghcr\.io)/[^ "]*:[A-Za-z0-9._-]+(["} ]|$)' "$G/run_pod.sh" "$G/upgrade.sh" "$HERE/install.sh" "$G/Containerfile" | grep -v '@sha256:' | grep -q . &&

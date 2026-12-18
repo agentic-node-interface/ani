@@ -14,8 +14,11 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 
-IMAGE="ghcr.io/ggml-org/llama.cpp:light-b12921@sha256:e267d0ad694b513ee0270ea4b5354ca1478975956464d660e590a3e5986f4936"   # official llama.cpp CLI image, amd64 + arm64; pinned by digest (= governor/manifest.json images.model)
-HELPER="docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"   # only used to download + checksum the model into the volume (= manifest.json images.helper)
+# Third-party images: one list, governor/manifest.json "images" (SIGNING-V1.md item 4), read here as in run_pod.sh and
+# upgrade.sh, so the installer carries no copy of its own. pin NAME prints that entry (name@sha256:...), or nothing.
+pin() { sed -n 's/^ *"'"$1"'": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$HERE/governor/manifest.json" | head -n 1; }
+IMAGE=$(pin model)     # official llama.cpp CLI image, amd64 + arm64
+HELPER=$(pin helper)   # only used to download + checksum the model into the volume
 GOV_IMAGE="localhost/ani-governor:latest"         # the governor: the signed release pulled by digest, else built here
 # Signed releases (SIGNING-V1.md, task 316a27b4). When latest.txt in this download carries
 # governor=ghcr.io/phillipabell/ani-governor@sha256:<digest> (CI writes it after building and signing), the governor is
@@ -31,7 +34,7 @@ GREF=$(sed -n 's/^governor=//p' "$HERE/latest.txt" 2>/dev/null | tr -d '\r' | he
 # no latest.txt carries governor=, and a signed release without this file stops the install (fail closed).
 PUBKEY="$HERE/ani-release.pub"
 CFGDIR="$HOME/.config/containers"                 # the person's own Podman config; only ANI's entry is added (merged)
-PYBASE="docker.io/library/python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc"   # = manifest.json images.base; runs ani_trust_setup.py when the host has no python3
+PYBASE=$(pin base)     # runs ani_trust_setup.py when the host has no python3
 VOLUME="${ANI_TEST_VOLUME:-ani-models}"
 MEMORY="${ANI_TEST_MEMORY:-ani-memory}"          # ANI's memory of your chats, encrypted; mounted at /memory in the chat
 KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory, made by ANI at first start; kept in the
@@ -140,6 +143,8 @@ mkdir -p "$LOGDIR"; LOG="$LOGDIR/install.log"
 { echo; echo "==== ANI install $(date) : $OS $ARCH, $MEM_GB GB memory, $NAME"; } >> "$LOG"
 note() { echo "-- $*" >> "$LOG"; }
 fail() { printf '\n%s\nNothing is broken; you can simply try again.\nThe details are in: %s\n' "$*" "$LOG"; exit 1; }
+[ -n "$IMAGE" ] && [ -n "$HELPER" ] && [ -n "$PYBASE" ] || { note "no image pins in governor/manifest.json"
+  fail "This download of ANI is incomplete. Download ANI again from https://github.com/phillipabell/agentic-node-interface"; }
 trap 'rc=$?; [ "$rc" = 0 ] || [ "$rc" = 1 ] || printf "\nThe install stopped unexpectedly. The details are in: %s\n" "$LOG"' EXIT
 
 say "Installing ANI (Agentic Node Interface). This needs the internet and can take a while."
