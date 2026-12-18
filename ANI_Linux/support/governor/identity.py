@@ -1,8 +1,10 @@
 """ANI's own identity record, /memory/self.json.age (V1-MEMORY-IAM-PLAN section 3; review item 1).
 
-    {"type": "machine", "given_name": "ANI", "name": "ANI", "chosen_at": "", "pending": false, "born": "..."}
+    {"type": "machine", "given_name": "ANI", "name": "ANI", "chosen_at": "", "pending": false, "born": "...",
+     "version": "...", "pod_key_fingerprint": ""}
 
-given_name is what the person called ANI; name is the name ANI uses. Both start as "ANI".
+given_name is what the person called ANI; name is the name ANI uses. Both start as "ANI". version is the ANI version
+that made the record; pod_key_fingerprint stays empty until the pod key (DECISIONS 12-15) exists (plan item 6).
   give(rec, word)    the person gives ANI a name ("I'll call you Sol"). Only the person's own typed turn calls it.
                      Opens ONE choice.
   choose(rec, text)  the naming pass's answer. The governor accepts exactly "keep" (use the given name) or one
@@ -22,7 +24,8 @@ import memory
 #   "choose"  at the first run ANI picks its own name once (the same naming pass, nothing else can set it).
 FIRST_NAME = "ANI"
 
-DEFAULT = {"type": "machine", "given_name": "ANI", "name": "ANI", "chosen_at": "", "pending": False, "born": ""}
+DEFAULT = {"type": "machine", "given_name": "ANI", "name": "ANI", "chosen_at": "", "pending": False, "born": "",
+           "version": "", "pod_key_fingerprint": ""}
 NAME_RE = re.compile(r"[^\W\d_]{1,20}(?:['-][^\W\d_]{1,20})?")
 MAX_NAME = 20
 
@@ -53,12 +56,13 @@ def save(rec):
     memory.encrypt_to(path(), json.dumps({k: rec[k] for k in DEFAULT}, ensure_ascii=False) + "\n")
 
 
-def first_run(mode=None):
+def first_run(mode=None, version=""):
     """Write the record once, at the first run. True when it was written now. In "choose" mode (FIRST_NAME) the new
     record has an open choice, so the governor's naming pass lets ANI pick its own name once."""
     if os.path.exists(path()):
         return False
-    rec = dict(DEFAULT, born=memory.stamp(), pending=(mode or FIRST_NAME) == "choose")
+    rec = dict(DEFAULT, born=memory.stamp(), pending=(mode or FIRST_NAME) == "choose",
+               version=str(version or ""))
     save(rec)
     return True
 

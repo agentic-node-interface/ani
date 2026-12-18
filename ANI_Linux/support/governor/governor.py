@@ -498,7 +498,7 @@ def chat(gov):
     mem, history = gov.mem, []
     if mem.can_save:                        # ANI's own record (plan item 6): made once, by the chat window only
         try:
-            identity.first_run()
+            identity.first_run(version=gov.manifest.get("version"))
             rec = identity.load()
             if rec.get("pending"):          # "choose" mode, or a naming pass that never finished
                 gov.naming_pass(rec)
