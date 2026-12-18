@@ -194,6 +194,26 @@ class Governor:
         self.user = user or registry.users()[0]     # who is speaking; /user NAME switches it later (plan item 3)
         self.mem = memory.Memory(memory.folder(self.user))   # only this person's folder, never anyone else's
 
+    def switch_user(self, name):
+        """/user NAME in the console (plan item 3): the person at the console is now NAME, found in users.json by id
+        or name. Opens only that person's memory folder. Unknown names are refused; nothing changes. No password
+        in v1 (DECISIONS 12-14). Returns the line to show."""
+        import registry
+        want = name.strip().lower()
+        found = [u for u in registry.users() if want and want in (u.id.lower(), (u.name or "").lower())]
+        if not found:
+            log("user switch refused: no such user")          # the typed name is not logged, only that it failed
+            return "There is no one called %s here. The owner can add people with ani-users add." % name.strip()
+        u = found[0]
+        try:
+            mem = memory.Memory(memory.folder(u))
+        except ValueError:
+            log("user switch refused: bad memory folder for %s" % u.id)
+            return "I could not open %s's memory, so I am still talking with the same person." % (u.name or u.id)
+        log("user switch %s -> %s" % (self.user.id, u.id))
+        self.user, self.mem = u, mem
+        return "Now talking with %s." % (u.name or u.id)
+
     def system(self, lang):
         reply_in = "The person writes in %s. Answer only in %s." % ((gate.LANG_NAMES[lang],) * 2)
         # Fixed text first, then what changes rarely, then per-message lines LAST: llama.cpp re-reads everything
@@ -208,7 +228,9 @@ class Governor:
         for ONE live fact (situation.TOOLS); the governor runs it and returns a system message, or None."""
         name = getattr(self, "forced", None) or (pick or pick_tool)(line)
         import registry
-        user = registry.users()[0]          # IAM v1: one user, the owner; who-is-speaking comes later
+        # Plan item 3: check the CURRENT person (set by /user NAME), not users()[0]. Plan item 1 (task ab703c76,
+        # gonk cb9f062) changes this same line to registry.user(self.user_id); on merge keep the current-person check.
+        user = getattr(self, "user", None) or registry.users()[0]
         if name != "none" and "*" not in user.tools and name not in user.tools:
             log("tool %s refused for user %s" % (name, user.id))
             return "\n\nThe %s check is not allowed for this person." % name
@@ -395,6 +417,21 @@ def chat(gov):
         if p == "nodes" and line.startswith("/"):
             found, why = discovery.read()
             print("\n" + ("\n".join(discovery.lines(found)) if found is not None else "I can't see other ANI computers: %s." % why))
+            continue
+        if (p == "user" or p.startswith("user ")) and line.startswith("/"):
+            name = line[5:].strip()
+            if not name:
+                u = gov.user
+                print("\nYou are talking as %s. To switch, type /user NAME." % (u.name or u.id))
+                continue
+            before = gov.user
+            print("\n" + gov.switch_user(name))
+            if gov.user is not before:          # a new person: their own memory, and none of the last person's chat
+                mem, history = gov.mem, []
+                if mem.state == "known" and mem.name():
+                    print("Hi %s, good to see you again." % mem.name())
+                elif mem.state == "locked":
+                    print(memory.LOCKED)
             continue
         if p.startswith("memory") and line.startswith("/"):
             try:
