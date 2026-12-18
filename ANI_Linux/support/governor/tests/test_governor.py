@@ -176,6 +176,56 @@ locked = memory.Memory()
 check("key missing: memory is locked, files untouched", locked.state == "locked" and len(locked.files()) >= 2)
 check("key-missing reply unchanged", memory.LOCKED.startswith("I have memories from before, but I can't open them"))
 
+# "who owns my memory?": one fixed answer from the gate, no model (plan test 6) -----------------------------------------
+OWNER_ASKS = ["Who owns my memory?", "who owns my data", "Where is my memory kept?", "where are my chats stored",
+              "Do you send my data anywhere?", "do you share my information with anyone",
+              "Does my data ever leave this computer?", "is my data private?", "Who can see my memories?",
+              "where do you keep my data", "Will you sell my data?", "whose memory is it"]
+for q in OWNER_ASKS:
+    check("owner question: %r -> memory_owner" % q, gate.classify(q) == "memory_owner", gate.classify(q))
+NOT_OWNER = ["what do you remember about me", "do you have a memory", "what is in your memory",
+             "do you remember my name", "where did we leave off", "my memory is bad lately",
+             "where is the information about flights", "who has the data on climate change", "where is my car",
+             "is my data plan expensive", "can you see our chat history", "how does human memory work",
+             "tell me about data privacy laws", "send me a joke", "forget everything", "please delete your memory"]
+for q in NOT_OWNER:
+    check("not an owner question: %r" % q, gate.classify(q) != "memory_owner", gate.classify(q))
+OWNER_EN = gate.FIXED["memory_owner"]["en"]
+reply, lang = g2.gate("Who owns my memory?")
+check("owner answer: fixed, no model", reply == OWNER_EN and lang == "en", reply)
+check("owner answer: starts 'You do.' and says it stays on this computer",
+      OWNER_EN.startswith("You do. Your memory is kept only on this computer"), OWNER_EN)
+check("owner answer: 'Nothing goes to us', never 'nothing goes anywhere' or 'sent anywhere'",
+      "Nothing goes to us" in OWNER_EN and "anywhere" not in OWNER_EN.lower(), OWNER_EN)
+check("owner answer: names how to see, copy and delete",
+      all(w in OWNER_EN for w in ("/memory", "ani-memory show", "ani-memory export", "ani-memory delete")), OWNER_EN)
+check("owner answer: ANI itself never deletes it", "ANI itself can never delete it" in OWNER_EN, OWNER_EN)
+check("owner answer: websites ANI searches are on their own terms", "their own terms" in OWNER_EN, OWNER_EN)
+check("owner answer: 'send my data' is not the unsure reply first",
+      g2.gate("do you send my data anywhere?", say=lambda *_: check("no 'let me check' for an owner question",
+                                                                    False))[0] == OWNER_EN)
+for q, want in (("¿De quién es mi memoria?", "es"), ("À qui appartient ma mémoire ?", "fr"),
+                ("Où sont stockées mes données ?", "fr"), ("Wem gehören meine Daten?", "de"),
+                ("Onde ficam meus dados?", "pt"), ("Di chi è la mia memoria?", "it"),
+                ("Dove sono i miei dati?", "it")):
+    reply, _ = g2.gate(q)
+    check("owner answer in the asker's language: %r -> %s" % (q, want), reply == gate.FIXED["memory_owner"][want],
+          reply)
+for k, v in gate.FIXED["memory_owner"].items():
+    check("owner answer (%s) keeps the command names and /memory" % k,
+          all(w in v for w in ("/memory", "ani-memory show", "ani-memory export", "ani-memory delete")), v)
+check("owner question in a language without a translation falls back to English",
+      gate.decide("memory_owner", {}, "ja", text="who owns my memory") == OWNER_EN)
+readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+check("README has a 'Your memory' section with the same promise",
+      "## Your memory" in readme and "You do. Your memory is kept only on this computer" in readme
+      and "Nothing goes to us, the makers of ANI" in readme)
+check("README names ani-memory show, export and delete",
+      all(w in readme for w in ("ani-memory show", "ani-memory export", "ani-memory delete")))
+check("README data terms line", "\nYour data: " in readme and "Nothing goes to us" in readme.split("\nYour data: ")[1])
+check("README never promises 'nothing goes anywhere'", "goes anywhere" not in readme.lower()
+      and "never leaves" not in readme.lower())
+
 # permission requests: ANI never changes its own permissions; it names the command the person can run --------------
 def perm(text):
     return gate.decide(gate.classify(text), {}, "en", text=text)
