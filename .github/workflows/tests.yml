@@ -26,6 +26,9 @@ jobs:
       - name: ani-users host tool (add, remove keeps or deletes memory, safe ids, list)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_users_tool.py
+      - name: Review fixes (naming record, AND rule, API bound to the paired person, save rule)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_review_fixes.py
       - name: ANI name pickup in the 14 languages
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_names.py

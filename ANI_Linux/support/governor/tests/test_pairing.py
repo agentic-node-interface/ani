@@ -139,7 +139,8 @@ st, a = call("POST", "/v1/ask", {"text": "hi"}, sam_tok)
 check("sam token answers from users/sam with sam's tools", st == 200 and a["answer"] == "sam|users/sam|time,memory",
       (st, a))
 st, a = call("POST", "/v1/ask", {"text": "hi", "user": "owner", "user_id": "owner"}, sam_tok)
-check("user id in the body is ignored", a.get("answer", "").startswith("sam|"), (st, a))
+check("user id in the body never picks the person (refused, review item 4)",
+      st == 403 and not a.get("answer"), (st, a))
 check("old token asks as owner", call("POST", "/v1/ask", {"text": "hi"}, old)[1].get("answer", "").startswith("owner|"))
 with open(USERS, "w") as f:
     json.dump([{"id": "owner", "tools": ["*"]}], f)

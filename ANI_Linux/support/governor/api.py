@@ -40,7 +40,8 @@ class _Gov:
     lock = threading.Lock()
 
     @classmethod
-    def get(cls, uid=pairing.OWNER):
+    def get(cls, uid=None):
+        uid = uid or pairing.OWNER
         with cls.lock:
             if uid not in cls.govs:
                 user = registry.user(uid)
@@ -53,6 +54,11 @@ class _Gov:
     def forget(cls, uid):
         with cls.lock:
             cls.govs.pop(uid, None)
+
+
+# Request fields a client might use to say who it is. All are ignored as identity: the person is the one the
+# client was paired for (pairing.binding). A body that names someone else is refused (review item 4).
+WHO_FIELDS = ("user", "user_id", "userId", "uid", "person", "as", "as_user", "owner")
 
 
 def tools_now():
@@ -73,7 +79,7 @@ def tailscale_now():
             "ani_nodes": [{"name": n, "online": up} for n, up in nodes or []]}
 
 
-def ask(text, uid=pairing.OWNER):
+def ask(text, uid=None):
     """One question from the person `uid` (bound to the token) through the same gate and tools as the chat window.
     Returns (answer, tool used or None)."""
     gov = _Gov.get(uid)
@@ -184,7 +190,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/v1/ask":
             return self.send(404, {"error": "unknown path"})
         try:
-            text = str(self.body().get("text", "")).strip()
+            b = self.body()
+            uid = self.user_id                              # from the token (authorized()), never from the body
+            claimed = [str(b[k]) for k in WHO_FIELDS if k in b and b[k] not in (None, "")]
+            if any(c != uid for c in claimed):
+                return self.send(403, {"error": "this client is paired as %s and cannot ask as anyone else" % uid})
+            text = str(b.get("text", "")).strip()
             if not text:
                 return self.send(400, {"error": "missing text"})
             if registry.user(self.user_id) is None:     # removed with ani-users remove since pairing

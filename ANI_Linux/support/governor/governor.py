@@ -263,10 +263,16 @@ class Governor:
         # The CURRENT person (set by /user NAME), re-read from users.json now so a changed tools list counts at
         # once; gone from users.json: no tools at all (plan items 1 and 3).
         user = registry.user(self.user.id) or registry.User(self.user.id, tools=[])
-        if name != "none" and "*" not in user.tools and name not in user.tools:
-            log("tool %s refused for user %s" % (name, user.id))
-            events.record("gate_refusal", intent="tool")
-            return "\n\nThe %s check is not allowed for this person." % name
+        if name != "none":
+            # The AND rule (registry.allowed): machine grant AND the person's tools list AND a ready state. A tool
+            # whose grant is on counts as ready here; run_tool itself reports one that does not answer right now.
+            ok, why = registry.allowed(name, self.caps, user, registry.State.TESTED)
+            if not ok:
+                log("tool %s refused for user %s: %s" % (name, user.id, why))
+                events.record("gate_refusal", intent="tool")
+                if why.endswith("(ani-permissions)"):
+                    return "\n\nThe %s check cannot run: %s. Say so; do not answer as if it ran." % (name, why)
+                return "\n\nThe %s check is not allowed for this person." % name
         result = situation.run_tool(name, self.caps, self.mem, line) if name != "none" else ""
         failed = result.startswith(("Web search is not working", "The %s check did not work" % name))
         log("tool %s -> %s" % (name, "failed" if failed else "ok" if result else "none"))

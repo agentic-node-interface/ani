@@ -220,7 +220,15 @@ def find_name(text, start=0):
 
 def find_facts(text):
     """Facts in something the person typed: (kind, text) pairs. Plain patterns, no model involved.
-    ("name", "") means the person said the stored name is wrong."""
+    ("name", "") means the person said the stored name is wrong.
+
+    The save rule (V1-MEMORY-IAM-PLAN review item 5). A fact is saved only from the current person's own typed turn,
+    and only when the person stated it themselves, which is their consent:
+      - their name, when they introduce themselves ("my name is Sam", in 14 languages);
+      - anything after "remember" ("remember that my sister is Ana");
+      - a first-person liking or dislike in a statement ("I like growing tomatoes"), never in a question.
+    Nothing else is saved: not ANI's answers (save_turn reads only `you`), not tool results, not other people's
+    turns. A turn with none of the three leaves facts.age exactly as it was. /memory shows the person every fact."""
     text = text.replace("\u2019", "'")
     found = []
     wrong = NOT_MY_NAME_RE.search(text)

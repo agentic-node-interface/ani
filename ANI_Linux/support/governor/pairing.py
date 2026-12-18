@@ -57,12 +57,13 @@ def _hash(s):
 OWNER = "owner"
 
 
-def new_code(now=None, user_id=OWNER):
-    """Console /pair: a fresh 6-digit code (replaces any earlier one) for the person `user_id`. Returns the code to show
-    the person. The token the code buys belongs to that person."""
+def new_code(now=None, user_id=None, user=None):
+    """Console /pair: a fresh 6-digit code (replaces any earlier one) for the person `user_id` (or `user`; default the
+    owner). Returns the code to show the person. The token the code buys belongs to that person and no one else.
+    Only the console and the host call this: the API has no way to issue a code (review item 4)."""
     code = "%06d" % secrets.randbelow(1_000_000)
     _save("code.json", {"hash": _hash(code), "expires": (now or time.time()) + CODE_LIFE, "tries": 0,
-                        "user_id": str(user_id or OWNER)})
+                        "user_id": str(user_id or user or OWNER)})
     return code
 
 
@@ -86,7 +87,7 @@ def pair(code, client, now=None):
     token = secrets.token_urlsafe(32)
     clients = [x for x in _load("clients.json", []) if x["name"] != client]
     clients.append({"name": client, "token_sha256": _hash(token), "paired": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "user_id": c.get("user_id") or OWNER})
+                    "user_id": c.get("user_id") or OWNER})     # from the code, never from the client's request
     _save("clients.json", clients)
     return token, None
 
@@ -99,7 +100,7 @@ def binding(header):
     h = _hash(header[7:].strip())
     for x in _load("clients.json", []):
         if hmac.compare_digest(x["token_sha256"], h):
-            return x["name"], x.get("user_id") or OWNER
+            return x["name"], x.get("user_id") or x.get("user") or OWNER
     return None, None
 
 
@@ -108,8 +109,14 @@ def client_for(header):
     return binding(header)[0]
 
 
+def user_for(header):
+    """The person a paired client acts as, or None when the header is not a paired client's. Clients paired before
+    codes named a person were paired by the owner at the console, so they act as the owner."""
+    return binding(header)[1]
+
+
 def clients():
-    return [{"name": x["name"], "paired": x["paired"], "user_id": x.get("user_id") or OWNER}
+    return [{"name": x["name"], "paired": x["paired"], "user_id": x.get("user_id") or x.get("user") or OWNER}
             for x in _load("clients.json", [])]
 
 

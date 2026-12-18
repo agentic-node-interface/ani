@@ -148,8 +148,10 @@ def build(caps, mem, ts_state, ani_nodes, this_node, previous=None):
             c.reason = "date, place, reach, memory, nodes"
         elif name == "web_search":
             import situation
-            c.enabled, c.live = True, situation.search_ready()
-            c.reason = "SearXNG in the pod" + ("" if c.live else ", not answering")
+            c.enabled = bool((caps.get("internet") or (False,))[0])     # needs the internet grant (AND rule)
+            c.live = c.enabled and situation.search_ready()
+            c.reason = ("SearXNG in the pod" + ("" if c.live else ", not answering")) if c.enabled else \
+                "internet is off on this computer"
         elif name in ("tailscale", "nodes"):
             c.enabled = ts_state != "not connected (no Tailscale in this pod)"
             c.live = ani_nodes is not None
@@ -218,6 +220,28 @@ class User:
 
 
 OWNER = "owner"
+
+
+# The AND rule (V1-MEMORY-IAM-PLAN review item 3). A tool runs for a person only when ALL three hold:
+#   1. the machine grant is on: the permission the tool needs (internet, files, computer) is allowed with
+#      ani-permissions on this computer. Tools that need no permission (time, memory, ...) pass this step;
+#   2. the tool is in that person's tools list in users.json ("*" = every tool);
+#   3. the tool's state is ready: State.TESTED or State.USED.
+# No one, the owner included, gets past a machine grant that is off; users.json can only narrow, never widen.
+GRANT_OF = {"web_search": "internet", "tailscale": "internet", "internet": "internet", "files": "files",
+            "computer": "computer"}
+
+
+def allowed(tool, caps, person, state):
+    """(True, "") or (False, why) for one person using one tool. caps = capabilities.live(): name -> (on, reason)."""
+    if person is None or not ("*" in person.tools or tool in person.tools):
+        return False, "not in this person's tools"
+    grant = GRANT_OF.get(tool)
+    if grant and not (caps.get(grant) or (False,))[0]:
+        return False, "%s is off on this computer (ani-permissions)" % grant
+    if int(state) < State.TESTED:
+        return False, "not ready"
+    return True, ""
 
 
 def users_file():
