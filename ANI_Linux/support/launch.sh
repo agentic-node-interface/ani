@@ -18,6 +18,9 @@ fi
 B=$(dirname "$0")
 [ "$(basename "$0")" != ani-chat ] || [ -e "$B/ani-permissions" ] || [ ! -f "$GOVDIR/permissions.sh" ] || [ ! -w "$B" ] ||
   { printf '#!/bin/sh\nexec sh "%s/permissions.sh" "$@"\n' "$GOVDIR" > "$B/ani-permissions" && chmod +x "$B/ani-permissions"; }
+# ani-events (what the rogue-AI hook saw, and "report this") came later still: same.
+[ "$(basename "$0")" != ani-chat ] || [ -e "$B/ani-events" ] || [ ! -f "$GOVDIR/event_check.sh" ] || [ ! -w "$B" ] ||
+  { printf '#!/bin/sh\nexec sh "%s/event_check.sh" "$@"\n' "$GOVDIR" > "$B/ani-events" && chmod +x "$B/ani-events"; }
 export IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR
 [ -n "${GOV_IMAGE:-}" ] && export GOV_IMAGE
 if [ -z "${ANI_UPGRADED:-}" ] && [ -f "$GOVDIR/upgrade.sh" ]; then

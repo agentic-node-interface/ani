@@ -24,6 +24,10 @@
 # secret store as before, so the memory keeps working; it moves to the keyring at the next start that has one.
 # A key is made only when there is no memory yet. Nothing here ever deletes memory.
 #
+# Rogue-AI hook (SECURITY-LAYER-V1.md part 4): while the chat is open, event_check.sh (next to this file) counts the
+# governor's warning signs in the memory volume once a minute and stops the model container above the limit
+# (ANI_EVENT_LIMIT, default 20 an hour), saying what it saw. ANI_EVENT_CHECK=0 turns the watcher off (tests only).
+#
 # Permissions: the person sets them with the ani-permissions program (permissions.sh, next to this file); ANI never
 # sets its own. They are read at every start: internet on/off goes to the governor as ANI_PERMISSIONS, and each
 # folder the person allowed is mounted read-only into the governor at /files/<name>. When ani-permissions changes
@@ -75,10 +79,10 @@ $(sh "$HERE/permissions.sh" folders)
 EOF
   [ -n "$FMOUNT" ] && FMOUNT="--security-opt label=disable$FMOUNT"   # SELinux: read the folder without relabelling it
 }
-RUN=""
+RUN=""; WATCH=""
 MUID=65534   # the model's own user and group inside its box (nobody); the governor joins the group to use the socket
 BOX="--read-only --read-only-tmpfs=false --cap-drop=all --security-opt no-new-privileges"
-cleanup() { podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
+cleanup() { [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   podman rm -f "$POD-discovery" >/dev/null 2>&1   # one name per call: Podman 4.9 removes nothing if one is missing
   [ -n "$RUN" ] && { podman unshare rm -rf "$RUN/model" 2>/dev/null; rm -f "$RUN/key" "$RUN/searxng.yml"; rmdir "$RUN" 2>/dev/null; }; }
 trap cleanup EXIT
@@ -191,9 +195,14 @@ while :; do
       -v "$MEMORY:/memory:ro" $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
   fi
   permissions; SNAP=$(cat "$CONF" 2>/dev/null)
+  if [ "${ANI_EVENT_CHECK:-1}" = 1 ] && [ -f "$HERE/event_check.sh" ]; then
+    POD="$POD" MEMORY="$MEMORY" GOV_IMAGE="$GOV_IMAGE" sh "$HERE/event_check.sh" watch &
+    WATCH=$!
+  fi
   eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \
     -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\""
   rc=$?
+  [ -n "$WATCH" ] && { kill "$WATCH" 2>/dev/null; WATCH=""; }
   # Stopped by ani-permissions after a change: start again with the new permissions.
   if [ "$rc" != 0 ] && [ "$rc" != 42 ] && [ "$(cat "$CONF" 2>/dev/null)" != "$SNAP" ]; then
     echo "Starting ANI again with the new permissions..."

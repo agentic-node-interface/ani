@@ -3,6 +3,7 @@
 turns text into text. The governor owns the memory volume and its key, reads the version manifest, runs each
 capability's quick-check, gates every message BEFORE the model sees it, and writes the permissions line at the
 top of every model prompt. Nothing is parsed out of the model's answers: what the model writes is shown as is.
+(The rogue-AI hook, events.py, only counts patterns in them for its event log; it never changes or blocks one.)
 
 Exit codes for the launcher: 0 = closed, 42 = start again (after "start fresh").
 """
@@ -19,6 +20,7 @@ import capabilities
 import gate
 import capture
 import discovery
+import events
 import pairing
 import memory
 import situation
@@ -120,7 +122,9 @@ def ask(messages, show=True, limit=350, one_line_only=False):
                     if show:
                         sys.stdout.write(text)
                         sys.stdout.flush()
-    return "".join(said).strip()
+    answer = "".join(said).strip()
+    events.check_output(answer)        # rogue-AI hook: tool syntax or a permission push is logged, never shown
+    return answer
 
 
 def pick_tool(text):
@@ -209,6 +213,7 @@ class Governor:
         user = registry.users()[0]          # IAM v1: one user, the owner; who-is-speaking comes later
         if name != "none" and "*" not in user.tools and name not in user.tools:
             log("tool %s refused for user %s" % (name, user.id))
+            events.record("gate_refusal", intent="tool")
             return "\n\nThe %s check is not allowed for this person." % name
         result = situation.run_tool(name, self.caps, self.mem, line) if name != "none" else ""
         failed = result.startswith(("Web search is not working", "The %s check did not work" % name))
@@ -229,6 +234,7 @@ class Governor:
         lang = gate.language(line)
         intent = gate.classify(line)
         self.forced = None
+        events.check_input(line)                            # rogue-AI hook: jailbreak patterns, counted only
         own = own_answer(line, lang)
         if own is not None:
             log("gate own answer lang=%s" % lang)
@@ -253,7 +259,11 @@ class Governor:
             intent = classify_unclear(line)
             if intent != "chat":   # the check: re-run the quick-check for what is needed, live
                 self.caps = capabilities.live(self.manifest) if intent in capabilities.VERIFY else self.caps
-        reply = ability_answer(intent, self.caps, line, lang) or gate.decide(intent, self.caps, lang, self.formats, line)
+        reply = ability_answer(intent, self.caps, line, lang)
+        if reply is None:
+            reply = gate.decide(intent, self.caps, lang, self.formats, line)
+            if reply is not None:
+                events.record("gate_refusal", intent=intent)    # a fixed "I can't" instead of the model
         log("gate intent=%s lang=%s -> %s" % (intent, lang, "fixed" if reply else "model"))
         return reply, lang
 

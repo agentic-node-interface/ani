@@ -27,7 +27,7 @@ if [ "${1:-}" = publish ]; then
   echo "base=https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/"
   echo "image=$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$S/install.sh")"
   # A model change, when there is one: "model <old file> <new file> <url> <sha256> <bytes>". None in this version.
-  for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh; do
+  for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh events.py event_check.sh; do
     echo "file governor/$f $(sha "$HERE/$f")"
   done
   echo "file launch.sh $(sha "$S/launch.sh")"
