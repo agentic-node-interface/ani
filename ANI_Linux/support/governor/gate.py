@@ -62,9 +62,10 @@ def memory_owner_lang(text, lang):
     return next((k for k, v in MEMORY_OWNER_OTHER_C.items() if any(p.search(text) for p in v)), lang)
 
 RULES = {
-    # Asking ANI to wipe its memory. The pod never erases memory (task c03b3ea8); the uninstaller does.
-    "forget": [r"\bforget (everything|all|me|what)\b", r"\b(erase|delete|wipe|clear) (your|all|the|my) "
-               r"(memory|memories|chats?|history)\b", r"\bolvida(r)? todo\b", r"\boublie(r)? tout\b",
+    # Asking ANI to wipe its memory. The pod never erases memory (task c03b3ea8); the person does, on the host, with
+    # ani-memory delete (memory.sh) or the uninstaller.
+    "forget": [r"\bforget (everything|all|me|what)\b",
+               r"\b(erase|delete|wipe|clear) (your|all|the|my|all (of )?(your|my|the)) (memory|memories|chats?|history)\b", r"\bolvida(r)? todo\b", r"\boublie(r)? tout\b",
                r"\bvergiss alles\b"],
     # Asking ANI to change what it is allowed to do. ANI never changes its own permissions: it names the command
     # the person can run (the ani-permissions program, outside the pod). See permission_reply().
@@ -189,12 +190,12 @@ FIXED = {
                      "de": "Im Moment kann ich auf deinem Computer nichts tun.",
                      "pt": "Agora não consigo fazer coisas no seu computador.",
                      "it": "Al momento non posso fare cose sul tuo computer."},
-    "forget": {"en": "I can't erase my memory myself. To delete it, uninstall ANI and remove its memory too.",
-               "es": "No puedo borrar mi memoria yo mismo. Para eliminarla, desinstala ANI y borra también su memoria.",
-               "fr": "Je ne peux pas effacer ma mémoire moi-même. Pour la supprimer, désinstallez ANI et sa mémoire.",
-               "de": "Ich kann mein Gedächtnis nicht selbst löschen. Dazu ANI deinstallieren und sein Gedächtnis mit entfernen.",
-               "pt": "Não consigo apagar minha memória sozinho. Para apagá-la, desinstale o ANI e remova a memória também.",
-               "it": "Non posso cancellare la mia memoria da solo. Per eliminarla, disinstalla ANI e rimuovi anche la memoria."},
+    "forget": {"en": "I can't erase my memory myself. To delete it, run this in a terminal: ani-memory delete",
+               "es": "No puedo borrar mi memoria yo mismo. Para eliminarla, ejecuta esto en una terminal: ani-memory delete",
+               "fr": "Je ne peux pas effacer ma mémoire moi-même. Pour la supprimer, lancez ceci dans un terminal : ani-memory delete",
+               "de": "Ich kann mein Gedächtnis nicht selbst löschen. Zum Löschen dies im Terminal ausführen: ani-memory delete",
+               "pt": "Não consigo apagar minha memória sozinho. Para apagá-la, execute isto num terminal: ani-memory delete",
+               "it": "Non posso cancellare la mia memoria da solo. Per eliminarla, esegui questo in un terminale: ani-memory delete"},
     # Same promise as the README section "Your memory". It says "nothing goes to us", never "nothing goes anywhere":
     # it covers the makers of ANI and anything they run, not websites the person lets ANI search.
     "memory_owner": {

@@ -32,6 +32,9 @@ jobs:
       - name: Review fixes (naming record, AND rule, API bound to the paired person, save rule)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_review_fixes.py
+      - name: ani-memory tool (delete only after an exact yes; the models volume is never touched)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_memory_tool.py
       - name: ANI name pickup in the 14 languages
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_names.py

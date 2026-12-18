@@ -1,6 +1,6 @@
 """ANI memory, owned by the governor. Moved from ani_chat.py (build 53a122f) with one change: the full wipe
-("forget everything") is gone. The pod never erases all memory; to delete it, the person removes the pod AND the
-memory volume with the uninstaller (Phil, 2026-12-13).
+("forget everything") is gone. The pod never erases all memory (Phil, 2026-12-13); to delete it, the person runs
+`ani-memory delete` on the host (memory.sh: stops ANI, removes the memory volume and its key), or uninstalls ANI.
 
   /memory/facts.age             what ANI knows about the person, one line per fact
   /memory/2026-12-13.log.age    one file per day (UTC), one line per thing said, oldest first
