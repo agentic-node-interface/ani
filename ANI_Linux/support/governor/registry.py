@@ -11,6 +11,7 @@ import enum
 import datetime
 import json
 import os
+import sys
 
 
 class State(enum.IntEnum):
@@ -256,22 +257,37 @@ def users(path=None):
     fields = {f.name for f in dataclasses.fields(User)}
     try:
         with open(path or users_file(), encoding="utf-8") as f:
-            return [_record(u, fields) for u in json.load(f)]
-    except (OSError, ValueError, TypeError, AttributeError):
-        return [User(OWNER, os.environ.get("ANI_USER_NAME", ""))]   # v1: no authentication, the user is just named
+            raw = json.load(f)
+    except (OSError, ValueError):
+        raw = None
+    # One record that cannot be read is skipped on its own (and said on stderr); it never drops the whole file
+    # back to the default owner with every tool, which would widen an owner who had narrowed their own list.
+    found = []
+    for r in raw if isinstance(raw, list) else []:
+        try:
+            found.append(_record(r, fields))
+        except (TypeError, ValueError, AttributeError) as e:
+            sys.stderr.write("users.json: skipped a record that cannot be read (%s)\n" % e)
+    return found or [User(OWNER, os.environ.get("ANI_USER_NAME", ""))]   # v1: no authentication, the user is just named
 
 
 def _record(raw, fields):
     """One users.json record as a User. users.json can only narrow, never widen (threepio review item 10): a record
-    with no tools list, or a tools value that is not a list (hand-edited, or written by another version), gives the
-    owner every tool as before and anyone else none, never the dataclass default "*". A string is never matched by
-    substring ("time" in "web_search,time"); entries that are not names are dropped."""
+    with no tools key (an older version) gives the owner every tool as before and anyone else none, never the dataclass
+    default "*". A tools value that is there but is not a list (hand-edited, or written by another version) gives
+    everyone none, the owner included: "time" written as a string must not read as "*". A string is never matched by
+    substring ("time" in "web_search,time"); entries that are not names are dropped. A record whose id or memory_dir
+    is not a string raises ValueError, and users() skips it."""
+    if not isinstance(raw.get("id"), str) or not isinstance(raw.get("memory_dir", ""), str):
+        raise ValueError("id and memory_dir must be strings")
     u = User(**{k: v for k, v in raw.items() if k in fields})
     t = raw.get("tools")
     if isinstance(t, list):
         u.tools = [x for x in t if isinstance(x, str)]
-    else:
+    elif t is None:
         u.tools = ["*"] if u.id == OWNER else []
+    else:
+        u.tools = []
     return u
 
 
