@@ -265,5 +265,45 @@ check("boxed model: no socket yet means not ready, no crash", not governor.wait_
 governor.MODEL_SOCKET = old_sock
 usrv.shutdown()
 
+# 9. IAM: users.json written at the first run, the tool check uses the CURRENT user (task ab703c76) ----------------
+import json  # noqa: E402
+import registry  # noqa: E402
+UF = os.path.join(MEM, "users.json")
+if os.path.exists(UF):
+    os.remove(UF)
+g9 = governor.Governor(caps=on)
+recs = json.load(open(UF))
+check("first run writes users.json with one owner record", recs == [{"id": "owner", "type": "human", "name": "",
+      "tools": ["*"], "memory_dir": "", "preferences": {"answers": "short"}}], recs)
+check("users.json is private to the governor (0600)", oct(os.stat(UF).st_mode & 0o777) == "0o600")
+check("the console starts as the owner", g9.user_id == "owner", g9.user_id)
+before = open(UF).read()
+mtime = os.stat(UF).st_mtime_ns
+governor.Governor(caps=on)
+check("second start reads users.json, writes nothing new", open(UF).read() == before
+      and os.stat(UF).st_mtime_ns == mtime and not registry.ensure_users())
+with open(UF, "w") as f:
+    json.dump([{"id": "owner", "tools": ["time"]}, {"id": "sam", "tools": ["memory"], "later_field": 1}], f)
+governor.Governor(caps=on)
+check("an existing users.json is never overwritten", json.load(open(UF))[1]["id"] == "sam")
+check("unknown keys in a record are ignored, not a fallback to the owner",
+      [u.id for u in registry.users()] == ["owner", "sam"])
+check("no memory volume: nothing written", not registry.ensure_users(os.path.join(T, "nowhere", "users.json")))
+pick_time = lambda line: "time"  # noqa: E731
+r = g9.tool_result("what time is it", pick=pick_time)
+check("owner allowed 'time': the check runs", "Result of the time check" in r, r)
+g9.user_id = "sam"
+r = g9.tool_result("what time is it", pick=pick_time)
+check("current user sam without 'time': refused, not judged by users()[0]", "not allowed for this person" in r, r)
+with open(UF, "w") as f:
+    json.dump([{"id": "owner", "tools": []}, {"id": "sam", "tools": ["*"]}], f)
+r = g9.tool_result("what time is it", pick=pick_time)
+check("current user sam with '*': allowed although the first user has no tools", "Result of the time check" in r, r)
+g9.user_id = "nobody"
+r = g9.tool_result("what time is it", pick=pick_time)
+check("a current user missing from users.json gets no tools", "not allowed for this person" in r, r)
+check("pick 'none' is never refused", g9.tool_result("hello", pick=lambda line: "none") == "")
+os.remove(UF)
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

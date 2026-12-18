@@ -214,16 +214,48 @@ class User:
     preferences: dict = dataclasses.field(default_factory=lambda: {"answers": "short"})
     tools: list = dataclasses.field(default_factory=lambda: ["*"])   # tools this person may use; "*" = all ready
     memory_dir: str = ""     # "" = the memory volume's root (the first user); later users: users/<id>
+    type: str = "human"      # "human" or "machine" (same shape as ANI's own record, fleet identity_store)
 
 
-USERS_FILE = os.environ.get("ANI_USERS", "/memory/users.json")
+OWNER = "owner"
+
+
+def users_file():
+    """users.json sits in the memory volume. Read at call time so ANI_USERS / ANI_MEMORY_DIR set later still count."""
+    return os.environ.get("ANI_USERS") or os.path.join(os.environ.get("ANI_MEMORY_DIR", "/memory"), "users.json")
 
 
 def users(path=None):
-    """The users list. Single user for now: the first person is the owner, memory at the volume root, so the
-    memory already saved stays where it is. More users get their own memory folder; memories are never mixed."""
+    """The users list. The first person is the owner, memory at the volume root, so the memory already saved stays
+    where it is. More users get their own memory folder; memories are never mixed. Unknown keys in a record are
+    ignored, so a newer users.json still reads."""
+    fields = {f.name for f in dataclasses.fields(User)}
     try:
-        with open(path or USERS_FILE, encoding="utf-8") as f:
-            return [User(**u) for u in json.load(f)]
-    except (OSError, ValueError, TypeError):
-        return [User("owner", os.environ.get("ANI_USER_NAME", ""))]   # v1: no authentication, the user is just named
+        with open(path or users_file(), encoding="utf-8") as f:
+            return [User(**{k: v for k, v in u.items() if k in fields}) for u in json.load(f)]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return [User(OWNER, os.environ.get("ANI_USER_NAME", ""))]   # v1: no authentication, the user is just named
+
+
+def user(uid, path=None):
+    """The record of the person with this id, or None when there is no such person."""
+    return next((u for u in users(path) if u.id == uid), None)
+
+
+def ensure_users(path=None, name=None):
+    """First run (task ab703c76): write users.json with the owner record, so the in-memory default becomes a real
+    file the host tools can edit. Never overwrites: an existing file, even one that cannot be read, is left alone.
+    True when the file was written now. A memory volume that is missing or read-only (the API) writes nothing."""
+    path = path or users_file()
+    if not os.path.isdir(os.path.dirname(path) or "."):
+        return False
+    owner = {"id": OWNER, "type": "human", "name": os.environ.get("ANI_USER_NAME", "") if name is None else name,
+             "tools": ["*"], "memory_dir": "", "preferences": {"answers": "short"}}
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError:                     # already there (FileExistsError), or the volume is read-only
+        return False
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump([owner], f, indent=1)
+        f.write("\n")
+    return True

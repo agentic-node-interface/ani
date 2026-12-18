@@ -191,6 +191,10 @@ class Governor:
             log("capability %s=%s (%s)" % (n, "on" if on else "off", why))
         self.formats = tuple(self.manifest.get("formats", ["typed"]))
         self.mem = memory.Memory()
+        import registry
+        if self.mem.on:
+            registry.ensure_users()                     # first run: users.json with the owner (task ab703c76)
+        self.user_id = registry.OWNER                   # who is speaking; the console starts as the owner
 
     def system(self, lang):
         reply_in = "The person writes in %s. Answer only in %s." % ((gate.LANG_NAMES[lang],) * 2)
@@ -206,7 +210,7 @@ class Governor:
         for ONE live fact (situation.TOOLS); the governor runs it and returns a system message, or None."""
         name = getattr(self, "forced", None) or (pick or pick_tool)(line)
         import registry
-        user = registry.users()[0]          # IAM v1: one user, the owner; who-is-speaking comes later
+        user = registry.user(self.user_id) or registry.User(self.user_id, tools=[])   # gone from users.json: nothing
         if name != "none" and "*" not in user.tools and name not in user.tools:
             log("tool %s refused for user %s" % (name, user.id))
             return "\n\nThe %s check is not allowed for this person." % name
