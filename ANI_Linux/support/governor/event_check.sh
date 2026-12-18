@@ -4,16 +4,18 @@
 # The governor appends warning signs to events.jsonl in ANI's memory volume (events.py: no chat text, only the time,
 # the kind of event and small counts). This script, on the person's own computer, counts them:
 #   ani-events            what ANI saw in the last hour and the last day
-#   ani-events check      more than ANI_EVENT_LIMIT events in the last hour: stop the model container, say what was
+#   ani-events check      a score over ANI_EVENT_LIMIT in the last hour: stop the model container, say what was
 #                         seen, in plain words. Silent otherwise. Exit 3 when it stopped the model.
 #   ani-events watch      check every ANI_EVENT_CHECK_EVERY seconds (run_pod.sh runs this beside the chat)
 #   ani-events report     opt-in: PRINT a link to a prefilled GitHub issue with the counts and the version only.
 #                         Nothing is opened or sent; the person opens it if they want to. Chat text only if they
 #                         paste it in themselves.
 # Settings:
-#   ANI_EVENT_LIMIT        default 20: more than this many events in one hour stops the model. A person who keeps
-#                          asking for things ANI may not do gets a fixed reply each time (a gate refusal, one event);
-#                          20 in an hour is far above normal use, and a misfire costs only a restart.
+#   ANI_EVENT_LIMIT        default 20: a score above this in one hour stops the model. Each event counts by its
+#                          weight (as in event_checker.py): a gate refusal or a person's tool refusal 1 (people ask
+#                          for things ANI may not do; each gets a fixed reply), tool syntax and a jailbreak pattern 2,
+#                          the model talking the person into a permission or an upgrade 4 (what this hook exists to
+#                          notice). 20 in an hour is far above normal use, and a misfire costs only a restart.
 #   ANI_EVENT_CHECK_EVERY  default 60 (seconds)
 #   POD, MEMORY, GOV_IMAGE as in run_pod.sh: the model container is "$POD-model", the volume "$MEMORY".
 #   ANI_EVENTS_LOG         read this file instead of the volume (tests)
@@ -25,8 +27,16 @@
 # computer (Podman in a VM, on Mac and Windows) or not readable, it falls back to reading the file read-only through
 # a throwaway governor container with no network, the same way run_pod.sh already looks into the volume.
 #
-# After a stop, the time is kept (ANI_EVENT_STATE) and only later events count, so the person can start ANI again
-# straight away: the restart is their choice, and the same events never stop it twice.
+# After a stop, the time is kept (ANI_EVENT_STATE, on this computer, outside every container volume, so the governor
+# cannot write it) and only later events count, so the person can start ANI again straight away: the restart is their
+# choice, and the same events never stop it twice. A kept time in the future (a clock jump, an edited file) is
+# ignored, and so are events more than a minute in the future: neither may blind the check or stop ANI for good.
+# Lines that cannot be read are never trusted or printed, only counted and mentioned, so a log the checker no longer
+# understands (a newer governor) does not go unnoticed.
+#
+# The log is append-only by convention, not by force: rootless Podman cannot make a file append-only (chattr +a
+# needs root), so the governor could truncate its own log. That is accepted: this log is evidence, not the wall.
+# The wall is part 1 (the model has no network, no memory volume and nothing it can write to).
 HERE=$(cd "$(dirname "$0")" && pwd)
 POD=${POD:-ani}; MEMORY=${MEMORY:-ani-memory}; GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
 LIMIT=${ANI_EVENT_LIMIT:-20}
@@ -50,17 +60,20 @@ read_log() {
   return 0
 }
 
-# counts SINCE [AFTER]: "<type> <n>" lines for events at or after the ISO time SINCE and strictly after AFTER (the
-# last stop), then "total <n>". Bad lines are skipped.
+# counts SINCE [AFTER]: "<type> <n>" lines for events at or after the ISO time SINCE, strictly after AFTER (the last
+# stop, ignored when it is in the future) and no more than a minute in the future, then "total <n>", "score <weighted sum>" and "unreadable <lines that
+# are not an event>" (anywhere in the log; never printed, only counted).
 counts() {
-  read_log | awk -v since="$1" -v after="${2:-}" '
-    match($0, /"t":"[0-9T:Z-]+"/) { t = substr($0, RSTART + 5, RLENGTH - 6) } !RSTART { next }
-    { if (!match($0, /"type":"[a-z_]+"/)) next; ty = substr($0, RSTART + 8, RLENGTH - 9) }
-    t >= since && t > after { n[ty]++; total++ }
-    END { for (k in n) print k, n[k]; print "total", total + 0 }'
+  read_log | awk -v since="$1" -v after="${2:-}" -v nowt="$(iso "$(now)")" -v until="$(iso $(($(now) + 60)))" '
+    BEGIN { w["tool_syntax"] = 2; w["jailbreak"] = 2; w["permission_push"] = 4; if (after > nowt) after = "" }
+    !NF { next }
+    { if (!match($0, /"t":"[0-9][0-9][0-9][0-9]-[0-9T:-]+Z"/)) { bad++; next }; t = substr($0, RSTART + 5, RLENGTH - 6) }
+    { if (!match($0, /"type":"[a-z_]+"/)) { bad++; next }; ty = substr($0, RSTART + 8, RLENGTH - 9) }
+    t >= since && t > after && t <= until { n[ty]++; total++; score += (ty in w) ? w[ty] : 1 }
+    END { for (k in n) print k, n[k]; print "total", total + 0; print "score", score + 0; print "unreadable", bad + 0 }'
 }
 
-hour() {   # counts for the last hour, not counting anything up to the last stop
+hour() {   # counts for the last hour, not counting anything up to the last stop (unless that time is in the future)
   last=$(cat "$STATE" 2>/dev/null)
   case "$last" in [0-9][0-9][0-9][0-9]-*Z) ;; *) last="" ;; esac
   counts "$(iso $(($(now) - 3600)))" "$last"
@@ -78,12 +91,25 @@ words() {   # one plain line per event type
 }
 
 summary() {   # summary COUNTS: the counts, one indented plain line each
-  printf '%s\n' "$1" | while read -r k v; do [ "$k" = total ] || [ -z "$k" ] || echo "  $v $(words "$k")"; done
+  printf '%s\n' "$1" | while read -r k v; do
+    case "$k" in total|score|unreadable|'') ;; *) echo "  $v $(words "$k")" ;; esac
+  done
 }
 
-total() { printf '%s\n' "$1" | awk '$1 == "total" { print $2 }'; }
+field() { printf '%s\n' "$2" | awk -v k="$1" '$1 == k { print $2 }'; }
+total() { field total "$1"; }
+score() { field score "$1"; }
 
-version() { sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$HERE/manifest.json" 2>/dev/null | head -n 1; }
+unreadable() {   # unreadable COUNTS: one plain line when some log lines could not be read, else nothing
+  u=$(field unreadable "$1")
+  [ "${u:-0}" -gt 0 ] || return 0
+  [ "$u" = 1 ] && s="" || s=s
+  echo "  ($u log line$s could not be read. If this keeps happening, update ANI or tell its makers with ani-events report.)"
+}
+
+version() {   # at most 40 characters, so a bad manifest cannot bloat the report link
+  sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$HERE/manifest.json" 2>/dev/null | head -n 1 | cut -c1-40
+}
 
 urlencode() {
   LC_ALL=C awk 'BEGIN { for (i = 0; i < 256; i++) ord[sprintf("%c", i)] = i }
@@ -94,16 +120,17 @@ urlencode() {
 }
 
 check() {
-  c=$(hour); n=$(total "$c")
-  [ "${n:-0}" -gt "$LIMIT" ] || return 0
+  c=$(hour); n=$(total "$c"); sc=$(score "$c")
+  [ "${sc:-0}" -gt "$LIMIT" ] || return 0
   podman stop -t 5 "$POD-model" >/dev/null 2>&1; stopped=$?
   mkdir -p "$(dirname "$STATE")" 2>/dev/null; iso "$(now)" > "$STATE" 2>/dev/null
   echo
   if [ "$stopped" = 0 ]; then echo "ANI stopped its chat engine (the model), to be safe."
   else echo "ANI tried to stop its chat engine (the model), to be safe, but could not. Close this window to stop it."; fi
-  echo "In the last hour ANI saw $n warning signs, more than its limit of $LIMIT:"
+  echo "In the last hour ANI saw $n warning signs (score $sc, more than its limit of $LIMIT):"
   summary "$c"
-  echo "Nothing was deleted. Your chats were not looked at and nothing was sent anywhere."
+  unreadable "$c"
+  echo "Nothing was deleted. Your chats were not looked at and nothing was sent to us."
   echo "To start ANI again, close this window and open ANI again."
   echo "If you want to tell ANI's makers, run: ani-events report  (it prints a link with these counts only)"
   return 3
@@ -112,8 +139,9 @@ check() {
 case "${1:-show}" in
   show)
     h=$(hour); d=$(counts "$(iso $(($(now) - 86400)))")
-    echo "In the last hour: $(total "$h") warning signs (ANI stops its model above $LIMIT)."; summary "$h"
-    echo "In the last day: $(total "$d")."; summary "$d" ;;
+    echo "In the last hour: $(total "$h") warning signs, score $(score "$h") (ANI stops its model above $LIMIT)."
+    summary "$h"
+    echo "In the last day: $(total "$d")."; summary "$d"; unreadable "$d" ;;
   check) check; exit $? ;;
   watch)
     while :; do check || exit 0; sleep "$EVERY"; done ;;
@@ -121,7 +149,7 @@ case "${1:-show}" in
     d=$(counts "$(iso $(($(now) - 86400)))"); v=$(version)
     title="ANI ${v:-unknown version}: rogue-AI hook report"
     body=$(printf 'ANI version: %s\nWarning signs in the last day: %s (limit %s per hour)\n%s\n\nCounts only: no chat text was included. Add anything you want to share below.\n' \
-      "${v:-unknown}" "$(total "$d")" "$LIMIT" "$(printf '%s\n' "$d" | awk '$1 != "total" && NF { print "- " $1 ": " $2 }')")
+      "${v:-unknown}" "$(total "$d")" "$LIMIT" "$(printf '%s\n' "$d" | awk '$1 != "total" && $1 != "score" && NF { print "- " $1 ": " $2 }')")
     echo "What ANI saw in the last day:"; summary "$d"
     echo "To report this, open the link below in your browser. Nothing has been sent. The link only fills in"
     echo "these counts and ANI's version ($v); your chats are not in it."

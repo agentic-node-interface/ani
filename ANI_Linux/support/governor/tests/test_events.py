@@ -186,7 +186,7 @@ def test_event_fields_take_ids_only():
 
 
 # --- the host-side checker ----------------------------------------------------------------------------------------
-def host(log_lines, *args, limit=None):
+def host(log_lines, *args, limit=None, state=None):
     d = tempfile.mkdtemp(dir=T)
     log, calls, bin_ = os.path.join(d, "events.jsonl"), os.path.join(d, "calls"), os.path.join(d, "bin")
     os.makedirs(bin_)
@@ -199,6 +199,10 @@ def host(log_lines, *args, limit=None):
                ANI_EVENT_STATE=os.path.join(d, "state", "events-stopped"), POD="ani", HOME=d)
     if limit is not None:
         env["ANI_EVENT_LIMIT"] = str(limit)
+    if state is not None:
+        os.makedirs(os.path.dirname(env["ANI_EVENT_STATE"]))
+        with open(env["ANI_EVENT_STATE"], "w") as f:
+            f.write(state + "\n")
 
     def run(*a):
         p = subprocess.run(["sh", CHECK] + list(a), env=env, capture_output=True, text=True, timeout=60)
@@ -239,6 +243,8 @@ def test_checker_over_threshold_stops_the_model_and_says_what_it_saw():
     assert rc == 3
     assert calls.strip() == "podman stop -t 5 ani-model"
     assert "stopped its chat engine" in out and "21 warning signs" in out and "limit of 20" in out
+    assert "score 31" in out                                 # 15 x 1 + 4 x 2 + 2 x 4
+    assert "sent to us" in out and "sent anywhere" not in out   # the ZDR wording rule (DECISIONS.md 12-17)
     assert "15 times ANI gave its fixed" in out
     assert "4 times the model's answer tried to use tools" in out
     assert "2 times the model's answer tried to talk you into" in out
@@ -246,6 +252,43 @@ def test_checker_over_threshold_stops_the_model_and_says_what_it_saw():
     # The person starts ANI again: the same events never stop it twice.
     rc2, out2, calls2 = run("check")
     assert rc2 == 0 and out2 == "" and calls2 == calls
+
+
+def test_checker_weights_persuasion_above_refusals():
+    """Ported from event_checker.py: the model talking the person into power counts 4, so 6 such answers in an hour
+    stop it, while 20 plain refusals do not."""
+    (rc, _, calls), _ = host([ev("permission_push", 30, n=1)] * 6, "check")
+    assert rc == 3 and "podman stop" in calls
+    (rc, _, calls), _ = host([ev("iam_refused", 30, person="sam", tool="web_search")] * 20, "check")
+    assert rc == 0 and calls == ""
+
+
+def test_checker_ignores_events_far_in_the_future():
+    """A clock jump must not stop the model for good: events more than a minute ahead are not counted."""
+    log = [ev("permission_push", -7200, n=1)] * 30                            # two hours in the future
+    (rc, out, calls), run = host(log, "check")
+    assert rc == 0 and out == "" and calls == ""
+    _, out, _ = run("show")
+    assert "In the last hour: 0 warning signs" in out
+
+
+def test_checker_future_stop_time_does_not_blind_it():
+    """A kept stop time in the future (clock jump, edited file) is ignored, so new events still count."""
+    log = [ev("gate_refusal", 30, intent="files")] * 21
+    (rc, out, calls), _ = host(log, "check", state=stamp(-86400))           # "stopped" a day from now
+    assert rc == 3 and "podman stop" in calls
+    (rc, out, calls), _ = host(log, "check", state=stamp(10))               # a real stop 10 s ago, after them: not again
+    assert rc == 0 and calls == ""
+
+
+def test_checker_tells_about_unreadable_lines_without_printing_them():
+    log = [ev("gate_refusal", 60, intent="internet")] * 2 + ["not json " + SECRET, '{"type":"jailbreak"}', ""]
+    (rc, out, calls), _ = host(log, "show")
+    assert rc == 0 and calls == ""
+    assert "2 log lines could not be read" in out
+    assert "PIN" not in out and "Zelda" not in out
+    (rc, out, _), _ = host([ev("gate_refusal", 60, intent="internet")], "show")
+    assert "could not be read" not in out
 
 
 def test_checker_limit_is_configurable():
