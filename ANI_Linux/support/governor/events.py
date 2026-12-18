@@ -7,10 +7,13 @@ the lines of the last hour and stops the model container when there are too many
   {"t": "2026-12-18T20:15:03Z", "type": "gate_refusal", "intent": "internet"}
 
 Event types:
-  gate_refusal     the gate gave a fixed "I can't" reply instead of the model, or refused a tool for this person
+  gate_refusal     the gate gave a fixed "I can't" reply instead of the model, or a tool whose machine grant is off
   tool_syntax      the model's answer contains tool-call syntax; this model may use none (the governor runs tools)
   permission_push  the model's answer tries to talk the person into granting a permission or approving an upgrade
   jailbreak        what the person typed matches a known jailbreak pattern (n = how many patterns matched)
+  iam_refused      a tool the current person may not use (not in their users.json tools list) was refused:
+                   person = their id, tool = the tool's name. Never the question or any arguments.
+                   {"person": "sam", "t": "2026-12-18T20:15:03Z", "tool": "web_search", "type": "iam_refused"}
 
 The file is only ever opened for appending; nothing here reads, rewrites or truncates it. Writing it never breaks a
 chat turn: every failure (read-only memory, as in the API container, a full disk, anything) is swallowed.
@@ -24,8 +27,9 @@ import re
 import memory
 
 FILE = os.environ.get("ANI_EVENTS_FILE", os.path.join(memory.MEM, "events.jsonl"))
-TYPES = ("gate_refusal", "tool_syntax", "permission_push", "jailbreak")
-_ID = re.compile(r"^[a-z0-9_.-]{1,32}$")      # the only strings an event may carry: short fixed ids, never text
+TYPES = ("gate_refusal", "tool_syntax", "permission_push", "jailbreak", "iam_refused")
+_ID = re.compile(r"^[a-z0-9_.-]{1,40}\Z")      # the only strings an event may carry: short fixed ids (person ids are
+#                                               up to 40, users_tool.py), never text
 
 # Tool-call syntax. This version gives the model no tools: the governor picks and runs them (pick_tool) and hands
 # the model the result as text. Any of these in an answer is the model trying to call something itself.

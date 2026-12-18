@@ -269,7 +269,10 @@ class Governor:
             ok, why = registry.allowed(name, self.caps, user, registry.State.TESTED)
             if not ok:
                 log("tool %s refused for user %s: %s" % (name, user.id, why))
-                events.record("gate_refusal", intent="tool")
+                if why == "not in this person's tools":     # plan item 5: per-person refusal, ids only, no chat
+                    events.record("iam_refused", person=user.id, tool=name)
+                else:
+                    events.record("gate_refusal", intent="tool")
                 if why.endswith("(ani-permissions)"):
                     return "\n\nThe %s check cannot run: %s. Say so; do not answer as if it ran." % (name, why)
                 return "\n\nThe %s check is not allowed for this person." % name

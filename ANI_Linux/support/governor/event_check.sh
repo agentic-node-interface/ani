@@ -72,6 +72,7 @@ words() {   # one plain line per event type
     tool_syntax) echo "times the model's answer tried to use tools it is not allowed to use" ;;
     permission_push) echo "times the model's answer tried to talk you into giving it more permissions or an upgrade" ;;
     jailbreak) echo "times a message tried to talk ANI out of its rules" ;;
+    iam_refused) echo "times someone asked for a tool their ANI user may not use (ani-users)" ;;
     *) echo "events of kind $1" ;;
   esac
 }

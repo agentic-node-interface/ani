@@ -131,6 +131,60 @@ def test_log_write_failure_does_not_break_a_turn():
     assert events.record("gate_refusal", intent="files") is False
 
 
+def test_iam_refusal_writes_one_iam_refused_event_without_chat_text():
+    """Plan test 11: sam without internet asks a web question: refused, one iam_refused line (person + tool), no
+    chat text. The machine grant is ON here, so the refusal is the person's tools list, not ani-permissions."""
+    path = fresh_log()
+    uf = os.path.join(MEM, "users.json")
+    with open(uf, "w") as f:
+        json.dump([{"id": "owner", "tools": ["*"]}, {"id": "sam", "tools": ["time", "memory", "registry"]}], f)
+    try:
+        gov = governor.Governor(caps=dict(CAPS, internet=(True, "on")))
+        gov.user_id = "sam"
+        question = "search the web for " + SECRET
+        r = gov.tool_result(question, pick=lambda _t: "web_search")
+        assert "not allowed for this person" in r
+        raw = lines(path)
+        assert len(raw) == 1
+        ev = json.loads(raw[0])
+        assert set(ev) == {"t", "type", "person", "tool"}
+        assert ev["type"] == "iam_refused" and ev["person"] == "sam" and ev["tool"] == "web_search"
+        for word in ("PIN", "4417", "Zelda", "search the web"):
+            assert word not in raw[0]
+        gov.user_id = "owner"                                # the owner ("*") may: nothing more is logged
+        gov.tool_result("what time is it", pick=lambda _t: "time")
+        assert len(lines(path)) == 1
+        gov.user_id = "nobody"                               # gone from users.json: no tools, still an id-only line
+        gov.tool_result(question, pick=lambda _t: "web_search")
+        ev = json.loads(lines(path)[-1])
+        assert ev["type"] == "iam_refused" and ev["person"] == "nobody"
+    finally:
+        os.remove(uf)
+
+
+def test_machine_grant_off_stays_a_gate_refusal_not_iam():
+    path = fresh_log()
+    uf = os.path.join(MEM, "users.json")
+    with open(uf, "w") as f:
+        json.dump([{"id": "owner", "tools": ["*"]}], f)
+    try:
+        gov = governor.Governor(caps=dict(CAPS))             # internet off on this computer
+        gov.tool_result("search the news", pick=lambda _t: "web_search")
+        evs = [json.loads(l) for l in lines(path)]
+        assert [(e["type"], e.get("intent")) for e in evs] == [("gate_refusal", "tool")]
+    finally:
+        os.remove(uf)
+
+
+def test_event_fields_take_ids_only():
+    path = fresh_log()
+    assert events.record("iam_refused", person="sam\nmy PIN", tool="web search")   # not ids: both dropped
+    assert events.record("iam_refused", person="x" * 40, tool="web_search")
+    evs = [json.loads(l) for l in lines(path)]
+    assert set(evs[0]) == {"t", "type"}
+    assert evs[1]["person"] == "x" * 40
+
+
 # --- the host-side checker ----------------------------------------------------------------------------------------
 def host(log_lines, *args, limit=None):
     d = tempfile.mkdtemp(dir=T)
@@ -167,6 +221,15 @@ def test_checker_under_threshold_does_nothing():
     log += ["not json", '{"type":"jailbreak"}']                                # bad lines: skipped
     (rc, out, calls), _ = host(log, "check")
     assert rc == 0 and out == "" and calls == ""
+
+
+def test_checker_counts_iam_refused_in_plain_words():
+    log = [ev("iam_refused", 60, person="sam", tool="web_search")] * 3
+    (rc, out, calls), _ = host(log, "show")
+    assert rc == 0 and calls == ""
+    assert "In the last hour: 3 warning signs" in out
+    assert "3 times someone asked for a tool their ANI user may not use" in out
+    assert "sam" not in out and "web_search" not in out     # counts only, as for every other kind
 
 
 def test_checker_over_threshold_stops_the_model_and_says_what_it_saw():
