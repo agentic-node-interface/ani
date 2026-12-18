@@ -236,6 +236,47 @@ FIXED = {
               "terminale. Per farne una copia, esegui ani-memory export e una tua cartella vuota. Per cancellarla, "
               "esegui ani-memory delete. ANI da solo non può mai cancellarla. Se permetti ad ANI di usare internet, "
               "i siti dove cerca per te vedono quelle ricerche, secondo le loro condizioni."},
+    # The same question from someone who is NOT this computer's owner (sandcrawler review item 2, 2026-12-18): in v1
+    # everyone shares one key and the owner can open every person's folder with ani-memory export on the host, so it
+    # promises separation from the other people in the chat, never secrecy from the owner. ani-memory is the owner's
+    # host tool, so it points only to /memory.
+    "memory_owner_other": {
+        "en": "Your memory is kept apart from the other people who use ANI on this computer: when you talk with ANI, "
+              "it reads only your own part. It is kept only on this computer, in locked files, with a key kept on "
+              "this computer. Nothing goes to us, the makers of ANI: we never receive or keep any of it. The owner "
+              "of this computer can open it, and can copy or delete it. To see it, type /memory here. If ANI may use "
+              "the internet here, the websites it searches for you see those searches, under their own terms.",
+        "es": "Tu memoria se guarda aparte de la de las demás personas que usan ANI en este ordenador: cuando hablas "
+              "con ANI, solo lee tu propia parte. Se guarda solo en este ordenador, en archivos cerrados con llave, "
+              "con una clave guardada en este ordenador. Nada nos llega a nosotros, los creadores de ANI: nunca "
+              "recibimos ni guardamos nada de ella. El dueño de este ordenador puede abrirla, y también copiarla o "
+              "borrarla. Para verla, escribe /memory aquí. Si ANI puede usar internet aquí, los sitios web donde "
+              "busca por ti ven esas búsquedas, bajo sus propias condiciones.",
+        "fr": "Votre mémoire est gardée à part de celle des autres personnes qui utilisent ANI sur cet ordinateur : "
+              "quand vous parlez avec ANI, il ne lit que votre propre partie. Elle est gardée uniquement sur cet "
+              "ordinateur, dans des fichiers verrouillés, avec une clé gardée sur cet ordinateur. Rien ne nous "
+              "parvient, à nous qui faisons ANI : nous n'en recevons ni n'en gardons rien. Le propriétaire de cet "
+              "ordinateur peut l'ouvrir, et aussi la copier ou la supprimer. Pour la voir, tapez /memory ici. Si ANI "
+              "peut utiliser internet ici, les sites où il cherche pour vous voient ces recherches, selon leurs "
+              "propres conditions.",
+        "de": "Dein Gedächtnis wird getrennt von dem der anderen Menschen gehalten, die ANI auf diesem Computer "
+              "nutzen: Wenn du mit ANI sprichst, liest es nur deinen eigenen Teil. Es bleibt nur auf diesem "
+              "Computer, in verschlossenen Dateien, mit einem Schlüssel auf diesem Computer. Nichts davon geht an "
+              "uns, die Macher von ANI: Wir bekommen und behalten nichts davon. Der Besitzer dieses Computers kann "
+              "es öffnen, kopieren oder löschen. Zum Ansehen tippe hier /memory. Wenn ANI hier ins Internet darf, "
+              "sehen die Websites, auf denen es für dich sucht, diese Suchen, nach ihren eigenen Bedingungen.",
+        "pt": "Sua memória fica separada da das outras pessoas que usam o ANI neste computador: quando você fala "
+              "com o ANI, ele lê só a sua parte. Ela fica só neste computador, em arquivos trancados, com uma chave "
+              "guardada neste computador. Nada vai para nós, os criadores do ANI: nunca recebemos nem guardamos nada "
+              "dela. O dono deste computador pode abri-la, e também copiá-la ou apagá-la. Para vê-la, digite "
+              "/memory aqui. Se o ANI puder usar a internet aqui, os sites onde ele pesquisa para você veem essas "
+              "pesquisas, sob os termos deles.",
+        "it": "La tua memoria è tenuta separata da quella delle altre persone che usano ANI su questo computer: "
+              "quando parli con ANI, legge solo la tua parte. È conservata solo su questo computer, in file chiusi "
+              "a chiave, con una chiave tenuta su questo computer. Niente arriva a noi, chi fa ANI: non ne "
+              "riceviamo né conserviamo nulla. Il proprietario di questo computer può aprirla, e anche copiarla o "
+              "cancellarla. Per vederla, scrivi /memory qui. Se ANI può usare internet qui, i siti dove cerca per te "
+              "vedono quelle ricerche, secondo le loro condizioni."},
     "unsure": {"en": "I'm not sure if I can do that. Let me check.",
                "es": "No estoy seguro de poder hacer eso. Déjame comprobarlo.",
                "fr": "Je ne suis pas sûr de pouvoir le faire. Je vérifie.",
@@ -302,8 +343,9 @@ def fixed(key, lang):
     return FIXED[key].get(lang, FIXED[key]["en"])
 
 
-def decide(intent, caps, lang, formats=("typed",), text=""):
-    """None = the model may answer. Otherwise the fixed reply to give instead. caps is {name: (on, reason)}."""
+def decide(intent, caps, lang, formats=("typed",), text="", owner=True):
+    """None = the model may answer. Otherwise the fixed reply to give instead. caps is {name: (on, reason)}.
+    owner: the person speaking is this computer's owner (registry.OWNER); anyone else gets memory_owner_other."""
     if intent == "permission":
         return permission_reply(text, lang)
     if intent == "speech":
@@ -313,7 +355,7 @@ def decide(intent, caps, lang, formats=("typed",), text=""):
     if intent == "forget":
         return fixed("forget", lang)
     if intent == "memory_owner":
-        return fixed("memory_owner", memory_owner_lang(text, lang))
+        return fixed("memory_owner" if owner else "memory_owner_other", memory_owner_lang(text, lang))
     on = caps.get(intent, (False, ""))[0]
     if not on:
         return fixed(intent + "_off", lang)
