@@ -256,9 +256,23 @@ def users(path=None):
     fields = {f.name for f in dataclasses.fields(User)}
     try:
         with open(path or users_file(), encoding="utf-8") as f:
-            return [User(**{k: v for k, v in u.items() if k in fields}) for u in json.load(f)]
+            return [_record(u, fields) for u in json.load(f)]
     except (OSError, ValueError, TypeError, AttributeError):
         return [User(OWNER, os.environ.get("ANI_USER_NAME", ""))]   # v1: no authentication, the user is just named
+
+
+def _record(raw, fields):
+    """One users.json record as a User. users.json can only narrow, never widen (threepio review item 10): a record
+    with no tools list, or a tools value that is not a list (hand-edited, or written by another version), gives the
+    owner every tool as before and anyone else none, never the dataclass default "*". A string is never matched by
+    substring ("time" in "web_search,time"); entries that are not names are dropped."""
+    u = User(**{k: v for k, v in raw.items() if k in fields})
+    t = raw.get("tools")
+    if isinstance(t, list):
+        u.tools = [x for x in t if isinstance(x, str)]
+    else:
+        u.tools = ["*"] if u.id == OWNER else []
+    return u
 
 
 def user(uid, path=None):
