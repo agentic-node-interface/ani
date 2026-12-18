@@ -23,7 +23,7 @@
 # Needs, from the launcher: IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR (GOV_IMAGE optional).
 HERE=$(cd "$(dirname "$0")" && pwd)
 URL=${ANI_UPDATE_URL:-https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/latest.txt}
-HELPER="docker.io/library/alpine:3.20"
+HELPER="docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"   # = manifest.json images.helper
 GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
 POD=${POD:-ani}
 SCOPE="ghcr.io/phillipabell/ani-governor"   # the only image path ANI's signature rule covers

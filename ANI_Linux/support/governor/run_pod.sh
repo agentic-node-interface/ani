@@ -35,7 +35,15 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 POD=${POD:-ani}
 GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
-IMAGE=${IMAGE:-ghcr.io/ggml-org/llama.cpp:light-b12921}
+# Third-party images run only by digest (SIGNING-V1.md item 4): a tag can be moved, a digest cannot. The list lives in
+# manifest.json "images", so the governor's own signature covers which images run. pin NAME prints that entry. A
+# launcher from before the pins names the model by tag alone: the same name with its pinned digest is used instead.
+# tailscale:stable is pinned too; it moves only when a new ANI version is published with a new digest.
+pin() { sed -n 's/^ *"'"$1"'": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$HERE/manifest.json" | head -n 1; }
+IMAGE=${IMAGE:-$(pin model)}
+case "$IMAGE" in *@sha256:*) ;; *) [ "${IMAGE}@" = "$(pin model | sed 's/sha256:.*//')" ] && IMAGE=$(pin model) ;; esac
+SEARCH_IMAGE=${SEARCH_IMAGE:-$(pin search)}
+TS_IMAGE=${TS_IMAGE:-$(pin tailscale)}
 FILE=${FILE:-gemma-3n-E2B-it-Q4_K_M.gguf}
 VOLUME=${VOLUME:-ani-models}; MEMORY=${MEMORY:-ani-memory}; KEYNAME=${KEYNAME:-ani-memory-key}
 
@@ -165,7 +173,7 @@ while :; do
     sed "s/replaced-at-start/$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')/" "$HERE/searxng/settings.yml" > "$RUN/searxng.yml"
     podman run -d --pod "$POD" --name "$POD-search" -e GRANIAN_HOST=127.0.0.1 -e GRANIAN_PORT=8888 \
       -v "$RUN/searxng.yml:/etc/searxng/settings.yml:ro,z" \
-      "${SEARCH_IMAGE:-docker.io/searxng/searxng:2026.12.12-24d2ed53d}" >/dev/null || echo "Note: web search did not start."
+      "$SEARCH_IMAGE" >/dev/null || echo "Note: web search did not start."
   fi
   # Test runs only: ANI_CAPTURE_DIR=<host folder> writes training rows (capture.py) to <folder>/exchanges.jsonl.
   CAPMOUNT=""; [ -n "${ANI_CAPTURE_DIR:-}" ] && CAPMOUNT="-v $ANI_CAPTURE_DIR:/capture:z -e ANI_CAPTURE=/capture/exchanges.jsonl"
@@ -185,7 +193,7 @@ while :; do
       -e TS_USERSPACE=true -e TS_STATE_DIR=/var/lib/tailscale -e TS_ACCEPT_DNS=false \
       -e "TS_HOSTNAME=${TS_HOSTNAME:-ani-$(hostname -s)}" -e "TS_AUTHKEY=${ANI_TS_AUTHKEY:-${TS_AUTHKEY:-}}" \
       -e "TS_EXTRA_ARGS=--accept-routes=false --shields-up" \
-      "${TS_IMAGE:-docker.io/tailscale/tailscale:stable}" >/dev/null || echo "Note: Tailscale did not start; ANI runs without it."
+      "$TS_IMAGE" >/dev/null || echo "Note: Tailscale did not start; ANI runs without it."
   fi
   DISCMOUNT=""
   if [ "${ANI_DISCOVERY:-1}" = 1 ] && [ -z "$NET" ]; then
