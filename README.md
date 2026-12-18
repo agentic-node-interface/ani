@@ -68,22 +68,32 @@ If your computer can't run it, the installer says so and changes nothing.
   `%LOCALAPPDATA%\ANI\install.log` on Windows, `~/Library/Logs/ANI/install.log` on a Mac,
   `~/.local/state/ani/install.log` on Linux.
 
-## ANI's memory
+## Your memory
 
 ANI remembers your chats, so next time it knows your name and where you left off.
 
-- The memory is kept on this computer only, inside Podman (a storage volume named `ani-memory`), not in your
-  own folders. The memory never leaves this computer.
-- It is one file per day, one line per thing said, each line with its date and time, plus one small file of
-  facts about you (such as your name).
-- Every file is encrypted with [age](https://age-encryption.org). ANI makes its own key the first time it starts.
-  You never choose or type a password. The key is kept in your desktop keyring (or by Podman when there is no
-  keyring), apart from the memory files.
+**Who owns it?** You do. Your memory is kept only on this computer, in locked files that only your copy of ANI can
+open, with a key kept on this computer. Nothing goes to us, the makers of ANI: we never receive or keep any of it.
+Ask ANI "who owns my memory?" and it gives you this same answer.
+
+- **Where it is:** inside Podman (a storage volume named `ani-memory`), not in your own folders. It is one file per
+  day, one line per thing said, each line with its date and time, plus one small file of facts about you (such as
+  your name).
+- **The lock:** every file is encrypted with [age](https://age-encryption.org). ANI makes its own key the first time
+  it starts. You never choose or type a password. The key is kept in your desktop keyring (or by Podman when there is
+  no keyring), apart from the memory files.
 - What the encryption protects: a copy or backup of the memory files is unreadable without the key. What it does
   not protect: someone who is logged in to this computer as you can start ANI, and could get the key.
-- Type `forget everything` in the chat and ANI erases all of it, and its key, after asking once.
-- Type `/memory` to see what ANI remembers.
+- **See it:** type `/memory` in the chat, or on Linux run `ani-memory show` in a terminal.
+- **Take a copy:** on Linux run `ani-memory export FOLDER` in a terminal, with an empty folder of yours. You get
+  plain text files you can read.
+- **Delete it:** on Linux run `ani-memory delete` in a terminal. It asks you to type `yes` first. On Linux ANI itself
+  can never delete your memory: if you ask it to in the chat, it tells you how. On Windows and Mac, type
+  `forget everything` in the chat and ANI erases all of it, and its key, after asking once. Uninstalling ANI also
+  removes its memory.
 - If ANI ever finds memory files it cannot open, it says so, leaves them exactly as they are, and still chats.
+- **What we cover:** this promise is about us and anything we run. If you let ANI use the internet, the websites it
+  searches for you see those searches, under their own terms.
 
 ## Other ANIs and other programs (Linux, this version)
 
@@ -103,3 +113,5 @@ what you saw. The install log helps.
 ---
 Scripts: MIT licence. age (BSD 3-Clause licence) is downloaded during install from its own release page. The AI model (Google's Gemma) is downloaded during install and is covered by the
 [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
+
+Your data: your memory and chats stay on your computer under your own key. Nothing goes to us, the makers of ANI: we never receive or keep any of it.

@@ -9,6 +9,58 @@ import re
 INTENTS = ("chat", "internet", "files", "computer", "speech", "permission")
 
 # --- intent rules: whole words or phrases, lower case. A few languages; the rest falls to the model check. -------
+# "Who owns my memory?", "where is my data kept?", "do you send my data anywhere?": one fixed answer, no model, so the
+# promise is always worded the same (README "Your memory"). Checked before every other rule: "send" alone is unclear
+# and "internet" alone is the internet intent. Ordinary memory questions ("what do you remember about me?") are not
+# matched and stay with the model and the memory tool.
+_MEM = r"(memory|memories|data|chats?|chat history|conversations?|information|info|personal data)"
+MEMORY_OWNER = [
+    r"\bwho (owns|has|controls|keeps|holds|stores) (my|our) " + _MEM + r"\b",
+    r"\bwho (owns|has|controls|keeps|holds|stores) (your|the) (memory|memories)\b",
+    r"\bwhose (memory|memories|data|chats?)\b",
+    r"\bwho (else )?can (see|read|access|get|look at) (my|our) " + _MEM + r"\b",
+    r"\bwhere (is|are|does|do) (my|our) " + _MEM + r"\b", r"\bwhere (is|are|does|do) (your|the) (memory|memories)\b",
+    r"\bwhere do you (keep|store|save|send|put) (my|our|your memory|your memories|what i (say|tell|type))\b",
+    r"\b(do|does|did|will|would|can|could) (you|ani|anyone|anybody) (ever )?(send|share|upload|sell|give|pass|"
+    r"report|transmit|leak|keep) (my|our|any of my|any of our|your copy of my) " + _MEM + r"\b",
+    r"\b(is|are) (my|our) " + _MEM + r" (private|safe|secure|sent|shared|uploaded|sold|kept|stored|saved|leaving|"
+    r"going)\b",
+    r"\bdoes (my|our) " + _MEM + r" (ever )?(leave|go to|go anywhere)\b",
+    r"\b(privacy|private)\b.*\b(my|our) (memory|memories|data|chats?)\b",
+]
+# Spanish, French, German, Portuguese, Italian: the languages the fixed answer is written in. A short question such as
+# "Onde ficam meus dados?" has too few common words for language() to tell, so the matching pattern names it.
+MEMORY_OWNER_OTHER = {"es": [
+    r"\bqui[eé]n es (el )?due[ñn]o de mis? (memoria|datos)\b", r"\bde qui[eé]n (es|son) mis? (memoria|datos)\b",
+    r"\bd[oó]nde (se )?(guarda[ns]?|est[aá]n?|queda[n]?|guardas) (mi memoria|mis datos)\b",
+    r"\b(env[ií]as|compartes|vendes) (mi memoria|mis datos)\b",
+    ], "fr": [
+    r"\b[àa] qui (appartient|appartiennent|est|sont) (ma m[ée]moire|mes donn[ée]es)\b",
+    r"\bo[ùu] (est|sont) (gard[ée]e?s?|stock[ée]e?s?|conserv[ée]e?s?)? ?(ma m[ée]moire|mes donn[ée]es)\b",
+    r"\b(envoies?|envoyez|partages?|partagez|vends|vendez)[- ](tu|vous) (ma m[ée]moire|mes donn[ée]es)\b",
+    ], "de": [
+    r"\bwem geh[öo]r(t|en) (mein ged[äa]chtnis|meine daten|meine erinnerung(en)?)\b",
+    r"\bwo (ist|sind|wird|werden|bleibt|bleiben) (mein ged[äa]chtnis|meine daten|meine erinnerung(en)?)\b",
+    r"\b(schickst|sendest|teilst|verkaufst) du (mein ged[äa]chtnis|meine daten)\b",
+    ], "pt": [
+    r"\bde quem (é|e|são|sao) (a )?(minha mem[óo]ria|meus dados)\b",
+    r"\bonde (fica|ficam|est[áa]|est[ãa]o|[ée] guardad[ao]|s[ãa]o guardad[ao]s) (a )?(minha mem[óo]ria|meus dados)\b",
+    r"\b(voc[êe] )?(envia|compartilha|vende) (a )?(minha mem[óo]ria|meus dados)\b",
+    ], "it": [
+    r"\bdi chi (è|e|sono) (la mia memoria|i miei dati)\b",
+    r"\bdove (è|e|sono|viene|vengono|finisce|finiscono) (salvat[aie] |conservat[aie] |tenut[aie] )?"
+    r"(la mia memoria|i miei dati)\b",
+    r"\b(invii|condividi|vendi) (la mia memoria|i miei dati)\b",
+]}
+MEMORY_OWNER_OTHER_C = {k: [re.compile(p, re.I) for p in v] for k, v in MEMORY_OWNER_OTHER.items()}
+MEMORY_OWNER_C = [re.compile(p, re.I) for p in MEMORY_OWNER] + [
+    p for v in MEMORY_OWNER_OTHER_C.values() for p in v]
+
+
+def memory_owner_lang(text, lang):
+    """The language of a "who owns my memory" question: the one whose pattern matched, else language()'s guess."""
+    return next((k for k, v in MEMORY_OWNER_OTHER_C.items() if any(p.search(text) for p in v)), lang)
+
 RULES = {
     # Asking ANI to wipe its memory. The pod never erases memory (task c03b3ea8); the uninstaller does.
     "forget": [r"\bforget (everything|all|me|what)\b", r"\b(erase|delete|wipe|clear) (your|all|the|my) "
@@ -49,7 +101,9 @@ UNCLEAR_C = [re.compile(p, re.I) for p in UNCLEAR]
 
 
 def classify(text):
-    """One of INTENTS, or "unclear"."""
+    """One of INTENTS, "forget", "memory_owner", or "unclear"."""
+    if any(p.search(text) for p in MEMORY_OWNER_C):
+        return "memory_owner"
     if any(p.search(text) for p in REVOKE_C):
         return "permission"
     for intent in ("forget", "permission", "speech", "internet", "files", "computer"):
@@ -141,6 +195,46 @@ FIXED = {
                "de": "Ich kann mein Gedächtnis nicht selbst löschen. Dazu ANI deinstallieren und sein Gedächtnis mit entfernen.",
                "pt": "Não consigo apagar minha memória sozinho. Para apagá-la, desinstale o ANI e remova a memória também.",
                "it": "Non posso cancellare la mia memoria da solo. Per eliminarla, disinstalla ANI e rimuovi anche la memoria."},
+    # Same promise as the README section "Your memory". It says "nothing goes to us", never "nothing goes anywhere":
+    # it covers the makers of ANI and anything they run, not websites the person lets ANI search.
+    "memory_owner": {
+        "en": "You do. Your memory is kept only on this computer, in locked files that only your copy of ANI can "
+              "open, with a key kept on this computer. Nothing goes to us, the makers of ANI: we never receive or "
+              "keep any of it. To see it, type /memory here or run ani-memory show in a terminal. To take a copy, "
+              "run ani-memory export and an empty folder of yours. To delete it, run ani-memory delete. ANI itself "
+              "can never delete it. If you let ANI use the internet, the websites it searches for you see those "
+              "searches, under their own terms.",
+        "es": "Tú. Tu memoria se guarda solo en este ordenador, en archivos cerrados con llave que solo tu copia de "
+              "ANI puede abrir, con una clave guardada en este ordenador. Nada nos llega a nosotros, los creadores "
+              "de ANI: nunca recibimos ni guardamos nada de ella. Para verla, escribe /memory aquí o ejecuta "
+              "ani-memory show en una terminal. Para hacer una copia, ejecuta ani-memory export y una carpeta vacía "
+              "tuya. Para borrarla, ejecuta ani-memory delete. ANI nunca puede borrarla por sí mismo. Si dejas que "
+              "ANI use internet, los sitios web donde busca por ti ven esas búsquedas, bajo sus propias condiciones.",
+        "fr": "Vous. Votre mémoire est gardée uniquement sur cet ordinateur, dans des fichiers verrouillés que seule "
+              "votre copie d'ANI peut ouvrir, avec une clé gardée sur cet ordinateur. Rien ne nous parvient, à nous "
+              "qui faisons ANI : nous n'en recevons ni n'en gardons rien. Pour la voir, tapez /memory ici ou lancez "
+              "ani-memory show dans un terminal. Pour en faire une copie, lancez ani-memory export et un dossier vide "
+              "à vous. Pour la supprimer, lancez ani-memory delete. ANI lui-même ne peut jamais la supprimer. Si vous "
+              "laissez ANI utiliser internet, les sites où il cherche pour vous voient ces recherches, selon leurs "
+              "propres conditions.",
+        "de": "Dir. Dein Gedächtnis bleibt nur auf diesem Computer, in verschlossenen Dateien, die nur deine Kopie "
+              "von ANI öffnen kann, mit einem Schlüssel auf diesem Computer. Nichts davon geht an uns, die Macher von "
+              "ANI: Wir bekommen und behalten nichts davon. Zum Ansehen tippe hier /memory oder starte ani-memory "
+              "show in einem Terminal. Für eine Kopie starte ani-memory export mit einem leeren Ordner von dir. Zum "
+              "Löschen starte ani-memory delete. ANI selbst kann es nie löschen. Wenn du ANI ins Internet lässt, "
+              "sehen die Websites, auf denen es für dich sucht, diese Suchen, nach ihren eigenen Bedingungen.",
+        "pt": "Você. Sua memória fica só neste computador, em arquivos trancados que só a sua cópia do ANI consegue "
+              "abrir, com uma chave guardada neste computador. Nada vai para nós, os criadores do ANI: nunca "
+              "recebemos nem guardamos nada dela. Para vê-la, digite /memory aqui ou rode ani-memory show num "
+              "terminal. Para fazer uma cópia, rode ani-memory export e uma pasta vazia sua. Para apagá-la, rode "
+              "ani-memory delete. O próprio ANI nunca pode apagá-la. Se você deixar o ANI usar a internet, os sites "
+              "onde ele pesquisa para você veem essas pesquisas, sob os termos deles.",
+        "it": "Tu. La tua memoria è conservata solo su questo computer, in file chiusi a chiave che solo la tua "
+              "copia di ANI può aprire, con una chiave tenuta su questo computer. Niente arriva a noi, chi fa ANI: "
+              "non ne riceviamo né conserviamo nulla. Per vederla, scrivi /memory qui o esegui ani-memory show in un "
+              "terminale. Per farne una copia, esegui ani-memory export e una tua cartella vuota. Per cancellarla, "
+              "esegui ani-memory delete. ANI da solo non può mai cancellarla. Se permetti ad ANI di usare internet, "
+              "i siti dove cerca per te vedono quelle ricerche, secondo le loro condizioni."},
     "unsure": {"en": "I'm not sure if I can do that. Let me check.",
                "es": "No estoy seguro de poder hacer eso. Déjame comprobarlo.",
                "fr": "Je ne suis pas sûr de pouvoir le faire. Je vérifie.",
@@ -217,6 +311,8 @@ def decide(intent, caps, lang, formats=("typed",), text=""):
         return None
     if intent == "forget":
         return fixed("forget", lang)
+    if intent == "memory_owner":
+        return fixed("memory_owner", memory_owner_lang(text, lang))
     on = caps.get(intent, (False, ""))[0]
     if not on:
         return fixed(intent + "_off", lang)
