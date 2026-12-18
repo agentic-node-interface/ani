@@ -20,6 +20,9 @@ jobs:
       - name: Per-person memory folders (owner at the root, others under users/<id>)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_memory_folders.py
+      - name: ANI governor (/user NAME switches the person at the console)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_user_switch.py
       - name: ANI name pickup in the 14 languages
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_names.py
