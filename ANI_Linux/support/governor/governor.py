@@ -230,6 +230,22 @@ class Governor:
         self.user, self.mem = u, mem
         return "Now talking with %s." % (u.name or u.id)
 
+    def pair_person(self, name=""):
+        """Whom a console /pair code is for (plan item 8): `/pair` = the person at the console, `/pair NAME` = NAME.
+        Only the owner may pair a program for someone else, so a guest at the console cannot mint an owner token.
+        Returns (person id, None) or (None, line to show)."""
+        import registry
+        want = name.strip().lower()
+        if not want:
+            return self.user.id, None
+        found = [u for u in registry.users() if want in (u.id.lower(), (u.name or "").lower())]
+        if not found:
+            return None, "There is no one called %s here. The owner can add people with ani-users add." % name.strip()
+        if found[0].id != self.user.id and self.user.id != "owner":
+            log("pair refused: %s asked to pair for someone else" % self.user.id)
+            return None, "Only the owner can pair a program for someone else. Type /pair to pair one for yourself."
+        return found[0].id, None
+
     def system(self, lang):
         reply_in = "The person writes in %s. Answer only in %s." % ((gate.LANG_NAMES[lang],) * 2)
         # Fixed text first, then what changes rarely, then per-message lines LAST: llama.cpp re-reads everything
@@ -418,17 +434,21 @@ def chat(gov):
         p = plain(line)
         if p in ("exit", "quit") and line.startswith("/"):
             return 0
-        if p == "pair" and line.startswith("/"):
+        if (p == "pair" or p.startswith("pair ")) and line.startswith("/"):
+            uid, why = gov.pair_person(line[5:])
+            if uid is None:
+                print("\n" + why)
+                continue
             try:
-                code = pairing.new_code()
+                code = pairing.new_code(user_id=uid)
                 print("\nPairing code: %s\nType it into the program you want to connect. It works once, for 5 minutes."
-                      % " ".join((code[:3], code[3:])))
+                      "\nThat program will talk to ANI as %s." % (" ".join((code[:3], code[3:])), uid))
             except OSError:
                 print("\nPairing is not available in this ANI.")
             continue
         if p == "paired" and line.startswith("/"):
             cl = pairing.clients()
-            print("\n" + ("\n".join(["Paired programs:"] + ["  %s  (since %s)" % (c["name"], c["paired"]) for c in cl])
+            print("\n" + ("\n".join(["Paired programs:"] + ["  %s  (as %s, since %s)" % (c["name"], c["user_id"], c["paired"]) for c in cl])
                           if cl else "No programs are paired with this ANI."))
             continue
         if p.startswith("unpair") and line.startswith("/"):

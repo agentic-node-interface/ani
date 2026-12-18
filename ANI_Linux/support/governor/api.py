@@ -6,10 +6,15 @@ Runs as its own container in the ANI pod (same image as the governor). It listen
 launcher publishes that port on this computer's loopback only (127.0.0.1), and the pod's Tailscale container can
 serve it to the person's own tailnet once they turn that on. Memory is mounted read-only here: in version 1 the
 API answers questions but does not add to the memory (the chat window is the one writer).
+
+Every token belongs to one person (pairing.py, plan item 8): a question asked with it is answered from that person's
+memory folder and checked against that person's tools list. The person comes only from the token, never from the
+request body, so a program paired for sam cannot ask as the owner.
 """
 import json
 import os
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -29,14 +34,25 @@ MAX_BODY = 16_000
 
 
 class _Gov:
-    """One governor for the API, built lazily (memory read-only)."""
-    gov = None
+    """One governor per person for the API, each built lazily (memory read-only), each opening only that person's
+    memory folder."""
+    govs = {}
+    lock = threading.Lock()
 
     @classmethod
-    def get(cls):
-        if cls.gov is None:
-            cls.gov = governor.Governor()
-        return cls.gov
+    def get(cls, uid=pairing.OWNER):
+        with cls.lock:
+            if uid not in cls.govs:
+                user = registry.user(uid)
+                if user is None:
+                    raise LookupError(uid)
+                cls.govs[uid] = governor.Governor(user=user)
+            return cls.govs[uid]
+
+    @classmethod
+    def forget(cls, uid):
+        with cls.lock:
+            cls.govs.pop(uid, None)
 
 
 def tools_now():
@@ -57,9 +73,10 @@ def tailscale_now():
             "ani_nodes": [{"name": n, "online": up} for n, up in nodes or []]}
 
 
-def ask(text):
-    """One question through the same gate and tools as the chat window. Returns (answer, tool used or None)."""
-    gov = _Gov.get()
+def ask(text, uid=pairing.OWNER):
+    """One question from the person `uid` (bound to the token) through the same gate and tools as the chat window.
+    Returns (answer, tool used or None)."""
+    gov = _Gov.get(uid)
     reply, lang = gov.gate(text, say=lambda _msg: None)
     if reply is not None:
         return reply, None
@@ -89,8 +106,13 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def authorized(self, method):
-        """Pairing gate: only /v1/version and /v1/pair are open; the rest need "Authorization: Bearer <token>"."""
-        if (method, self.path) in OPEN or pairing.client_for(self.headers.get("Authorization")):
+        """Pairing gate: only /v1/version and /v1/pair are open; the rest need "Authorization: Bearer <token>".
+        Sets self.user_id to the person the token belongs to."""
+        self.user_id = None
+        if (method, self.path) in OPEN:
+            return True
+        client, self.user_id = pairing.binding(self.headers.get("Authorization"))
+        if client:
             return True
         self.send(401, {"error": "not paired: type /pair in the ANI console, then POST /v1/pair with the code"})
         return False
@@ -165,7 +187,11 @@ class Handler(BaseHTTPRequestHandler):
             text = str(self.body().get("text", "")).strip()
             if not text:
                 return self.send(400, {"error": "missing text"})
-            answer, tool = ask(text)
+            if registry.user(self.user_id) is None:     # removed with ani-users remove since pairing
+                _Gov.forget(self.user_id)
+                return self.send(403, {"error": "the person this program was paired for is no longer on this ANI: "
+                                                "pair it again"})
+            answer, tool = ask(text, self.user_id)
             return self.send(200, {"answer": answer, "tool": tool})
         except (ValueError, AttributeError):
             return self.send(400, {"error": "body must be a JSON object up to %d bytes" % MAX_BODY})

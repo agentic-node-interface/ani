@@ -9,7 +9,13 @@ can, its owner pairs it, the way you pair a Bluetooth device. A fresh ANI trusts
 2. Type that code into the program you are connecting.
 3. Done. The program keeps its own key from now on.
 
-`/paired` lists the paired programs. `/unpair <name>` takes a program's access away at once.
+Each program talks to ANI as one person. `/pair` pairs it for whoever is at the console (the owner, unless someone
+typed `/user NAME`); `/pair NAME` pairs it for NAME, and only the owner may do that. The program then gets answers
+from that person's memory and may use only that person's tools. A program never chooses its person: anything it sends
+about who is asking is ignored. If the person is later removed with `ani-users remove`, the program is refused until it
+is paired again. Programs paired before this rule are the owner's.
+
+`/paired` lists the paired programs and whom each talks as. `/unpair <name>` takes a program's access away at once.
 
 ## For people writing a connector
 

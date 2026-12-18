@@ -8,6 +8,11 @@ Works like pairing a Bluetooth device (Phil, 2026-12-14 18:00):
 Nothing is pre-paired: a fresh ANI trusts no client until its owner pairs one. ANI keeps only a SHA-256 hash of each
 token, never the token. /paired lists clients, /unpair <name> removes one.
 
+Each token belongs to one person (plan item 8, task d7f75b03): `/pair` binds it to the person at the console, `/pair NAME`
+to NAME. The person's id is stored next to the token hash; the API answers that token only from that person's memory and
+tool list, and never reads a person from the request. Tokens paired before this change have no person: they are the
+owner's.
+
 State lives in one folder (/pairing in the pod, a volume shared by the console and the API). Standard library only.
 """
 import hashlib
@@ -49,10 +54,15 @@ def _hash(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
 
-def new_code(now=None):
-    """Console /pair: a fresh 6-digit code (replaces any earlier one). Returns the code to show the person."""
+OWNER = "owner"
+
+
+def new_code(now=None, user_id=OWNER):
+    """Console /pair: a fresh 6-digit code (replaces any earlier one) for the person `user_id`. Returns the code to show
+    the person. The token the code buys belongs to that person."""
     code = "%06d" % secrets.randbelow(1_000_000)
-    _save("code.json", {"hash": _hash(code), "expires": (now or time.time()) + CODE_LIFE, "tries": 0})
+    _save("code.json", {"hash": _hash(code), "expires": (now or time.time()) + CODE_LIFE, "tries": 0,
+                        "user_id": str(user_id or OWNER)})
     return code
 
 
@@ -75,24 +85,32 @@ def pair(code, client, now=None):
     os.remove(_path("code.json"))
     token = secrets.token_urlsafe(32)
     clients = [x for x in _load("clients.json", []) if x["name"] != client]
-    clients.append({"name": client, "token_sha256": _hash(token), "paired": time.strftime("%Y-%m-%d %H:%M:%S")})
+    clients.append({"name": client, "token_sha256": _hash(token), "paired": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "user_id": c.get("user_id") or OWNER})
     _save("clients.json", clients)
     return token, None
 
 
-def client_for(header):
-    """The paired client's name for an Authorization header, or None."""
+def binding(header):
+    """(client name, person id) for an Authorization header, or (None, None). A token with no person (paired before
+    tokens were bound) is the owner's."""
     if not header or not header.startswith("Bearer "):
-        return None
+        return None, None
     h = _hash(header[7:].strip())
     for x in _load("clients.json", []):
         if hmac.compare_digest(x["token_sha256"], h):
-            return x["name"]
-    return None
+            return x["name"], x.get("user_id") or OWNER
+    return None, None
+
+
+def client_for(header):
+    """The paired client's name for an Authorization header, or None."""
+    return binding(header)[0]
 
 
 def clients():
-    return [{"name": x["name"], "paired": x["paired"]} for x in _load("clients.json", [])]
+    return [{"name": x["name"], "paired": x["paired"], "user_id": x.get("user_id") or OWNER}
+            for x in _load("clients.json", [])]
 
 
 def unpair(name):
