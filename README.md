@@ -85,12 +85,13 @@ Ask ANI "who owns my memory?" and it gives you this same answer.
 - What the encryption protects: a copy or backup of the memory files is unreadable without the key. What it does
   not protect: someone who is logged in to this computer as you can start ANI, and could get the key.
 - **See it:** type `/memory` in the chat, or on Linux run `ani-memory show` in a terminal.
-- **Take a copy:** on Linux run `ani-memory export FOLDER` in a terminal, with an empty folder of yours. You get
-  plain text files you can read.
-- **Delete it:** on Linux run `ani-memory delete` in a terminal. It asks you to type `yes` first. On Linux ANI itself
-  can never delete your memory: if you ask it to in the chat, it tells you how. On Windows and Mac, type
-  `forget everything` in the chat and ANI erases all of it, and its key, after asking once. Uninstalling ANI also
-  removes its memory.
+- **Take a copy:** on Linux run `ani-memory export FOLDER` in a terminal, with a new or empty folder of yours. You get
+  plain text files you can read (facts, and one file per day), readable only by you. That copy is not encrypted, so
+  keep it somewhere safe.
+- **Delete it:** on Linux run `ani-memory delete` in a terminal. It says what will go and asks you to type `yes` first.
+  The next start is a first meeting. On Linux ANI itself can never delete your memory: if you ask it to in the chat,
+  it tells you how. On Windows and Mac, type `forget everything` in the chat and ANI erases all of it, and its key,
+  after asking once. Uninstalling ANI also removes its memory.
 - If ANI ever finds memory files it cannot open, it says so, leaves them exactly as they are, and still chats.
 - **What we cover:** this promise is about us and anything we run. If you let ANI use the internet, the websites it
   searches for you see those searches, under their own terms.

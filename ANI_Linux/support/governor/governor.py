@@ -388,16 +388,14 @@ def show_memory(mem, arg):
         lines = mem.read_day(arg)
         print("\nOur chat saved under %s (times are your local time):" % arg)
         for l in lines:
-            ts, who, text = memory.parse(l)
-            print("  %s  %s: %s" % (memory.local(ts), "You" if who == "YOU" else "ANI", text))
+            print("  " + memory.chat_text(l))
         mem.asked.append((arg, lines))
         return
     print("\nWhat I remember about you:")
     if not mem.facts:
         print("  Nothing yet.")
     for l in mem.facts:
-        ts, kind, text = memory.parse(l)
-        print("  %s (learned %s)" % ("Your name is " + text if kind == "name" else text, memory.local(ts, "%d %b %Y")))
+        print("  " + memory.fact_text(l))
     days = mem.day_names()
     print("Days we chatted: %s" % (", ".join(days) if days else "none yet"))
     print("Type /memory and a day, such as /memory %s, to see it." % (days[-1] if days else memory.stamp()[:10]))
