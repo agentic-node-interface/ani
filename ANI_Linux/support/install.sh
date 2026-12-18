@@ -23,7 +23,7 @@ KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory, made
                                                  # desktop keyring (secret-tool), else in Podman's secret store
 DEST="${ANI_TEST_DEST:-$HOME}"                   # where the launcher and icon go (the tests point this elsewhere)
 GOVDIR="$DEST/.local/share/ani/governor"         # the governor's files and run_pod.sh, which the launcher starts
-GOV_FILES="Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh"
+GOV_FILES="Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh events.py event_check.sh"
 AGE_VER="v1.4.0"                                 # age (https://age-encryption.org) does the encryption
 AGE_SHA_AMD64="63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
 AGE_SHA_ARM64="2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436"
@@ -210,6 +210,9 @@ chmod +x "$BIN/ani-chat"
 # ani-permissions: the person's own tool for what ANI may do (governor/permissions.sh). ANI never runs it.
 printf '#!/bin/sh\nexec sh "%s/permissions.sh" "$@"\n' "$GOVDIR" > "$BIN/ani-permissions"
 chmod +x "$BIN/ani-permissions"
+# ani-events: what ANI's rogue-AI hook saw, and the opt-in "report this" link (governor/event_check.sh).
+printf '#!/bin/sh\nexec sh "%s/event_check.sh" "$@"\n' "$GOVDIR" > "$BIN/ani-events"
+chmod +x "$BIN/ani-events"
 
 if [ "$OS" = "Darwin" ]; then
   printf '#!/bin/sh\nexec "%s"\n' "$BIN/ani-chat" > "$DEST/Desktop/ANI_Chat.command"
