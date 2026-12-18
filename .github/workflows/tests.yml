@@ -17,6 +17,9 @@ jobs:
       - name: ani-permissions tool (allow, revoke, show, the permissions line)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_permissions.py
+      - name: Per-person memory folders (owner at the root, others under users/<id>)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_memory_folders.py
       - name: ANI name pickup in the 14 languages
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_names.py
