@@ -109,5 +109,25 @@ check("entries that are not names are dropped", registry.user("junk").tools == [
 check("newer record with an unknown key still reads, tools as written",
       registry.user("new") is not None and registry.user("new").tools == ["time"])
 
+# The owner is narrowed the same way (task 55fe880e follow-up): a tools value that is there but not a list reads as
+# none, not "*"; and one record that cannot be read is skipped alone, never dropping the file to the default owner.
+with open(USERS, "w", encoding="utf-8") as f:
+    json.dump([{"id": "owner", "name": "Robin", "tools": "time"}], f)
+check("owner tools as a string: read as none, never '*'", registry.user("owner").tools == [],
+      registry.user("owner").tools)
+ok, _ = registry.allowed("web_search", ON, registry.user("owner"), registry.State.TESTED)
+check("owner tools as a string: web search refused", not ok)
+with open(USERS, "w", encoding="utf-8") as f:
+    json.dump([{"id": "owner", "name": "Robin", "tools": ["time"]}, {"id": "sam", "tools": ["memory"]},
+               "junk", {"name": "no id"}, {"id": 7}, {"id": "bad", "memory_dir": 5}], f)
+check("a bad record does not widen the owner", registry.user("owner").tools == ["time"], registry.user("owner").tools)
+check("a bad record does not drop the good ones", [u.id for u in registry.users()] == ["owner", "sam"],
+      [u.id for u in registry.users()])
+check("a record whose memory_dir is not a string is skipped", registry.user("bad") is None)
+with open(USERS, "w", encoding="utf-8") as f:
+    json.dump({"id": "owner"}, f)
+check("users.json that is not a list: the default owner", [u.id for u in registry.users()] == ["owner"],
+      registry.users())
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
