@@ -213,6 +213,9 @@ chmod +x "$BIN/ani-chat"
 # ani-permissions: the person's own tool for what ANI may do (governor/permissions.sh). ANI never runs it.
 printf '#!/bin/sh\nexec sh "%s/permissions.sh" "$@"\n' "$GOVDIR" > "$BIN/ani-permissions"
 chmod +x "$BIN/ani-permissions"
+# ani-users: the person's own tool for who may use ANI here (governor/users.sh). ANI never runs it.
+printf '#!/bin/sh\nMEMORY='"'"'%s'"'"' GOV_IMAGE='"'"'%s'"'"' exec sh "%s/users.sh" "$@"\n' "$MEMORY" "$GOV_IMAGE" "$GOVDIR" > "$BIN/ani-users"
+chmod +x "$BIN/ani-users"
 # ani-events: what ANI's rogue-AI hook saw, and the opt-in "report this" link (governor/event_check.sh).
 printf '#!/bin/sh\nexec sh "%s/event_check.sh" "$@"\n' "$GOVDIR" > "$BIN/ani-events"
 chmod +x "$BIN/ani-events"

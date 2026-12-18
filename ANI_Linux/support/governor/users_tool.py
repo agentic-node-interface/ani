@@ -1,0 +1,169 @@
+"""ani-users: the person's own tool for who may use ANI here (V1-MEMORY-IAM-PLAN section 3, task 20f04402).
+
+Runs OUTSIDE the chat, by the person, never by ANI. users.sh (installed as `ani-users`) starts it in a one-shot,
+network-less container on the memory volume, so this is the one code path that changes users.json from the host:
+
+    ani-users list                            everyone who may use ANI here, with their tools
+    ani-users add NAME [--tools time,memory]  a new person; default tools: time, memory, registry (no internet, no files)
+    ani-users remove NAME [--keep|--delete]   take a person away; asks whether to keep or delete their memory folder
+
+Rules (plan review, sandcrawler 3 and threepio 3):
+- The name becomes a safe id (lowercase, spaces to "-", [a-z0-9][a-z0-9_-]{0,39}); the typed name is kept as "name".
+  "owner", ".", "..", slashes and a name that matches someone already there (Sam / sam / SAM) are refused.
+- The owner cannot be removed. Only known tool names are accepted, and only tools this ANI may use at all: web_search
+  and tailscale need internet on (ani-permissions allow internet first).
+- users.json is written whole to a temporary file and renamed into place (0600), so a running ANI never reads half a
+  file. Memory folders are only ever inside the memory volume (memory.folder checks it).
+- Remove keeps the memory folder unless "delete" is typed (or --delete given): anything else keeps it.
+"""
+import json
+import os
+import re
+import shutil
+import sys
+
+import capabilities
+import memory
+import registry
+import situation
+
+DEFAULT_TOOLS = ["time", "memory", "registry"]
+KNOWN_TOOLS = [t for t in situation.TOOLS if t != "none"]
+NEEDS_INTERNET = ("web_search", "tailscale")
+
+
+def fail(msg):
+    print("ani-users: " + msg, file=sys.stderr)
+    return 1
+
+
+def make_id(name):
+    """The safe id for a typed name, or None when it cannot be one."""
+    n = name.strip()
+    if not n or "/" in n or "\\" in n or n in (".", ".."):
+        return None
+    uid = re.sub(r"\s+", "-", n.lower())
+    return uid if memory.USER_ID_RE.fullmatch(uid) else None
+
+
+def find(people, name):
+    """The person a typed name means: by id or by name, case ignored."""
+    want = name.strip().lower()
+    return next((u for u in people if want and want in (u.id.lower(), (u.name or "").lower())), None)
+
+
+def save(people, path):
+    tmp = path + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump([{"id": u.id, "type": u.type, "name": u.name, "tools": u.tools, "memory_dir": u.memory_dir,
+                    "preferences": u.preferences} for u in people], f, indent=1)
+        f.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def load(path):
+    """users.json as it is, or with the owner record written first (same as the governor's first run)."""
+    registry.ensure_users(path)
+    return registry.users(path)
+
+
+def cmd_list(path):
+    for u in load(path):
+        tools = "all" if "*" in u.tools else (", ".join(u.tools) or "none")
+        print("%-20s %-20s tools: %s" % (u.id, u.name or ("(the owner)" if u.id == registry.OWNER else ""), tools))
+    return 0
+
+
+def cmd_add(path, name, tools_arg=None):
+    uid = make_id(name)
+    if uid is None:
+        return fail("'%s' cannot be a name here. Use letters, numbers, spaces, - or _." % name.strip()[:40])
+    if uid == registry.OWNER:
+        return fail("'owner' is the person who installed ANI; choose another name.")
+    people = load(path)
+    if find(people, name) or find(people, uid):
+        return fail("there is already someone called %s here." % name.strip())
+    tools = DEFAULT_TOOLS if tools_arg is None else [t.strip() for t in tools_arg.split(",") if t.strip()]
+    bad = [t for t in tools if t not in KNOWN_TOOLS]
+    if bad:
+        return fail("unknown tool %s. Tools: %s." % (", ".join(bad), ", ".join(KNOWN_TOOLS)))
+    if capabilities.settings().get("internet") != "on":
+        off = [t for t in tools if t in NEEDS_INTERNET]
+        if off:
+            return fail("%s needs the internet, which ANI may not use. Run ani-permissions allow internet first."
+                        % ", ".join(off))
+    u = registry.User(uid, name.strip(), tools=tools)
+    try:
+        folder = memory.folder(u)
+    except ValueError:
+        return fail("'%s' cannot be a name here." % name.strip()[:40])
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    save(people + [u], path)
+    print("Added %s (tools: %s). At the chat, type /user %s to talk as them." % (u.name, ", ".join(tools) or "none",
+                                                                                   u.name))
+    return 0
+
+
+def cmd_remove(path, name, choice=None, ask=input):
+    people = load(path)
+    u = find(people, name)
+    if u is None:
+        return fail("there is no one called %s here." % name.strip()[:40])
+    if u.id == registry.OWNER:
+        return fail("the owner cannot be removed.")
+    try:
+        folder = memory.folder(u)
+    except ValueError:
+        folder = None
+    if choice is None:
+        try:
+            choice = ask("Keep %s's memory, or delete it? Type keep or delete: " % (u.name or u.id))
+        except EOFError:
+            choice = "keep"
+    delete = choice.strip().lower() == "delete"
+    save([p for p in people if p.id != u.id], path)
+    if delete and folder and os.path.isdir(folder):
+        shutil.rmtree(folder)
+        print("Removed %s and deleted their memory." % (u.name or u.id))
+    else:
+        print("Removed %s. Their memory is kept%s." % (u.name or u.id, " in " + os.path.relpath(folder, memory.MEM)
+                                                          if folder and os.path.isdir(folder) else ""))
+    return 0
+
+
+USAGE = "usage: ani-users list | add NAME [--tools time,memory] | remove NAME [--keep|--delete]"
+
+
+def main(argv, path=None, ask=input):
+    path = path or registry.users_file()
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.split("\n\n")[1] if argv else USAGE)
+        return 0 if argv else 2
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "list" and not rest:
+        return cmd_list(path)
+    if cmd == "add" and rest:
+        tools = None
+        if "--tools" in rest:
+            i = rest.index("--tools")
+            if i + 1 >= len(rest):
+                return fail("--tools needs a list, such as --tools time,memory")
+            tools, rest = rest[i + 1], rest[:i] + rest[i + 2:]
+        if rest:
+            return cmd_add(path, " ".join(rest), tools)
+    if cmd == "remove" and rest:
+        choice = None
+        for flag in ("--keep", "--delete"):
+            if flag in rest:
+                rest = [r for r in rest if r != flag]
+                choice = flag[2:]
+        if rest:
+            return cmd_remove(path, " ".join(rest), choice, ask)
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
