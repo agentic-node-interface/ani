@@ -84,6 +84,9 @@ Ask ANI "who owns my memory?" and it gives you this same answer.
 - **The lock:** every file is encrypted with [age](https://age-encryption.org). ANI makes its own key the first time
   it starts. You never choose or type a password. The key is kept in your desktop keyring (or by Podman when there is
   no keyring), apart from the memory files.
+- Not encrypted: the list of people who may use ANI here and the tools each may use (`users.json`, also in the
+  `ani-memory` volume), so `ani-users` can read it without the key. It holds names and tool names only, never what
+  anyone said. ANI's own name and record are encrypted like your memory.
 - What the encryption protects: a copy or backup of the memory files is unreadable without the key. What it does
   not protect: someone who is logged in to this computer as you can start ANI, and could get the key.
 - **See it:** type `/memory` in the chat, or on Linux run `ani-memory show` in a terminal.
