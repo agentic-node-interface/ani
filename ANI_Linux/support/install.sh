@@ -23,7 +23,7 @@ KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory, made
                                                  # desktop keyring (secret-tool), else in Podman's secret store
 DEST="${ANI_TEST_DEST:-$HOME}"                   # where the launcher and icon go (the tests point this elsewhere)
 GOVDIR="$DEST/.local/share/ani/governor"         # the governor's files and run_pod.sh, which the launcher starts
-GOV_FILES="Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh events.py event_check.sh"
+GOV_FILES=$(sh "$HERE/governor/upgrade.sh" files | tr -d '\r')   # ONE list, from the Containerfile (see upgrade.sh)
 AGE_VER="v1.4.0"                                 # age (https://age-encryption.org) does the encryption
 AGE_SHA_AMD64="63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
 AGE_SHA_ARM64="2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436"
@@ -172,7 +172,10 @@ podman pull -q "$IMAGE" >> "$LOG" 2>&1 || fail "The chat engine could not be dow
 podman pull -q "$HELPER" >> "$LOG" 2>&1 || fail "A helper for the download could not be fetched. Is the internet working?"
 note "governor files into $GOVDIR; building $GOV_IMAGE"
 mkdir -p "$GOVDIR"
-for f in $GOV_FILES; do tr -d '\r' < "$HERE/governor/$f" > "$GOVDIR/$f" || fail "ANI's files could not be put in place."; done
+[ -n "$GOV_FILES" ] || fail "ANI's files could not be put in place."
+for f in $GOV_FILES; do mkdir -p "$GOVDIR/$(dirname "$f")" && tr -d '\r' < "$HERE/governor/$f" > "$GOVDIR/$f" \
+  || fail "ANI's files could not be put in place."; done
+printf '%s\n' $GOV_FILES > "$GOVDIR/files.txt"   # for the uninstaller
 # Built fresh on every install, so a new version of ANI always gets the new governor.
 podman build -q -t "$GOV_IMAGE" -f "$GOVDIR/Containerfile" "$GOVDIR" >> "$LOG" 2>&1 \
   || fail "ANI's governor could not be built. Is the internet working?"

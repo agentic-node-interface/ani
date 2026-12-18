@@ -3,6 +3,7 @@
 #
 #   sh upgrade.sh check LAUNCHER   looks for a newer ANI; offers it with one yes; on yes upgrades in place
 #   sh upgrade.sh publish          prints the version file (latest.txt) for the files in this download
+#   sh upgrade.sh files            lists the governor's files (paths under governor/), one per line
 #
 # check exits 0 = nothing changed (start the current version), 10 = upgraded (the launcher starts again, new version).
 # The version file (ANI_UPDATE_URL) is plain "key=value" lines and "file <path> <sha256>" lines, never run as code.
@@ -19,6 +20,23 @@ POD=${POD:-ani}
 version_of() { sed -n 's/.*"version": *"\([0-9][0-9.]*\)".*/\1/p' "$1" | head -n 1; }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 
+# The governor's files, ONE list for install.sh, publish and the uninstaller: the Containerfile, every file its COPY
+# lines put in the image (a folder: each file in it), and the scripts that run outside the pod. A file added to the
+# Containerfile is published and installed with no other list to change (an upgrade whose build lacked files failed).
+HOST_FILES="run_pod.sh upgrade.sh permissions.sh containment_check.sh event_check.sh searxng/settings.yml"
+gov_files() {
+  echo Containerfile
+  tr -d '\r' < "$HERE/Containerfile" | sed -n 's/^COPY  *\(.*\)  *[^ ]*$/\1/p' | tr ' ' '\n' | while read -r f; do
+    case "$f" in
+      "") ;;
+      */) for g in "$HERE/$f"*; do [ -f "$g" ] && echo "$f${g##*/}"; done ;;
+      *) echo "$f" ;;
+    esac
+  done
+  for f in $HOST_FILES; do echo "$f"; done
+}
+if [ "${1:-}" = files ]; then gov_files; exit 0; fi
+
 if [ "${1:-}" = publish ]; then
   S=$(cd "$HERE/.." && pwd)
   echo "# ANI version source. The launcher fetches this file to see whether a newer ANI exists. Regenerate it with:"
@@ -27,9 +45,7 @@ if [ "${1:-}" = publish ]; then
   echo "base=https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/"
   echo "image=$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$S/install.sh")"
   # A model change, when there is one: "model <old file> <new file> <url> <sha256> <bytes>". None in this version.
-  for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh events.py event_check.sh; do
-    echo "file governor/$f $(sha "$HERE/$f")"
-  done
+  gov_files | while read -r f; do echo "file governor/$f $(sha "$HERE/$f")"; done
   echo "file launch.sh $(sha "$S/launch.sh")"
   exit 0
 fi
@@ -67,8 +83,10 @@ mkdir -p "$W/new/governor"
 grep '^file ' "$W/latest.txt" | tr -d '\r' > "$W/files"
 [ -s "$W/files" ] || no
 while read -r _ f want; do
-  case "$f" in governor/*/*|*..*) no ;; governor/[A-Za-z_]*|launch.sh) ;; *) no ;; esac
+  # governor/NAME, governor/FOLDER/NAME (one level: tools/, searxng/) or launch.sh; plain characters only.
+  case "$f" in *..*|*[!A-Za-z0-9_./-]*|governor/*/*/*) no ;; governor/[A-Za-z_]*/[A-Za-z_]*|governor/[A-Za-z_]*|launch.sh) ;; *) no ;; esac
   case "$want" in *[!0-9a-f]*|"") no ;; esac
+  mkdir -p "$(dirname "$W/new/$f")" || no
   fetch "$BASE$f" "$W/new/$f" || no
   [ "$(sha "$W/new/$f")" = "$want" ] || no
 done < "$W/files"
@@ -90,8 +108,8 @@ fi
 # 4. The switch: stop the old pod, put the new files in place, rewrite the launcher. Memory and key stay as they are.
 podman pod rm -f "$POD" >/dev/null 2>&1
 podman tag "localhost/ani-governor:$NEW" "$GOV_IMAGE" >/dev/null 2>&1 || no
-for f in "$W"/new/governor/*; do
-  cp "$f" "$GOVDIR/.new" && mv "$GOVDIR/.new" "$GOVDIR/$(basename "$f")"
+grep '^file governor/' "$W/files" | sed 's/^file governor\///; s/ .*//' | while read -r f; do
+  mkdir -p "$GOVDIR/$(dirname "$f")" && cp "$W/new/governor/$f" "$GOVDIR/.new" && mv "$GOVDIR/.new" "$GOVDIR/$f"
 done
 grep '^file governor/' "$W/files" | sed 's/^file governor\///; s/ .*//' > "$GOVDIR/files.txt"   # for the uninstaller
 {

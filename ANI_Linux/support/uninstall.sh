@@ -65,12 +65,13 @@ rm -f "$HOME/.local/bin/ani-chat" "$HOME/.local/bin/ani-permissions" "$HOME/.loc
       "$HOME/Desktop/ani-chat.desktop" \
       "$HOME/Desktop/ANI_Chat.command" \
       "$HOME/Desktop/ANI Chat.command"   # name used by earlier versions
-# The installed files, plus any an upgrade added (listed by name in files.txt).
+# The installed files, listed by name in files.txt (install and upgrade write it; one folder level, e.g. tools/), plus
+# the fixed list older installs had before files.txt.
 for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh events.py event_check.sh \
-         $(grep -x '[A-Za-z_][A-Za-z0-9_.]*' "$GOVDIR/files.txt" 2>/dev/null) files.txt; do
+         $(grep -x '[A-Za-z_][A-Za-z0-9_.]*\(/[A-Za-z_][A-Za-z0-9_.]*\)\{0,1\}' "$GOVDIR/files.txt" 2>/dev/null) files.txt; do
   rm -f "$GOVDIR/$f"
 done
-rmdir "$GOVDIR" "$HOME/.local/share/ani" 2>/dev/null
+rmdir "$GOVDIR/tools" "$GOVDIR/searxng" "$GOVDIR" "$HOME/.local/share/ani" 2>/dev/null
 # The permissions the person set with ani-permissions.
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions"
 rmdir "${XDG_CONFIG_HOME:-$HOME/.config}/ani" 2>/dev/null

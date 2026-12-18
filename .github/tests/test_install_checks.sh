@@ -96,7 +96,8 @@ check "Pod: on the network on purpose; the model is outside it, no network, boxe
 starts_pod() {
   grep -q 'exec sh "$GOVDIR/run_pod.sh"' "$HERE/launch.sh" && ! grep -q "ani_chat" "$HERE/launch.sh" &&
   grep -q "GOVDIR='\$GOVDIR'" "$HERE/install.sh" && grep -q 'tr -d .* < "$HERE/launch.sh"' "$HERE/install.sh" &&
-  grep -q 'GOV_FILES=.*run_pod.sh' "$HERE/install.sh" && grep -q 'podman build .*GOV_IMAGE' "$HERE/install.sh" &&
+  grep -q 'GOV_FILES=$(sh "$HERE/governor/upgrade.sh" files' "$HERE/install.sh" && sh "$HERE/governor/upgrade.sh" files | grep -qx run_pod.sh &&
+  grep -q 'podman build .*GOV_IMAGE' "$HERE/install.sh" &&
   grep -q '^Exec=$BIN/ani-chat$' "$HERE/install.sh"
 }
 check "Desktop launcher runs ani-chat, which starts governor/run_pod.sh; install builds the governor image" starts_pod
@@ -151,9 +152,11 @@ launch() {  # launch <key yes|no> <memory yes|no> <chat exit codes...> ; leaves 
 has() { grep -q -- "$1" "$S/calls"; }
 count() { grep -c -- "$1" "$S/calls"; }
 GOV="--name ani-governor"
+# The key: a private tmpfs at /run/secrets first (the boxed, read-only governor needs a mountpoint, ce7e7d1), then the secret.
+KEYARGS="--tmpfs /run/secrets:size=64k,mode=0700 --secret ani-memory-key,target=ani-memory-key"
 first_run() { launch no no && has "secret create ani-memory-key" && has "volume create ani-memory" &&
   has "pod create --name ani" && has "run -d --name ani-model --network none .*-v ani-models:/models:ro .* serve -m .*/models/.* model.gguf" &&
-  has "run -i --rm --pod ani $GOV .*-v ani-memory:/memory --secret ani-memory-key,target=ani-memory-key localhost/ani-governor:latest"; }
+  has "run -i --rm --pod ani $GOV .*-v ani-memory:/memory $KEYARGS localhost/ani-governor:latest"; }
 check "First run: the launcher starts the pod, ANI's key is made, the governor gets the memory volume and the key" first_run
 key_lost() { launch no yes && ! has "secret create" && ! has "age-keygen" && ! has "--secret" && has "$GOV"; }
 check "Memory files but no key: no new key is made, the chat still opens" key_lost
@@ -193,10 +196,25 @@ perm_restart() { rm -f "$S/perms"; : > "$S/changeperm"; launch yes yes 143 && [ 
 check "Chat stopped by ani-permissions after a change: ANI starts again with the new permissions" perm_restart
 perm_norestart() { rm -f "$S/perms" "$S/changeperm"; launch yes yes 143; [ $? = 143 ] && [ "$(count "$GOV")" = 1 ]; }
 check "Chat stopped with no permission change: no restart, the code is passed on" perm_norestart
-perm_installed() { grep -q 'GOV_FILES=.*permissions.sh' "$HERE/install.sh" && grep -q 'BIN/ani-permissions' "$HERE/install.sh" &&
+perm_installed() { sh "$HERE/governor/upgrade.sh" files | grep -qx permissions.sh && grep -q 'BIN/ani-permissions' "$HERE/install.sh" &&
   grep -q 'local/bin/ani-permissions' "$HERE/uninstall.sh" && grep -q 'ani/permissions"' "$HERE/uninstall.sh" &&
-  grep -q 'upgrade.sh permissions.sh' "$HERE/uninstall.sh" && grep -q 'upgrade.sh permissions.sh containment_check.sh; do' "$HERE/governor/upgrade.sh"; }
+  grep -q 'upgrade.sh permissions.sh' "$HERE/uninstall.sh" && sh "$HERE/governor/upgrade.sh" publish | grep -q '^file governor/permissions.sh '; }
 check "Install puts ani-permissions in place; upgrade carries it; uninstall removes it and its settings" perm_installed
+# ONE file list (dio, 12-18: publish listed 10 files while the Containerfile COPYs 14 + tools/, so every in-place
+# upgrade's build failed). The list comes from the Containerfile; every COPY entry, every file run_pod.sh uses from its
+# own folder, and nothing else missing, is in it, in publish, and in what install.sh and the uninstaller use.
+one_list() {
+  L="$T/files.list"; sh "$HERE/governor/upgrade.sh" files > "$L" || return 1
+  for f in $(sed -n 's/^COPY  *\(.*\)  *[^ ]*$/\1/p' "$HERE/governor/Containerfile"); do
+    case "$f" in */) for g in "$HERE/governor/$f"*; do grep -qx "$f${g##*/}" "$L" || return 1; done ;;
+      *) grep -qx "$f" "$L" || return 1 ;; esac; done
+  for f in $(grep -o '"\$HERE/[A-Za-z_][A-Za-z0-9_./]*"' "$HERE/governor/run_pod.sh" | sed 's/"\$HERE\///; s/"$//' | sort -u); do
+    grep -qx "$f" "$L" || return 1; done
+  while read -r f; do [ -f "$HERE/governor/$f" ] || return 1; done < "$L"
+  [ "$(sh "$HERE/governor/upgrade.sh" publish | sed -n 's/^file governor\/\([^ ]*\) .*/\1/p')" = "$(cat "$L")" ] &&
+  grep -q 'files.txt' "$HERE/install.sh" && grep -q "files.txt" "$HERE/uninstall.sh"
+}
+check "One file list: every Containerfile COPY entry and run_pod.sh file is installed, published and uninstalled" one_list
 
 # In-place upgrade (task b0da54ee): the launcher looks for a newer ANI, offers it with one yes, and on yes builds the
 # new governor and starts the new pod on the same memory volume and key. A stand-in curl serves file:// URLs.
@@ -213,15 +231,14 @@ chmod +x "$T/lbin/curl"
 PUB="$T/pub"; INST="$T/inst"; ENGINE=$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$HERE/install.sh")
 publish() {  # publish <version> : a newer ANI, served from $PUB
   rm -rf "$PUB"; mkdir -p "$PUB/governor"
-  cp "$HERE"/governor/*.py "$HERE"/governor/*.sh "$HERE/governor/Containerfile" "$HERE/governor/manifest.json" "$PUB/governor/"
+  for f in $(sh "$HERE/governor/upgrade.sh" files); do mkdir -p "$PUB/governor/$(dirname "$f")"; cp "$HERE/governor/$f" "$PUB/governor/$f"; done
   cp "$HERE/launch.sh" "$HERE/install.sh" "$PUB/"
   sed -i.bak "s/\"version\": *\"[0-9.]*\"/\"version\": \"$1\"/" "$PUB/governor/manifest.json"; rm -f "$PUB/governor/manifest.json.bak"
   sh "$PUB/governor/upgrade.sh" publish | sed "s|^base=.*|base=file://$PUB/|" > "$PUB/latest.txt"
 }
 installed() {  # a fresh install of this download, launcher written the way install.sh writes it
   rm -rf "$INST"; mkdir -p "$INST/gov"
-  for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh; do
-    cp "$HERE/governor/$f" "$INST/gov/"; done
+  for f in $(sh "$HERE/governor/upgrade.sh" files); do mkdir -p "$INST/gov/$(dirname "$f")"; cp "$HERE/governor/$f" "$INST/gov/$f"; done
   { echo '#!/bin/sh'
     echo "IMAGE='$ENGINE'; FILE='model.gguf'; VOLUME='ani-models'; MEMORY='ani-memory'; KEYNAME='ani-memory-key'"
     echo "GOV_IMAGE='localhost/ani-governor:latest'; GOVDIR='$INST/gov'"
@@ -236,14 +253,16 @@ upgrade() {  # upgrade <answer|-> [tty] : runs the installed launcher; key and m
 ver() { sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' "$INST/gov/manifest.json"; }
 CURV=$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' "$HERE/governor/manifest.json")
 memory_kept() { ! has "secret rm" && ! has "secret create" && ! has "volume rm" && ! has "age-keygen" &&
-  has "-v ani-memory:/memory --secret ani-memory-key,target=ani-memory-key"; }
+  has "-v ani-memory:/memory $KEYARGS"; }
 up_yes() {
   publish 9.9.9; installed; upgrade yes || return 1
   grep -q "newer version of ANI" "$S/out" && grep -q "upgraded to 9.9.9" "$S/out" && [ "$(ver)" = 9.9.9 ] &&
   has "build -q -t localhost/ani-governor:9.9.9" && has "tag localhost/ani-governor:9.9.9 localhost/ani-governor:latest" &&
   has "pod rm -f ani" && [ "$(count "$GOV")" = 1 ] && memory_kept && ! has "get_model" && ! has "pull" &&
   grep -q "^IMAGE='$ENGINE'; FILE='model.gguf'; VOLUME='ani-models'; MEMORY='ani-memory'; KEYNAME='ani-memory-key'$" "$INST/ani-chat" &&
-  grep -q "GOVDIR='$INST/gov'" "$INST/ani-chat" && grep -qx upgrade.sh "$INST/gov/files.txt"
+  grep -q "GOVDIR='$INST/gov'" "$INST/ani-chat" && grep -qx upgrade.sh "$INST/gov/files.txt" &&
+  grep -qx tools/web_search.toml "$INST/gov/files.txt" && cmp -s "$INST/gov/tools/web_search.toml" "$HERE/governor/tools/web_search.toml" &&
+  cmp -s "$INST/gov/searxng/settings.yml" "$HERE/governor/searxng/settings.yml" && cmp -s "$INST/gov/situation.py" "$HERE/governor/situation.py"
 }
 check "Upgrade offered, yes: new governor built, new pod on the same memory and key, model not fetched again" up_yes
 up_no() { publish 9.9.9; installed; upgrade "" && grep -q "newer version of ANI" "$S/out" && [ "$(ver)" = "$CURV" ] &&
@@ -262,7 +281,7 @@ up_bad() { publish 9.9.9; echo "# changed" >> "$PUB/governor/gate.py"; installed
 check "A download that fails its checksum: nothing changes, the current version starts" up_bad
 up_model() { publish 9.9.9; echo "model model.gguf new-model.gguf https://example.invalid/new-model.gguf $(printf %064d 0) 123" >> "$PUB/latest.txt"
   installed; upgrade yes && has "get_model.sh" && has "FILE=new-model.gguf" && grep -q "FILE='new-model.gguf'" "$INST/ani-chat" &&
-  has "/models/new-model.gguf" && memory_kept; }
+  has "run -d --name ani-model .* serve -m .*/models/.* new-model.gguf$" && memory_kept; }   # boxed model: file passed as \$1 (6a19751)
 check "A version with a new model: only then is the model fetched, and the launcher uses it" up_model
 up_engine() { publish 9.9.9; sed -i.bak 's|^image=.*|image=ghcr.io/ggml-org/llama.cpp:light-b99999|' "$PUB/latest.txt"; installed; upgrade yes &&
   has "pull -q ghcr.io/ggml-org/llama.cpp:light-b99999" && grep -q "IMAGE='ghcr.io/ggml-org/llama.cpp:light-b99999'" "$INST/ani-chat"; }
