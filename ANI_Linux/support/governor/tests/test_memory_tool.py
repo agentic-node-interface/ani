@@ -236,7 +236,11 @@ def src(path):
 
 inst, launch, uninst, upg = (src(os.path.join(SUP, n)) for n in ("install.sh", "launch.sh", "uninstall.sh",
                                                                     os.path.join("governor", "upgrade.sh")))
-check("install copies memory.sh", "memory.sh" in inst.split("GOV_FILES=")[1].splitlines()[0])
+# install, upgrade publish and the uninstaller's files.txt all use ONE list: `upgrade.sh files` (Containerfile + host
+# files). memory.sh runs on the host, so it must be in that list.
+ONE_LIST = subprocess.run(["sh", os.path.join(GOV, "upgrade.sh"), "files"], capture_output=True, text=True).stdout.split()
+check("memory.sh is in the one file list (upgrade.sh files)", "memory.sh" in ONE_LIST, ONE_LIST)
+check("install copies the one list", "upgrade.sh\" files" in inst.split("GOV_FILES=")[1].splitlines()[0])
 # Run install.sh's own ani-memory line: the program it writes must pass the install's names on to memory.sh.
 line = [ln for ln in inst.splitlines() if '"$BIN/ani-memory"' in ln and ln.startswith("printf")]
 IB = os.path.join(T, "inst-bin")
@@ -254,9 +258,11 @@ check("install writes the ani-memory program, which runs memory.sh with the inst
       len(line) == 1 and got.strip() == "MEMORY=ani-test-memory KEYNAME=ani-test-key ARGS=delete x", (line, got))
 check("launch puts ani-memory in place when an older install lacks it", '"$B/ani-memory"' in launch and
       "memory.sh" in launch)
-check("upgrade publishes memory.sh", "memory.sh" in upg.split('"${1:-}" = publish')[1].split("done")[0])
-check("uninstall removes ani-memory and memory.sh", "local/bin/ani-memory" in uninst and
-      " memory.sh" in uninst.split("for f in Containerfile")[1].split("do")[0])
+pub = subprocess.run(["sh", os.path.join(GOV, "upgrade.sh"), "publish"], capture_output=True, text=True).stdout
+check("upgrade publishes memory.sh", "file governor/memory.sh " in pub, pub[-400:])
+check("uninstall removes ani-memory, and the files in files.txt (which install writes from the one list)",
+      "local/bin/ani-memory" in uninst and "files.txt" in uninst.split("for f in Containerfile")[1].split("do")[0]
+      and "$GOV_FILES > \"$GOVDIR/files.txt\"" in inst)
 
 # --- the chat still refuses, and now points at ani-memory delete (test 7) ------------------------------------------
 sys.path.insert(0, GOV)
