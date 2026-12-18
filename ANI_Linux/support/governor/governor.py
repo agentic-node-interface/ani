@@ -187,18 +187,19 @@ def plain(text):
 
 
 class Governor:
-    def __init__(self, manifest=None, caps=None):
+    def __init__(self, manifest=None, caps=None, user=None):
         self.manifest = manifest or capabilities.load_manifest()
         log("start version=%s" % self.manifest.get("version"))          # logged only, never shown
         self.caps = caps if caps is not None else capabilities.live(self.manifest)
         for n, (on, why) in self.caps.items():
             log("capability %s=%s (%s)" % (n, "on" if on else "off", why))
         self.formats = tuple(self.manifest.get("formats", ["typed"]))
-        self.mem = memory.Memory()
         import registry
+        self.user = user or registry.users()[0]     # who is speaking; /user NAME switches it later (plan item 3)
+        self.mem = memory.Memory(memory.folder(self.user))   # only this person's folder, never anyone else's
         if self.mem.on:
             registry.ensure_users()                     # first run: users.json with the owner (task ab703c76)
-        self.user_id = registry.OWNER                   # who is speaking; the console starts as the owner
+        self.user_id = self.user.id                     # kept in step with self.user (iam-users-json checks by id)
 
     def system(self, lang):
         reply_in = "The person writes in %s. Answer only in %s." % ((gate.LANG_NAMES[lang],) * 2)

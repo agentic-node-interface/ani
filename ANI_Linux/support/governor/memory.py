@@ -5,6 +5,10 @@ memory volume with the uninstaller (Phil, 2026-12-13).
   /memory/facts.age             what ANI knows about the person, one line per fact
   /memory/2026-12-13.log.age    one file per day (UTC), one line per thing said, oldest first
 
+Those two are the owner's, at the volume root, so memory saved before people had folders stays where it is. Every
+other person has the same two kinds of file in a folder of their own, /memory/users/<id>/ (V1-MEMORY-IAM-PLAN
+2026-12-18, item 2). Memory(folder) reads and writes only its own folder; one person never sees another's memory.
+
 Each file is encrypted with age using ANI's own key (a Podman secret). Readable text exists only in memory.
 """
 import datetime
@@ -242,10 +246,31 @@ def find_facts(text):
     return found
 
 
-class Memory:
-    """state is 'first' (nothing remembered yet), 'known' (memory opened) or 'locked' (memory there, cannot open)."""
+USER_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+DAY_FILE_RE = re.compile(r"\d{4}-\d{2}-\d{2}\.log\.age")
 
-    def __init__(self):
+
+def folder(user=None):
+    """The memory folder of a person (a registry.User, or None for the owner). The owner, and anyone whose record
+    says memory_dir "" and id "owner", is the volume root; everyone else is users/<id>, or their own memory_dir,
+    which must stay inside the volume."""
+    if user is None or (user.id == "owner" and not user.memory_dir):
+        return MEM
+    rel = user.memory_dir or os.path.join("users", user.id)
+    if user.memory_dir == "" and not USER_ID_RE.fullmatch(user.id):
+        raise ValueError("bad user id")
+    path = os.path.normpath(os.path.join(MEM, rel))
+    if os.path.isabs(rel) or not path.startswith(os.path.normpath(MEM) + os.sep):
+        raise ValueError("memory folder outside the memory volume")
+    return path
+
+
+class Memory:
+    """state is 'first' (nothing remembered yet), 'known' (memory opened) or 'locked' (memory there, cannot open).
+    dir is the person's memory folder (folder(user)); default the volume root, the owner's."""
+
+    def __init__(self, dir=None):
+        self.dir = dir or MEM
         self.on = os.path.isdir(MEM)
         self.can_save = self.on and os.path.isfile(KEY) and os.path.exists(AGE)
         self.facts = []            # lines of facts.age
@@ -272,10 +297,15 @@ class Memory:
             self.can_save = False
 
     def path(self, name):
-        return os.path.join(MEM, name + ".age")
+        return os.path.join(self.dir, name + ".age")
 
     def files(self):
-        return sorted(glob.glob(os.path.join(MEM, "*.age"))) if self.on else []
+        """This person's memory files only: facts.age and the day files. Other .age files at the root (ANI's own
+        record) and other people's folders are never counted, opened or set aside here."""
+        if not self.on:
+            return []
+        return sorted(f for f in glob.glob(os.path.join(self.dir, "*.age"))
+                      if os.path.basename(f) == "facts.age" or DAY_FILE_RE.fullmatch(os.path.basename(f)))
 
     def day_names(self):
         return sorted(os.path.basename(f)[:-8] for f in self.files() if f.endswith(".log.age"))
@@ -298,6 +328,7 @@ class Memory:
         day = t.strftime("%Y-%m-%d")
         lines = self.read_day(day) + [entry("YOU", you, t), entry("ANI", ani, t)]
         self.days[day] = lines
+        os.makedirs(self.dir, mode=0o700, exist_ok=True)
         encrypt_to(self.path(day + ".log"), "\n".join(lines) + "\n")
         new = find_facts(you)
         if new:
@@ -316,7 +347,7 @@ class Memory:
 
     def set_aside(self):
         """Start fresh: the files that cannot be opened are moved into a folder of their own, never deleted."""
-        aside = os.path.join(MEM, "unopened-" + now_utc().strftime("%Y%m%dT%H%M%SZ"))
+        aside = os.path.join(self.dir, "unopened-" + now_utc().strftime("%Y%m%dT%H%M%SZ"))
         os.makedirs(aside, exist_ok=True)
         for f in self.files():
             os.replace(f, os.path.join(aside, os.path.basename(f)))
