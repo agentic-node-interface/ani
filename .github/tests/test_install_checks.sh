@@ -347,9 +347,38 @@ check "Uninstall removes the memory volume, the key (keyring and Podman), any le
 installer_memory() {
   grep -q 'get_age.sh' "$HERE/install.sh" && grep -q 'AGE_SHA_AMD64="[0-9a-f]\{64\}"' "$HERE/install.sh" &&
   grep -q 'get_age.sh' "$ROOT/ANI_Windows/support/install.ps1" && grep -q 'launch.ps1' "$ROOT/ANI_Windows/support/install.ps1" &&
-  [ "$(grep -o '[0-9a-f]\{64\}' "$HERE/install.sh" | sort | tr -d '\n')" = "$(grep -o '[0-9a-f]\{64\}' "$ROOT/ANI_Windows/support/install.ps1" | sort | tr -d '\n')" ]
+  # Image digests (@sha256:, SIGNING-V1 item 4) are not fetched files: left out here, checked by images_pinned below.
+  [ "$(sed 's/@sha256:[0-9a-f]\{64\}//g' "$HERE/install.sh" | grep -o '[0-9a-f]\{64\}' | sort | tr -d '\n')" = "$(sed 's/@sha256:[0-9a-f]\{64\}//g' "$ROOT/ANI_Windows/support/install.ps1" | grep -o '[0-9a-f]\{64\}' | sort | tr -d '\n')" ]
 }
 check "Linux/Mac and Windows installers fetch the same checked files (model and age)" installer_memory
+# Third-party images by digest (SIGNING-V1.md item 4, task 68730721): manifest.json "images" is the one list, so the
+# governor's signature covers it. Every image the Linux scripts name is name:tag@sha256:<64 hex> and equals its entry.
+images_pinned() {
+  G="$HERE/governor"; M="$G/manifest.json"
+  pin() { sed -n 's/^ *"'"$1"'": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$M" | head -n 1; }
+  for k in model search tailscale helper base; do [ -n "$(pin $k)" ] || return 1; done
+  [ "$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$HERE/install.sh")" = "$(pin model)" ] &&
+  [ "$(sed -n 's/^HELPER="\([^"]*\)".*/\1/p' "$HERE/install.sh")" = "$(pin helper)" ] &&
+  [ "$(sed -n 's/^HELPER="\([^"]*\)".*/\1/p' "$G/upgrade.sh")" = "$(pin helper)" ] &&
+  [ "$(sed -n 's/^FROM //p' "$G/Containerfile")" = "$(pin base)" ] &&
+  grep -q '^image=.*@sha256:' "$HERE/latest.txt" &&
+  ! grep -n -E '(docker\.io|ghcr\.io)/[^ "]*:[A-Za-z0-9._-]+(["} ]|$)' "$G/run_pod.sh" "$G/upgrade.sh" "$HERE/install.sh" "$G/Containerfile" | grep -v '@sha256:' | grep -q . &&
+  ! grep -q 'searxng:2026\|tailscale:stable}' "$G/run_pod.sh"
+}
+check "Third-party images are pinned by digest, one list in manifest.json (model, search, tailscale, helper, base)" images_pinned
+# run_pod.sh: the default for each image is its pin; a launcher from before the pins (model by tag) gets the pinned one.
+pod_pins() {
+  G="$HERE/governor"; M="$G/manifest.json"
+  pin() { sed -n 's/^ *"'"$1"'": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$M" | head -n 1; }
+  head -n "$(grep -n '^TS_IMAGE=' "$G/run_pod.sh" | cut -d: -f1)" "$G/run_pod.sh" > "$T/pins.sh"
+  out=$(cd "$G" && env -u IMAGE -u SEARCH_IMAGE -u TS_IMAGE sh -c '. "$1"; echo "$IMAGE|$SEARCH_IMAGE|$TS_IMAGE"' sh "$T/pins.sh")
+  [ "$out" = "$(pin model)|$(pin search)|$(pin tailscale)" ] || return 1
+  old=$(cd "$G" && IMAGE="$(pin model | sed 's/@sha256:.*//')" sh -c '. "$1"; echo "$IMAGE"' sh "$T/pins.sh")
+  [ "$old" = "$(pin model)" ] || return 1
+  other=$(cd "$G" && IMAGE=ghcr.io/ggml-org/llama.cpp:light-b99999 sh -c '. "$1"; echo "$IMAGE"' sh "$T/pins.sh")
+  [ "$other" = ghcr.io/ggml-org/llama.cpp:light-b99999 ]
+}
+check "run_pod.sh runs the pinned images; an old launcher's tag-only model name gets its pin" pod_pins
 no_passphrase() { ! grep -r -i -q "passphrase" ANI_Linux ANI_Mac ANI_Windows; }
 check "Nobody is asked for a passphrase" no_passphrase
 if command -v python3 >/dev/null 2>&1; then

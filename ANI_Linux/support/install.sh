@@ -14,8 +14,8 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 
-IMAGE="ghcr.io/ggml-org/llama.cpp:light-b12921"   # official llama.cpp CLI image, amd64 + arm64
-HELPER="docker.io/library/alpine:3.20"            # only used to download + checksum the model into the volume
+IMAGE="ghcr.io/ggml-org/llama.cpp:light-b12921@sha256:e267d0ad694b513ee0270ea4b5354ca1478975956464d660e590a3e5986f4936"   # official llama.cpp CLI image, amd64 + arm64; pinned by digest (= governor/manifest.json images.model)
+HELPER="docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"   # only used to download + checksum the model into the volume (= manifest.json images.helper)
 GOV_IMAGE="localhost/ani-governor:latest"         # the governor, built here from governor/Containerfile
 VOLUME="${ANI_TEST_VOLUME:-ani-models}"
 MEMORY="${ANI_TEST_MEMORY:-ani-memory}"          # ANI's memory of your chats, encrypted; mounted at /memory in the chat
