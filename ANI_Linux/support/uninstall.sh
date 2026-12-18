@@ -65,7 +65,7 @@ rm -f "$HOME/.local/bin/ani-chat" "$HOME/.local/bin/ani-permissions" \
       "$HOME/Desktop/ANI_Chat.command" \
       "$HOME/Desktop/ANI Chat.command"   # name used by earlier versions
 # The installed files, plus any an upgrade added (listed by name in files.txt).
-for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh \
+for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh \
          $(grep -x '[A-Za-z_][A-Za-z0-9_.]*' "$GOVDIR/files.txt" 2>/dev/null) files.txt; do
   rm -f "$GOVDIR/$f"
 done

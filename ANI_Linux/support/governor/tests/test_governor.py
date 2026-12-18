@@ -214,5 +214,56 @@ check("nodes: lists another ANI found by discovery", "ANI nodes on this home net
 down = situation.tool_nodes(NOSOCK, found=None, why="local discovery is not running")
 check("nodes: discovery off says why, never claims others", "local discovery is not running" in down and me in down)
 
+# The boxed model (SECURITY-LAYER-V1.md part 1, task 839e2355): no network, it answers on a Unix socket only.
+import socketserver  # noqa: E402
+
+
+class _UnixModel(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+class _ModelHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def address_string(self):
+        return "unix"
+
+    def do_GET(self):
+        code = 200 if self.path == "/health" else 404
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(b'{"status":"ok"}')
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = (b'data: {"choices":[{"delta":{"content":"Four"}}]}\n\n'
+                b'data: {"choices":[{"delta":{"content":"."}}]}\n\ndata: [DONE]\n\n')
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+SOCK = os.path.join(T, "model.sock")
+usrv = _UnixModel(SOCK, _ModelHandler)
+threading.Thread(target=usrv.serve_forever, daemon=True).start()
+old_sock = governor.MODEL_SOCKET
+governor.MODEL_SOCKET = SOCK
+check("boxed model: health over the Unix socket", governor.wait_for_model(tries=3))
+check("boxed model: streamed answer over the Unix socket", governor.ask(
+    [{"role": "user", "content": "2+2?"}], show=False) == "Four.")
+try:
+    governor.model_request("/nowhere", timeout=2)
+    bad = False
+except OSError:
+    bad = True
+check("boxed model: an HTTP error raises OSError, like urllib", bad)
+governor.MODEL_SOCKET = os.path.join(T, "missing.sock")
+check("boxed model: no socket yet means not ready, no crash", not governor.wait_for_model(tries=2))
+governor.MODEL_SOCKET = old_sock
+usrv.shutdown()
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

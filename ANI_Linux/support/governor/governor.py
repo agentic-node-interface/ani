@@ -7,6 +7,7 @@ top of every model prompt. Nothing is parsed out of the model's answers: what th
 Exit codes for the launcher: 0 = closed, 42 = start again (after "start fresh").
 """
 import datetime
+import http.client
 import json
 import os
 import re
@@ -23,6 +24,9 @@ import memory
 import situation
 
 MODEL = os.environ.get("ANI_MODEL_URL", "http://127.0.0.1:8080")
+# The boxed model (SECURITY-LAYER-V1.md part 1) has no network at all: it listens on this Unix socket, on a small
+# tmpfs folder only the governor and API share with it. Unset (tests, older launchers): HTTP to MODEL as before.
+MODEL_SOCKET = os.environ.get("ANI_MODEL_SOCKET", "")
 LOG = os.environ.get("ANI_LOG", os.path.join(memory.MEM, "governor.log"))
 RESTART = 42
 HISTORY_CHARS = 5000
@@ -53,20 +57,42 @@ def log(msg):
 
 
 # --- the model, over HTTP inside the pod --------------------------------------------------------------------------
+def model_request(path, data=None, timeout=600):
+    """One request to the model. Over the Unix socket when MODEL_SOCKET is set, else HTTP to MODEL. Either way an
+    answer that is not 2xx, or no answer, raises OSError (as urllib does), so callers handle both the same."""
+    headers = {"Content-Type": "application/json"}
+    if not MODEL_SOCKET:
+        return urllib.request.urlopen(urllib.request.Request(MODEL + path, data=data, headers=headers),
+                                      timeout=timeout)
+    c = situation._UnixHTTP(MODEL_SOCKET, timeout=timeout)
+    headers["Host"] = "ani-model"
+    try:
+        c.request("POST" if data is not None else "GET", path, body=data, headers=headers)
+        r = c.getresponse()
+    except http.client.HTTPException as e:
+        c.close()
+        raise OSError("model: %s" % e) from e
+    if not 200 <= r.status < 300:
+        r.close()
+        c.close()
+        raise OSError("model answered HTTP %d" % r.status)
+    return r
+
+
 def wait_for_model(tries=1200):
     for _ in range(tries):
         try:
-            if urllib.request.urlopen(MODEL + "/health", timeout=2).status == 200:
-                return True
+            with model_request("/health", timeout=2) as r:
+                if r.status == 200:
+                    return True
         except OSError:
-            time.sleep(0.5)
+            pass
+        time.sleep(0.5)
     return False
 
 
 def post(body):
-    req = urllib.request.Request(MODEL + "/v1/chat/completions", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    return urllib.request.urlopen(req, timeout=600)
+    return model_request("/v1/chat/completions", json.dumps(body).encode())
 
 
 def ask(messages, show=True, limit=350, one_line_only=False):

@@ -1,14 +1,20 @@
 #!/bin/sh
 # Starts ANI as one Podman pod with two containers:
 #   governor  this folder's image: owns the memory volume and its key, runs the checks, gates every message
-#   model     the llama.cpp server with Gemma, listening on the pod's own loopback only (no published port)
+#   model     the llama.cpp server with Gemma, BOXED (SECURITY-LAYER-V1.md part 1): outside the pod, no network at
+#             all, read-only, no capabilities, non-root, memory/CPU capped, weights read-only. It listens only on a
+#             Unix socket in this run's private tmpfs folder, which only the governor and the API share with it.
 # Settings (the installer will write these; the names below are the defaults):
 #   POD, GOV_IMAGE, IMAGE, FILE, VOLUME, MEMORY, KEYNAME
 #   ANI_PERMISSIONS="internet=off"   test switch only: overrides the person's settings file
 #   ANI_NETWORK=none                 test switch only: start the pod with no network ("network down")
 #   ANI_TAILSCALE=1                  add the Tailscale container (links ANI nodes); signs in by a login link ANI
 #                                    shows (no key); ANI_TS_AUTHKEY is an optional override for headless installs
-# The pod is on the network by default, on purpose (Phil, 2026-12-13); the model still listens only inside the pod.
+# The pod is on the network by default, on purpose (Phil, 2026-12-13); the model is not in the pod and has no network.
+#   ANI_MODEL_MEMORY (default 6g), ANI_MODEL_CPUS (default: all cores) cap the model container.
+# The governor and API containers run with a read-only root, no capabilities and no-new-privileges. They stay the
+# container's root user, which rootless Podman maps to the person's own unprivileged account with zero capabilities
+# here: that keeps their existing memory volume readable without changing its owner (decision, task 839e2355).
 #
 # ANI's memory key lives in the desktop keyring (Secret Service, through secret-tool), under app=ani key=$KEYNAME.
 # For each run it is written to a private file on tmpfs ($XDG_RUNTIME_DIR, else /dev/shm), mounted read-only into
@@ -70,7 +76,11 @@ EOF
   [ -n "$FMOUNT" ] && FMOUNT="--security-opt label=disable$FMOUNT"   # SELinux: read the folder without relabelling it
 }
 RUN=""
-cleanup() { podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-discovery" >/dev/null 2>&1; [ -n "$RUN" ] && rm -f "$RUN/key" "$RUN/searxng.yml" && rmdir "$RUN" 2>/dev/null; }
+MUID=65534   # the model's own user and group inside its box (nobody); the governor joins the group to use the socket
+BOX="--read-only --read-only-tmpfs=false --cap-drop=all --security-opt no-new-privileges"
+cleanup() { podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
+  podman rm -f "$POD-discovery" >/dev/null 2>&1   # one name per call: Podman 4.9 removes nothing if one is missing
+  [ -n "$RUN" ] && { podman unshare rm -rf "$RUN/model" 2>/dev/null; rm -f "$RUN/key" "$RUN/searxng.yml"; rmdir "$RUN" 2>/dev/null; }; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
@@ -111,15 +121,24 @@ while :; do
     SECRET="--secret $KEYNAME,target=ani-memory-key"
   fi
   KEY=""; OLD=""
-  podman pod rm -f "$POD" >/dev/null 2>&1
+  podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   # shellcheck disable=SC2086
   # The API is on this computer's loopback only, unless ANI_API_LAN=1 opens it to the home network (every call but
   # /v1/version and /v1/pair still needs a paired client's token, see PAIRING.md).
   API_BIND="127.0.0.1:"; [ "${ANI_API_LAN:-0}" = 1 ] && API_BIND=""
   API_PORT=""; [ "${ANI_API:-1}" = 1 ] && [ -z "$NET" ] && API_PORT="-p ${API_BIND}${ANI_API_PORT:-8790}:8790"
   podman pod create --name "$POD" $NET $API_PORT >/dev/null || exit 1
-  podman run -d --pod "$POD" --name "$POD-model" -v "$VOLUME:/models:ro" --entrypoint /app/llama "$IMAGE" \
-    serve -m "/models/$FILE" -c 4096 --host 127.0.0.1 --port 8080 --log-disable >/dev/null || exit 1
+  # The model's socket folder: fresh each start, owned by the model's user, group-readable for the governor only.
+  [ -z "$RUN" ] && { RUN=$(mktemp -d "${XDG_RUNTIME_DIR:-/dev/shm}/ani.XXXXXX") || exit 1; chmod 700 "$RUN"; }
+  podman unshare rm -rf "$RUN/model" 2>/dev/null; mkdir "$RUN/model" || exit 1
+  podman unshare chown "$MUID:$MUID" "$RUN/model" && podman unshare chmod 750 "$RUN/model" || exit 1
+  SOCK="-v $RUN/model:/sock:z -e ANI_MODEL_SOCKET=/sock/model.sock --group-add $MUID"
+  # shellcheck disable=SC2086
+  podman run -d --name "$POD-model" --network none $BOX --user "$MUID:$MUID" --pids-limit 256 \
+    --memory "${ANI_MODEL_MEMORY:-6g}" --cpus "${ANI_MODEL_CPUS:-$(nproc)}" \
+    -v "$VOLUME:/models:ro" -v "$RUN/model:/sock:z" --entrypoint sh "$IMAGE" \
+    -c 'umask 117; exec /app/llama serve -m "/models/$1" -c 4096 --host /sock/model.sock --log-disable' sh "$FILE" \
+    >/dev/null || exit 1
   # The host's link right now (wired / Wi-Fi name), for the internet tool's record. The pod cannot choose it.
   LINK=$(nmcli -t -f TYPE,STATE,CONNECTION dev status 2>/dev/null | awk -F: '$2=="connected" && ($1=="ethernet"||$1=="wifi"){print ($1=="ethernet"?"wired":"Wi-Fi ")$3; exit}')
   if [ "${ANI_SEARCH:-1}" = 1 ]; then
@@ -168,11 +187,11 @@ while :; do
   PAIRMOUNT="-v ${PAIR_VOLUME:-ani-pairing}:/pairing"
   if [ "${ANI_API:-1}" = 1 ]; then
     # The ANI API (api.py, docs in API.md): same governor image, its own process, port 8790 in the pod.
-    podman run -d --pod "$POD" --name "$POD-api" -e "TZ=$ZONE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=${ANI_PERMISSIONS:-}" \
+    podman run -d --pod "$POD" --name "$POD-api" $BOX $SOCK -e "TZ=$ZONE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=${ANI_PERMISSIONS:-}" \
       -v "$MEMORY:/memory:ro" $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
   fi
   permissions; SNAP=$(cat "$CONF" 2>/dev/null)
-  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \
+  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \
     -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\""
   rc=$?
   # Stopped by ani-permissions after a change: start again with the new permissions.
