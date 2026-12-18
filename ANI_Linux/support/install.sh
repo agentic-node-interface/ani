@@ -219,7 +219,7 @@ chmod +x "$BIN/ani-users"
 # ani-events: what ANI's rogue-AI hook saw, and the opt-in "report this" link (governor/event_check.sh).
 printf '#!/bin/sh\nexec sh "%s/event_check.sh" "$@"\n' "$GOVDIR" > "$BIN/ani-events"
 chmod +x "$BIN/ani-events"
-# ani-memory: the person's own tool to delete ANI's memory and its key (governor/memory.sh). ANI never runs it.
+# ani-memory: the person's own tool to see, export or delete ANI's memory (governor/memory.sh). ANI never runs it.
 printf '#!/bin/sh\nMEMORY='"'%s'"' KEYNAME='"'%s'"' exec sh "%s/memory.sh" "$@"\n' "$MEMORY" "$KEYNAME" "$GOVDIR" > "$BIN/ani-memory"
 chmod +x "$BIN/ani-memory"
 

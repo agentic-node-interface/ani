@@ -120,12 +120,9 @@ rc, out = run()
 check("no subcommand: says how, changes nothing", rc == 2 and "ani-memory delete" in out and changing(calls()) == [], out)
 rc, out = run("wipe")
 check("unknown subcommand: says how, changes nothing", rc == 2 and "Use: ani-memory" in out and calls() == [], out)
-rc, out = run("show")
-check("show: a plain 'not yet' (item 10), points at /memory, touches nothing", rc == 3 and "/memory" in out and
-      "can't" in out and calls() == [], out)
-rc, out = run("export", os.path.join(T, "out"))
-check("export: a plain 'not yet', touches nothing, makes no folder", rc == 3 and "can't" in out and calls() == [] and
-      not os.path.exists(os.path.join(T, "out")), out)
+rc, out = run("help")
+check("help names all three commands (show and export: test_memory_export.py)", rc == 0 and
+      "delete | show [PERSON] | export FOLDER" in out and calls() == [], out)
 
 # --- delete: anything but an exact yes changes nothing (test 5, first half) ----------------------------------------
 for answer in ("", "no\n", "y\n", "YES\n", "Yes\n", " yes\n", "yes please\n", "yess\n"):

@@ -58,6 +58,19 @@ def parse(line):
     return parts if len(parts) == 3 else None
 
 
+# --- how memory is shown: the chat's /memory and the host's ani-memory show and export use the same words ----------
+def fact_text(line):
+    """One fact as /memory shows it: "Your name is Sam (learned 13 Dec 2026)"."""
+    ts, kind, text = parse(line)
+    return "%s (learned %s)" % ("Your name is " + text if kind == "name" else text, local(ts, "%d %b %Y"))
+
+
+def chat_text(line):
+    """One line of a day's chat as /memory DAY shows it, in local time: "13 Dec 2026 10:00  You: hello"."""
+    ts, who, text = parse(line)
+    return "%s  %s: %s" % (local(ts), "You" if who == "YOU" else "ANI", text)
+
+
 # --- encryption: age does all of it ----------------------------------------------------------------------------
 def encrypt_to(path, text):
     tmp = path + ".tmp"

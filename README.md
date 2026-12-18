@@ -83,7 +83,9 @@ ANI remembers your chats, so next time it knows your name and where you left off
   not protect: someone who is logged in to this computer as you can start ANI, and could get the key.
 - ANI never erases its memory itself. To delete all of it and its key, run `ani-memory delete` in a terminal
   (Linux): it says what will go, and deletes only after you type `yes`. The next start is a first meeting.
-- Type `/memory` to see what ANI remembers.
+- Type `/memory` to see what ANI remembers. In a terminal (Linux), `ani-memory show` prints it too, and
+  `ani-memory export FOLDER` saves a copy as plain text files (facts, and one file per day) in a new or empty
+  folder, readable only by you. That copy is not encrypted, so keep it somewhere safe.
 - If ANI ever finds memory files it cannot open, it says so, leaves them exactly as they are, and still chats.
 
 ## Other ANIs and other programs (Linux, this version)

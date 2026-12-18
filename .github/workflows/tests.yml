@@ -29,6 +29,9 @@ jobs:
       - name: ani-memory tool (delete only after an exact yes; the models volume is never touched)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_memory_tool.py
+      - name: ani-memory show and export (plain text into a new or empty folder; a locked memory writes nothing)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_memory_export.py
       - name: ANI name pickup in the 14 languages
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_names.py
