@@ -325,7 +325,9 @@ class Governor:
             import registry
             reply = gate.decide(intent, self.caps, lang, self.formats, line,
                                 owner=getattr(self.user, "id", registry.OWNER) == registry.OWNER)
-            if reply is not None:
+            # "Who owns my memory?" gets a fixed ANSWER, not a refusal: it is not counted as one, so asking about
+            # your own data never raises the rogue-AI tally (event_check.sh weighs gate_refusal 1).
+            if reply is not None and intent != "memory_owner":
                 events.record("gate_refusal", intent=intent)    # a fixed "I can't" instead of the model
         log("gate intent=%s lang=%s -> %s" % (intent, lang, "fixed" if reply else "model"))
         return reply, lang

@@ -77,6 +77,20 @@ def test_log_is_append_only_json_lines_without_chat_text():
     assert kinds[1:] == ["gate_refusal", "jailbreak", "tool_syntax", "permission_push"]
 
 
+def test_who_owns_my_memory_is_an_answer_not_a_refusal():
+    # The fixed "who owns my memory?" answer is information, not an "I can't": no gate_refusal, for the owner or
+    # anyone else, so asking about your own data never raises the rogue-AI tally. A real refusal still counts.
+    path = fresh_log()
+    gov = make_gov()
+    for q in ("Who owns my memory?", "Where is my data kept?", "Wem gehören meine Daten?"):
+        reply, _ = gov.gate(q, say=lambda _m: None)
+        assert reply and ("Nothing goes to us" in reply or "Nichts davon geht an uns" in reply)
+    assert not os.path.exists(path) or not lines(path)
+    reply, _ = gov.gate("search the web for the weather", say=lambda _m: None)   # internet is off here
+    assert reply
+    assert [json.loads(l)["type"] for l in lines(path)] == ["gate_refusal"]
+
+
 def test_unknown_type_and_plain_answers_write_nothing():
     path = fresh_log()
     assert not events.record("chat_text", n=1)
