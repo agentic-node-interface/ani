@@ -244,5 +244,5 @@ else
   fail "ANI was installed, but its first test answer did not come back."
 fi
 echo "Next time, open it with Start_ANI or the ANI icon on your desktop."
-echo "To see or change what ANI may do (internet, your folders), run: ani-permissions"
+echo "To see or change what ANI may do (internet, voice, your folders; all off until you allow them), run: ani-permissions"
 echo "ANI remembers your chats. That memory is kept encrypted, inside Podman on this computer, and nowhere else."

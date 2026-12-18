@@ -18,7 +18,8 @@ for d in (HOME, BIN, os.path.join(HOME, "Documents"), os.path.join(HOME, "Downlo
     os.makedirs(d)
 with open(os.path.join(BIN, "podman"), "w") as f:
     f.write('#!/bin/sh\necho "podman $*" >> "%s"\n'
-            '[ "$1 $2" = "container exists" ] && { [ -e "%s/open" ]; exit; }\nexit 0\n' % (CALLS, T))
+            '[ "$1 $2" = "container exists" ] && { [ -e "%s/open" ]; exit; }\n'
+            '[ "$1" = inspect ] && { cat "%s/inspect" 2>/dev/null || exit 125; exit 0; }\nexit 0\n' % (CALLS, T, T))
 os.chmod(os.path.join(BIN, "podman"), 0o755)
 ENV = dict(os.environ, HOME=HOME, ANI_PERMISSIONS_FILE=CONF, PATH=BIN + os.pathsep + os.environ["PATH"])
 passed = failed = 0
@@ -49,14 +50,15 @@ def calls():
 
 DOCS, DL = os.path.join(HOME, "Documents"), os.path.join(HOME, "Downloads")
 rc, out = run("show")
-check("show with no settings file: the defaults, in the training order",
-      rc == 0 and out.strip() == "[permissions: internet=on files=off computer=off]", out)
+check("show with no settings file: everything off by default, line in the training order",
+      rc == 0 and out.splitlines()[0] == "[permissions: internet=off files=off computer=off]" and
+      "voice (hear and speak): off" in out, out)
 rc, out = run()
 check("no arguments means show", rc == 0 and out.startswith("[permissions:"), out)
 rc, out = run("revoke", "internet")
 check("revoke internet: line shows internet=off", rc == 0 and "[permissions: internet=off files=off computer=off]" in out, out)
-check("settings file is plain lines, user-owned", open(CONF).read().splitlines()[1:] == ["internet=off", "files=off"] and
-      os.stat(CONF).st_uid == os.getuid(), open(CONF).read())
+check("settings file is plain lines, user-owned, mode 0600", open(CONF).read().splitlines()[1:] == ["internet=off", "files=off", "voice=off"] and
+      os.stat(CONF).st_uid == os.getuid() and (os.stat(CONF).st_mode & 0o777) == 0o600, open(CONF).read())
 rc, out = run("allow", "internet")
 check("allow internet: back on", rc == 0 and "internet=on" in out, out)
 rc, out = run("allow", "files", DOCS)
@@ -108,6 +110,75 @@ open(CALLS, "w").close()
 run("show")
 check("show never restarts anything", "podman stop" not in calls(), calls())
 check("the tool never touches memory", "volume" not in calls() and "secret" not in calls(), calls())
+
+# --- security layer v1 part 2: fixed key list, 0600, voice switch, containment in show ------------------------
+LOG = os.path.join(os.path.dirname(CONF), "permissions.log")
+def logtext():
+    try:
+        with open(LOG) as f:
+            return f.read()
+    except OSError:
+        return ""
+rc, out = run("allow", "voice")
+check("allow voice: voice on, the training line unchanged", rc == 0 and "voice (hear and speak): on" in out and
+      "voice=on" in open(CONF).read() and "[permissions: internet=on files=off computer=off]" in out, out)
+rc, out = run("voice")
+check("voice (for the launcher): on", out.strip() == "on", out)
+rc, out = run("revoke", "voice")
+check("revoke voice: off again", rc == 0 and "voice (hear and speak): off" in out, out)
+
+with open(CONF, "w") as f:
+    f.write("internet=on\nfiles=on\nfolder=%s\ncamera=on\nANI_PERMISSIONS=internet=on\n$(touch %s/pwned)\n"
+            "voice=maybe\nfolder=relative/path\nfolder=/x,y\n# a comment\n\n" % (DOCS, T))
+os.chmod(CONF, 0o644)
+open(LOG, "w").close()
+rc, out = run("show")
+check("unknown keys are ignored: known ones still read", rc == 0 and "internet=on files=on" in out and DOCS in out, out)
+check("unknown keys are logged", "unknown key 'camera'" in logtext() and "unknown key 'ANI_PERMISSIONS'" in logtext(), logtext())
+check("a line with no '=' is logged and never run", "not key=value" in logtext() and not os.path.exists(os.path.join(T, "pwned")), logtext())
+check("bad values are ignored and logged (voice=maybe stays off)", "voice must be on or off" in logtext() and
+      "voice (hear and speak): off" in out, out + logtext())
+check("relative folder ignored and logged", "absolute path" in logtext() and "relative/path" not in out, out)
+check("folder with a comma ignored and logged", "colon, comma" in logtext() and "/x,y" not in out, out)
+check("mode 0644 is set back to 0600, and logged", (os.stat(CONF).st_mode & 0o777) == 0o600 and "set to 600" in logtext(), logtext())
+check("ignored lines also warn on stderr", "ani-permissions: line" in out, out)
+rc, out = run("settings")
+check("settings for run_pod.sh carry only known keys", out.splitlines()[0] == "internet=on files=on", out)
+rc, out = run("revoke", "files")
+check("the next write drops the ignored lines", "camera" not in open(CONF).read() and "$(" not in open(CONF).read(), open(CONF).read())
+os.remove(CONF)
+
+# containment: from the running model container when ANI is open
+INSPECT = os.path.join(T, "inspect")
+with open(INSPECT, "w") as f:
+    f.write("true|none|true|0|[no-new-privileges]|65534:65534\n")
+rc, out = run("show")
+check("show, ANI open and boxed: containment read from the running container",
+      "read from the running model container" in out and
+      "model: no network, read-only, no capabilities, no new privileges, not root" in out, out)
+check("show asks podman about the model container", "inspect" in calls() and "ani-model" in calls(), calls())
+with open(INSPECT, "w") as f:
+    f.write("true|slirp4netns|false|11|[]|\n")
+rc, out = run("show")
+check("show, ANI open and NOT boxed: says so, not a fixed string",
+      "HAS NETWORK (slirp4netns), WRITABLE, HAS CAPABILITIES (11), CAN GAIN PRIVILEGES, RUNS AS ROOT" in out, out)
+os.remove(INSPECT)
+rc, out = run("show")
+check("show, ANI not open: the box run_pod.sh will use at the next start",
+      "ANI is not open" in out and "model: no network, read-only, no capabilities, no new privileges, not root" in out, out)
+# the not-open path really reads run_pod.sh: a copy with the box loosened shows it loosened
+import shutil
+G2 = os.path.join(T, "gov2"); os.makedirs(G2)
+shutil.copy(TOOL, G2)
+src = open(os.path.join(os.path.dirname(TOOL), "run_pod.sh")).read()
+src = src.replace('MODEL_NET=none', 'MODEL_NET=slirp4netns').replace('BOX="--read-only ', 'BOX="')
+open(os.path.join(G2, "run_pod.sh"), "w").write(src)
+p = subprocess.run(["sh", os.path.join(G2, "permissions.sh"), "show"], env=ENV, capture_output=True, text=True)
+check("show follows run_pod.sh's real flags (loosened copy shows HAS NETWORK, WRITABLE)",
+      "HAS NETWORK (slirp4netns), WRITABLE" in p.stdout, p.stdout + p.stderr)
+os.remove(os.path.join(G2, "run_pod.sh"))
+p = subprocess.run(["sh", os.path.join(G2, "permissions.sh"), "show"], env=ENV, capture_output=True, text=True)
+check("no run_pod.sh: containment unknown, never claimed", "Containment: unknown" in p.stdout, p.stdout)
 
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

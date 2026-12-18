@@ -2,35 +2,115 @@
 # ANI permissions tool. Runs OUTSIDE the pod, by the person, never by ANI. Install puts it in place as the
 # `ani-permissions` program.
 #
-#   ani-permissions show                    what ANI is allowed to do, and which folders it may read
-#   ani-permissions allow internet          ANI may use the internet (the default)
+#   ani-permissions show                    what ANI is allowed to do, which folders it may read, and its box
+#   ani-permissions allow internet          ANI may use the internet (off until the person allows it)
 #   ani-permissions revoke internet         ANI may not use the internet
+#   ani-permissions allow voice             ANI may hear and speak (off until the person allows it)
+#   ani-permissions revoke voice            ANI may not hear or speak
 #   ani-permissions allow files FOLDER      ANI may read FOLDER (read-only); give it once per folder
 #   ani-permissions revoke files [FOLDER]   take one folder back, or all of them
 #
-# The settings file (ANI_PERMISSIONS_FILE, default ~/.config/ani/permissions) holds plain lines, read as text and
-# never run: internet=on|off, files=on|off, folder=/absolute/path. run_pod.sh reads it at every start.
-# If the chat is open when something changes, this tool stops the chat's governor and run_pod.sh starts ANI again
-# with the new settings. ANI's memory is not touched.
+# The settings file (ANI_PERMISSIONS_FILE, default ~/.config/ani/permissions) is plain key=value text, read line by
+# line and never run. Only these keys count (SECURITY-LAYER-V1.md part 2):
+#   internet=on|off   files=on|off   voice=on|off   folder=/absolute/path (one line per folder)
+# Anything else (another key, a bad value, a line with no "=") is ignored and written to permissions.log next to
+# the file. The file must be the person's own and mode 0600: a wider mode is set back to 0600 (and logged); a file
+# owned by someone else is not read at all (everything off, logged). Everything is OFF by default (Phil, 2026-12-18).
+# run_pod.sh reads the settings at every start. If the chat is open when something changes, this tool stops the
+# chat's governor and run_pod.sh starts ANI again with the new settings. ANI's memory is not touched.
+HERE=$(cd "$(dirname "$0")" && pwd)
 CONF=${ANI_PERMISSIONS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions}
+LOG=${ANI_PERMISSIONS_LOG:-$(dirname "$CONF")/permissions.log}
 POD=${POD:-ani}
-NAMES="internet files computer"
+NAMES="internet files voice computer"
 
-get() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n 1; }
-folders() { sed -n 's/^folder=//p' "$CONF" 2>/dev/null; }
-# write INTERNET FILES, then the folder lines from stdin
-write() {
-  mkdir -p "$(dirname "$CONF")" || exit 1
-  { echo "# ANI permissions. Change them with: ani-permissions"
-    echo "internet=$1"; echo "files=$2"; sed 's/^/folder=/'; } > "$CONF.new" && mv "$CONF.new" "$CONF"
+log() {
+  msg=$(printf '%s' "$1" | tr -cd '[:print:]' | cut -c1-160)
+  mkdir -p "$(dirname "$LOG")" 2>/dev/null && printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$msg" >> "$LOG" 2>/dev/null
+  echo "ani-permissions: $msg" >&2
 }
-internet() { v=$(get internet); [ "$v" = off ] && echo off || echo on; }
-files() { [ "$(get files)" = on ] && [ -n "$(folders)" ] && echo on || echo off; }
-line() { echo "[permissions: internet=$(internet) files=$(files) computer=off]"; }
+
+# Read the settings file into INTERNET FILES VOICE FOLDERS. Text only: nothing in it is ever run.
+INTERNET=off; FILES=off; VOICE=off; FOLDERS=""
+load() {
+  [ -e "$CONF" ] || return 0
+  if [ ! -f "$CONF" ] || [ ! -O "$CONF" ]; then
+    log "$CONF is not a file you own: ignored, everything stays off"; return 0
+  fi
+  mode=$(stat -c %a "$CONF" 2>/dev/null || stat -f %Lp "$CONF" 2>/dev/null)
+  if [ "$mode" != 600 ]; then
+    chmod 600 "$CONF" && log "$CONF had mode $mode; set to 600"
+  fi
+  n=0
+  while IFS= read -r l || [ -n "$l" ]; do
+    n=$((n+1))
+    case "$l" in ''|'#'*) continue ;; *=*) ;; *) log "line $n: not key=value, ignored"; continue ;; esac
+    k=${l%%=*}; v=${l#*=}
+    case "$k" in
+      internet|files|voice)
+        case "$v" in on|off) ;; *) log "line $n: $k must be on or off, ignored"; continue ;; esac
+        case "$k" in internet) INTERNET=$v ;; files) FILES=$v ;; voice) VOICE=$v ;; esac ;;
+      folder)
+        case "$v" in
+          /*[:,]*|/*"$(printf '\t')"*) log "line $n: folder name with a colon, comma or tab, ignored" ;;
+          /*) FOLDERS="$FOLDERS$v
+" ;;
+          *) log "line $n: folder must be an absolute path, ignored" ;;
+        esac ;;
+      *) log "line $n: unknown key '$(printf '%s' "$k" | cut -c1-40)', ignored" ;;
+    esac
+  done < "$CONF"
+}
+load
+
+folders() { printf '%s' "$FOLDERS" | awk 'NF && !seen[$0]++'; }
+# write the current INTERNET FILES VOICE, then the folder lines from stdin. Always mode 0600.
+write() {
+  (umask 077; mkdir -p "$(dirname "$CONF")") || exit 1
+  ( umask 077
+    { echo "# ANI permissions. Change them with: ani-permissions"
+      echo "internet=$INTERNET"; echo "files=$FILES"; echo "voice=$VOICE"; sed '/^$/d; s/^/folder=/'; } > "$CONF.new" ) &&
+    chmod 600 "$CONF.new" && mv "$CONF.new" "$CONF"
+}
+files() { [ "$FILES" = on ] && [ -n "$(folders)" ] && echo on || echo off; }
+line() { echo "[permissions: internet=$INTERNET files=$(files) computer=off]"; }
+
+# The model's box (part 1), from the running model container if ANI is open, else from run_pod.sh's own settings
+# (what the next start will use). Never a fixed string: a box that is not closed is shown as not closed.
+containment() {
+  st=$(podman inspect -f '{{.State.Running}}|{{.HostConfig.NetworkMode}}|{{.HostConfig.ReadonlyRootfs}}|{{len .EffectiveCaps}}|{{.HostConfig.SecurityOpt}}|{{.Config.User}}' "$POD-model" 2>/dev/null)
+  case "$st" in
+    true\|*)
+      where="ANI is open; read from the running model container"
+      IFS='|' read -r _ net ro caps sec user <<EOF
+$st
+EOF
+      case "$ro" in true) ro=1 ;; *) ro=0 ;; esac
+      case "$sec" in *no-new-privileges*) nnp=1 ;; *) nnp=0 ;; esac ;;
+    *)
+      where="ANI is not open; what its next start uses"
+      box=$(ANI_PRINT_BOX=1 sh "$HERE/run_pod.sh" 2>/dev/null)
+      case "$box" in net=*) ;; *) echo "Containment: unknown (run_pod.sh not found next to this tool)"; return ;; esac
+      net=; ro=; caps=; nnp=; user=
+      for kv in $box; do
+        case "$kv" in net=*) net=${kv#net=} ;; ro=*) ro=${kv#ro=} ;; caps=*) caps=${kv#caps=} ;;
+          nnp=*) nnp=${kv#nnp=} ;; user=*) user=${kv#user=} ;; esac
+      done ;;
+  esac
+  [ "$net" = none ] && n="no network" || n="HAS NETWORK ($net)"
+  [ "$ro" = 1 ] && r="read-only" || r="WRITABLE"
+  [ "$caps" = 0 ] && c="no capabilities" || c="HAS CAPABILITIES ($caps)"
+  [ "$nnp" = 1 ] && p="no new privileges" || p="CAN GAIN PRIVILEGES"
+  case "${user%%:*}" in ''|0|root) u="RUNS AS ROOT" ;; *) u="not root" ;; esac
+  echo "Containment ($where):"
+  echo "  model: $n, $r, $c, $p, $u"
+}
 
 show() {
   line
+  echo "voice (hear and speak): $VOICE"
   if [ "$(files)" = on ]; then echo "Folders ANI may read:"; folders | sed 's/^/  /'; fi
+  containment
 }
 
 restart() {
@@ -42,17 +122,20 @@ restart() {
 
 case "${1:-show}" in
   show) show; exit 0 ;;
-  settings) echo "internet=$(internet) files=$(files)"; exit 0 ;;          # for run_pod.sh
+  settings) echo "internet=$INTERNET files=$(files)"; exit 0 ;;          # for run_pod.sh
   folders) [ "$(files)" = on ] && folders; exit 0 ;;                       # for run_pod.sh
+  voice) echo "$VOICE"; exit 0 ;;                                          # for the launcher (voice is not built yet)
   allow|revoke) ;;
-  *) echo "Use: ani-permissions show | allow internet | revoke internet | allow files FOLDER | revoke files [FOLDER]"
+  *) echo "Use: ani-permissions show | allow internet | revoke internet | allow voice | revoke voice | allow files FOLDER | revoke files [FOLDER]"
      exit 2 ;;
 esac
 act=$1; what=${2:-}; arg=${3:-}
 
 case "$act $what" in
-  "allow internet") folders | write on "$(files)" ;;
-  "revoke internet") folders | write off "$(files)" ;;
+  "allow internet") INTERNET=on; FILES=$(files); folders | write ;;
+  "revoke internet") INTERNET=off; FILES=$(files); folders | write ;;
+  "allow voice") VOICE=on; FILES=$(files); folders | write ;;
+  "revoke voice") VOICE=off; FILES=$(files); folders | write ;;
   "allow files")
     [ -n "$arg" ] || { echo "Name the folder, for example: ani-permissions allow files ~/Documents"; exit 2; }
     dir=$(cd "$arg" 2>/dev/null && pwd -P) || { echo "There is no folder called $arg."; exit 1; }
@@ -67,21 +150,23 @@ case "$act $what" in
       read -r sure || sure=""
       [ "$sure" = yes ] || { echo "Nothing was changed."; exit 1; }
     fi
-    { folders | grep -vxF "$dir"; echo "$dir"; } | write "$(internet)" on
+    FILES=on; { folders | grep -vxF "$dir"; echo "$dir"; } | write
     echo "ANI may now read $dir (it can't change anything in it)." ;;
   "revoke files")
     if [ -n "$arg" ]; then
       dir=$(cd "$arg" 2>/dev/null && pwd -P) || dir=$arg
       folders | grep -qxF "$dir" || { echo "ANI was not allowed to read $arg."; exit 1; }
       left=$(folders | grep -vxF "$dir")
-      if [ -n "$left" ]; then echo "$left" | write "$(internet)" on; else write "$(internet)" off < /dev/null; fi
+      if [ -n "$left" ]; then FILES=on; echo "$left" | write; else FILES=off; write < /dev/null; fi
     else
-      write "$(internet)" off < /dev/null
+      FILES=off; write < /dev/null
     fi ;;
   "allow computer") echo "This version of ANI can't do things on your computer, so there is nothing to allow."; exit 1 ;;
   "revoke computer") echo "ANI can't do things on your computer. It is already off." ; show; exit 0 ;;
   *) echo "ANI has no permission called '$what'. The permissions are: $NAMES"; exit 2 ;;
 esac
+load_after_write() { INTERNET=off; FILES=off; VOICE=off; FOLDERS=""; load; }
+load_after_write
 show
 restart
 exit 0

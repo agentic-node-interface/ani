@@ -88,9 +88,11 @@ check "No internal project names in the download" no_internal
 no_network() {
   P=ANI_Linux/support/governor/run_pod.sh
   grep -q 'NET=""; \[ "${ANI_NETWORK:-}" = none \]' $P && ! grep "podman run --rm" $P | grep -v -q -- "--network none" &&
-  grep -q -- "--host 127.0.0.1" $P && ! grep -q -- " -p [0-9]\|--publish" $P && grep -q -- "--log-disable" $P
+  grep -q -- '--name "$POD-model" --network "$MODEL_NET"' $P && grep -q '^MODEL_NET=none$' $P &&
+  grep -q -- "--host /sock/model.sock" $P && grep -q -- "--log-disable" $P &&
+  [ "$(ANI_PRINT_BOX=1 sh $P)" = "net=none ro=1 caps=0 nnp=1 user=65534" ]
 }
-check "Pod: on the network on purpose, the model listens on the pod's loopback only, no published port" no_network
+check "Pod: on the network on purpose; the model is outside it, no network, boxed, on a Unix socket only" no_network
 starts_pod() {
   grep -q 'exec sh "$GOVDIR/run_pod.sh"' "$HERE/launch.sh" && ! grep -q "ani_chat" "$HERE/launch.sh" &&
   grep -q "GOVDIR='\$GOVDIR'" "$HERE/install.sh" && grep -q 'tr -d .* < "$HERE/launch.sh"' "$HERE/install.sh" &&
@@ -114,8 +116,9 @@ case "$1 $2" in
   "volume exists") exit 1 ;;
   "run --rm") case "$*" in *"ls /memory"*) [ -e "$S/mem" ] ;; *age-keygen*) echo KEY ;; esac ;;
   "image exists") exit 0 ;;
+  "unshare rm") shift; exec "$@" ;;   # the model's socket folder is removed between starts (chown/chmod: no-ops here)
   "run -i"|"run -it")
-    [ -e "$S/changeperm" ] && rm -f "$S/changeperm" && echo "internet=off" >> "$ANI_PERMISSIONS_FILE"
+    [ -e "$S/changeperm" ] && rm -f "$S/changeperm" && echo "internet=on" >> "$ANI_PERMISSIONS_FILE"
     for a in "$@"; do case "$a" in *:/run/secrets/ani-memory-key:ro,z)
       p=${a%%:*}; echo "$p" > "$S/seenpath"; cat "$p" > "$S/seen"; ls -ld "$(dirname "$p")" | cut -c1-10 > "$S/seenmode" ;; esac; done
     if [ -s "$S/rcs" ]; then
@@ -149,7 +152,7 @@ has() { grep -q -- "$1" "$S/calls"; }
 count() { grep -c -- "$1" "$S/calls"; }
 GOV="--name ani-governor"
 first_run() { launch no no && has "secret create ani-memory-key" && has "volume create ani-memory" &&
-  has "pod create --name ani" && has "run -d --pod ani --name ani-model -v ani-models:/models:ro .* serve -m /models/model.gguf" &&
+  has "pod create --name ani" && has "run -d --name ani-model --network none .*-v ani-models:/models:ro .* serve -m .*/models/.* model.gguf" &&
   has "run -i --rm --pod ani $GOV .*-v ani-memory:/memory --secret ani-memory-key,target=ani-memory-key localhost/ani-governor:latest"; }
 check "First run: the launcher starts the pod, ANI's key is made, the governor gets the memory volume and the key" first_run
 key_lost() { launch no yes && ! has "secret create" && ! has "age-keygen" && ! has "--secret" && has "$GOV"; }
@@ -180,19 +183,19 @@ perm_mounts() { rm -f "$S/perms"; mkdir -p "$T/docs" "$T/My Notes"
   has "-e ANI_PERMISSIONS=internet=off files=on " && has "-v $T/docs:/files/docs:ro" &&
   has "-v $T/My Notes:/files/My_Notes:ro" && has "label=disable"; }
 check "Permissions file: internet off goes to the governor, each allowed folder is mounted read-only at /files" perm_mounts
-perm_none() { rm -f "$S/perms"; launch yes yes && has "-e ANI_PERMISSIONS=internet=on files=off " && ! has "/files/"; }
-check "No permissions set: internet on, files off, no folder mounted" perm_none
+perm_none() { rm -f "$S/perms"; launch yes yes && has "-e ANI_PERMISSIONS=internet=off files=off " && ! has "/files/"; }
+check "No permissions set: internet off, files off, no folder mounted (off by default, DECISIONS 12-18 16:03)" perm_none
 perm_env() { rm -f "$S/perms"; $PERM allow files "$T/docs" >/dev/null && ANI_PERMISSIONS="internet=off" launch yes yes &&
   has "-e ANI_PERMISSIONS=internet=off " && ! has "/files/"; }
 check "ANI_PERMISSIONS (test switch) overrides the permissions file" perm_env
 perm_restart() { rm -f "$S/perms"; : > "$S/changeperm"; launch yes yes 143 && [ "$(count "$GOV")" = 2 ] &&
-  grep -q "new permissions" "$S/out" && has "-e ANI_PERMISSIONS=internet=off"; }
+  grep -q "new permissions" "$S/out" && has "-e ANI_PERMISSIONS=internet=on"; }
 check "Chat stopped by ani-permissions after a change: ANI starts again with the new permissions" perm_restart
 perm_norestart() { rm -f "$S/perms" "$S/changeperm"; launch yes yes 143; [ $? = 143 ] && [ "$(count "$GOV")" = 1 ]; }
 check "Chat stopped with no permission change: no restart, the code is passed on" perm_norestart
 perm_installed() { grep -q 'GOV_FILES=.*permissions.sh' "$HERE/install.sh" && grep -q 'BIN/ani-permissions' "$HERE/install.sh" &&
   grep -q 'local/bin/ani-permissions' "$HERE/uninstall.sh" && grep -q 'ani/permissions"' "$HERE/uninstall.sh" &&
-  grep -q 'upgrade.sh permissions.sh' "$HERE/uninstall.sh" && grep -q 'upgrade.sh permissions.sh; do' "$HERE/governor/upgrade.sh"; }
+  grep -q 'upgrade.sh permissions.sh' "$HERE/uninstall.sh" && grep -q 'upgrade.sh permissions.sh containment_check.sh; do' "$HERE/governor/upgrade.sh"; }
 check "Install puts ani-permissions in place; upgrade carries it; uninstall removes it and its settings" perm_installed
 
 # In-place upgrade (task b0da54ee): the launcher looks for a newer ANI, offers it with one yes, and on yes builds the
@@ -217,7 +220,7 @@ publish() {  # publish <version> : a newer ANI, served from $PUB
 }
 installed() {  # a fresh install of this download, launcher written the way install.sh writes it
   rm -rf "$INST"; mkdir -p "$INST/gov"
-  for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh; do
+  for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh; do
     cp "$HERE/governor/$f" "$INST/gov/"; done
   { echo '#!/bin/sh'
     echo "IMAGE='$ENGINE'; FILE='model.gguf'; VOLUME='ani-models'; MEMORY='ani-memory'; KEYNAME='ani-memory-key'"

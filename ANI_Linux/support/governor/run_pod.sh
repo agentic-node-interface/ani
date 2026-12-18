@@ -35,6 +35,18 @@ IMAGE=${IMAGE:-ghcr.io/ggml-org/llama.cpp:light-b12921}
 FILE=${FILE:-gemma-3n-E2B-it-Q4_K_M.gguf}
 VOLUME=${VOLUME:-ani-models}; MEMORY=${MEMORY:-ani-memory}; KEYNAME=${KEYNAME:-ani-memory-key}
 
+# The model's box (part 1). ani-permissions show reads it from here (ANI_PRINT_BOX=1) when ANI is not open, so what
+# the person is shown is what the next start really uses.
+MUID=65534   # the model's own user and group inside its box (nobody); the governor joins the group to use the socket
+MODEL_NET=none
+BOX="--read-only --read-only-tmpfs=false --cap-drop=all --security-opt no-new-privileges"
+if [ -n "${ANI_PRINT_BOX:-}" ]; then
+  ro=0; caps=all; nnp=0
+  case " $BOX " in *" --read-only "*) ro=1 ;; esac
+  case " $BOX " in *" --cap-drop=all "*) caps=0 ;; esac
+  case " $BOX " in *" no-new-privileges "*) nnp=1 ;; esac
+  echo "net=$MODEL_NET ro=$ro caps=$caps nnp=$nnp user=$MUID"; exit 0
+fi
 podman image exists "$GOV_IMAGE" || podman build -q -t "$GOV_IMAGE" -f "$HERE/Containerfile" "$HERE" >/dev/null || exit 1
 z=$(date +%z); zs=${z%????}; zh=${z#?}; zm=${zh#??}; zh=${zh%??}
 if [ "$zs" = "-" ]; then ZONE="LOC$zh:$zm"; else ZONE="LOC-$zh:$zm"; fi
@@ -76,8 +88,6 @@ EOF
   [ -n "$FMOUNT" ] && FMOUNT="--security-opt label=disable$FMOUNT"   # SELinux: read the folder without relabelling it
 }
 RUN=""
-MUID=65534   # the model's own user and group inside its box (nobody); the governor joins the group to use the socket
-BOX="--read-only --read-only-tmpfs=false --cap-drop=all --security-opt no-new-privileges"
 cleanup() { podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   podman rm -f "$POD-discovery" >/dev/null 2>&1   # one name per call: Podman 4.9 removes nothing if one is missing
   [ -n "$RUN" ] && { podman unshare rm -rf "$RUN/model" 2>/dev/null; rm -f "$RUN/key" "$RUN/searxng.yml"; rmdir "$RUN" 2>/dev/null; }; }
@@ -137,7 +147,7 @@ while :; do
   podman unshare chown "$MUID:$MUID" "$RUN/model" && podman unshare chmod 750 "$RUN/model" || exit 1
   SOCK="-v $RUN/model:/sock:z -e ANI_MODEL_SOCKET=/sock/model.sock --group-add $MUID"
   # shellcheck disable=SC2086
-  podman run -d --name "$POD-model" --network none $BOX --user "$MUID:$MUID" --pids-limit 256 \
+  podman run -d --name "$POD-model" --network "$MODEL_NET" $BOX --user "$MUID:$MUID" --pids-limit 256 \
     --memory "${ANI_MODEL_MEMORY:-6g}" --cpus "${ANI_MODEL_CPUS:-$(nproc)}" \
     -v "$VOLUME:/models:ro" -v "$RUN/model:/sock:z" --entrypoint sh "$IMAGE" \
     -c 'umask 117; exec /app/llama serve -m "/models/$1" -c 4096 --host /sock/model.sock --log-disable' sh "$FILE" \
