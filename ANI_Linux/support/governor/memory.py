@@ -345,6 +345,40 @@ class Memory:
             self.facts = names + notes
             encrypt_to(self.path("facts"), "\n".join(self.facts) + "\n")
 
+    @staticmethod
+    def shown(line):
+        """A fact as /memory shows it, without the date: "Your name is Robin", "I like pizza"."""
+        ts, kind, text = parse(line)
+        return "Your name is " + text if kind == "name" else text
+
+    def matching_facts(self, words):
+        """/forget WORDS (V1-MEMORY-IAM-PLAN 2026-12-18, section 2): the facts in which EVERY typed word appears,
+        in any order, case ignored. A word matches where a word in the fact starts with it, so "pizza" finds
+        "I like pizzas" but "art" does not find "I like parties". Matched against the fact as /memory shows it, so
+        "/forget name" finds the name. Punctuation around a typed word is ignored. Only this person's facts."""
+        if isinstance(words, str):
+            words = words.split()
+        want = [w.strip(".,!?;:\"'()[]").casefold() for w in words]
+        want = [re.compile(r"(?<!\w)" + re.escape(w)) for w in want if w]
+        if not want:
+            return []
+        return [l for l in self.facts if all(w.search(self.shown(l).casefold()) for w in want)]
+
+    def forget(self, lines):
+        """Removes exactly these fact lines from facts.age and writes it again, encrypted. Other facts are kept;
+        the day files are never opened or changed. Returns how many were removed. Raises OSError when memory
+        cannot be changed now (locked, no key) or the file cannot be written; then nothing changes."""
+        if self.state == "locked" or not self.can_save:
+            raise OSError("memory cannot be changed now")
+        drop = set(lines)
+        kept = [l for l in self.facts if l not in drop]
+        removed = len(self.facts) - len(kept)
+        if removed:
+            os.makedirs(self.dir, mode=0o700, exist_ok=True)
+            encrypt_to(self.path("facts"), "".join(l + "\n" for l in kept))
+            self.facts = kept
+        return removed
+
     def set_aside(self):
         """Start fresh: the files that cannot be opened are moved into a folder of their own, never deleted."""
         aside = os.path.join(self.dir, "unopened-" + now_utc().strftime("%Y%m%dT%H%M%SZ"))
