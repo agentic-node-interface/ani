@@ -59,7 +59,15 @@ if [ -n "${ANI_PRINT_BOX:-}" ]; then
   case " $BOX " in *" no-new-privileges "*) nnp=1 ;; esac
   echo "net=$MODEL_NET ro=$ro caps=$caps nnp=$nnp user=$MUID"; exit 0
 fi
-podman image exists "$GOV_IMAGE" || podman build -q -t "$GOV_IMAGE" -f "$HERE/Containerfile" "$HERE" >/dev/null || exit 1
+# The governor image. A signed install (governor.ref, written by install.sh/upgrade.sh) pulls its signed digest again
+# if the image is gone (Podman checks ANI's signature), never builds; only a development install builds it here.
+GREF=$(cat "$HERE"/governor.ref 2>/dev/null)
+if ! podman image exists "$GOV_IMAGE"; then
+  case "$GREF" in
+    ghcr.io/phillipabell/ani-governor@sha256:*) { podman pull -q "$GREF" && podman tag "$GREF" "$GOV_IMAGE"; } >/dev/null || exit 1 ;;
+    *) podman build -q -t "$GOV_IMAGE" -f "$HERE/Containerfile" "$HERE" >/dev/null || exit 1 ;;
+  esac
+fi
 z=$(date +%z); zs=${z%????}; zh=${z#?}; zm=${zh#??}; zh=${zh%??}
 if [ "$zs" = "-" ]; then ZONE="LOC$zh:$zm"; else ZONE="LOC-$zh:$zm"; fi
 if [ -t 0 ]; then TTY="-it"; else TTY="-i"; fi

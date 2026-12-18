@@ -16,7 +16,22 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 
 IMAGE="ghcr.io/ggml-org/llama.cpp:light-b12921@sha256:e267d0ad694b513ee0270ea4b5354ca1478975956464d660e590a3e5986f4936"   # official llama.cpp CLI image, amd64 + arm64; pinned by digest (= governor/manifest.json images.model)
 HELPER="docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"   # only used to download + checksum the model into the volume (= manifest.json images.helper)
-GOV_IMAGE="localhost/ani-governor:latest"         # the governor, built here from governor/Containerfile
+GOV_IMAGE="localhost/ani-governor:latest"         # the governor: the signed release pulled by digest, else built here
+# Signed releases (SIGNING-V1.md, task 316a27b4). When latest.txt in this download carries
+# governor=ghcr.io/phillipabell/ani-governor@sha256:<digest> (CI writes it after building and signing), the governor is
+# PULLED by that digest, never built, and Podman itself refuses it unless it carries ANI's signature: the installer
+# first puts ANI's scoped signature rule in place (governor/ani_trust_setup.py, for that one image path only). Every
+# governor file and launch.sh in this download must then match release.txt INSIDE the signed image. Without governor=
+# (a development checkout) the governor is built here from governor/Containerfile, as before.
+SCOPE="ghcr.io/phillipabell/ani-governor"         # the only image path ANI's signature rule covers
+GREF=$(sed -n 's/^governor=//p' "$HERE/latest.txt" 2>/dev/null | tr -d '\r' | head -n 1)
+# ANI's release PUBLIC key (cosign key pair, SIGNING-V1.md decision 1). It is not in the repository yet: Phil creates
+# the key pair where the fleet vault is, escrows the private key there and in the GitHub "release" environment
+# (COSIGN_PRIVATE_KEY, COSIGN_PASSWORD), and commits the public half as ANI_Linux/support/ani-release.pub. Until then
+# no latest.txt carries governor=, and a signed release without this file stops the install (fail closed).
+PUBKEY="$HERE/ani-release.pub"
+CFGDIR="$HOME/.config/containers"                 # the person's own Podman config; only ANI's entry is added (merged)
+PYBASE="docker.io/library/python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc"   # = manifest.json images.base; runs ani_trust_setup.py when the host has no python3
 VOLUME="${ANI_TEST_VOLUME:-ani-models}"
 MEMORY="${ANI_TEST_MEMORY:-ani-memory}"          # ANI's memory of your chats, encrypted; mounted at /memory in the chat
 KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory, made by ANI at first start; kept in the
@@ -31,6 +46,20 @@ AGE_SHA_ARM64="2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436"
 old_volume() { podman volume ls -q 2>/dev/null | grep -E '^ani-[a-z]+-models$' | head -n 1; }
 
 say() { printf '\n%s\n' "$*"; }
+version_of() { sed -n 's/.*"version": *"\([0-9][0-9.]*\)".*/\1/p' "$1" | head -n 1; }
+sha() { if command -v sha256sum >/dev/null 2>&1; then tr -d '\r' < "$1" | sha256sum | cut -d' ' -f1
+  else tr -d '\r' < "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
+# ani_trust_setup.py on the host python3, or (none on the host) in the pinned governor base image, config mounted at
+# the same path so the key path written into policy.json is the host's.
+trust() {
+  if command -v python3 >/dev/null 2>&1; then python3 "$HERE/governor/ani_trust_setup.py" "$@" --config-dir "$CFGDIR"
+  else
+    mkdir -p "$CFGDIR"; SYSMNT=""; [ -d /etc/containers ] && SYSMNT="-v /etc/containers:/etc/containers:ro"
+    # shellcheck disable=SC2086
+    podman run --rm -i --network none --security-opt label=disable -v "$CFGDIR:$CFGDIR" -v "$HERE:$HERE:ro" $SYSMNT \
+      --entrypoint python3 "$PYBASE" - "$@" --config-dir "$CFGDIR" < "$HERE/governor/ani_trust_setup.py"
+  fi
+}
 SMALL=0
 for a in "$@"; do [ "$a" = "--small" ] && SMALL=1; done
 
@@ -93,6 +122,15 @@ else
   NAME="Gemma 3n E2B"; SIZE=3026881888; ABOUT="about 3 GB"
 fi
 URL="https://huggingface.co/$REPO/resolve/$REV/$FILE"
+if [ -n "$GREF" ]; then
+  d=${GREF#"$SCOPE"@sha256:}
+  { [ "$d" != "$GREF" ] && [ ${#d} = 64 ] && case "$d" in *[!0-9a-f]*) false ;; esac; } ||
+    stop "This download names an ANI governor that is not ANI's signed release ($GREF).
+Download ANI again from https://github.com/phillipabell/agentic-node-interface"
+  [ -f "$PUBKEY" ] && grep -q 'BEGIN PUBLIC KEY' "$PUBKEY" ||
+    stop "This download is missing ANI's release key (support/ani-release.pub), so ANI's signature cannot be checked.
+Download ANI again from https://github.com/phillipabell/agentic-node-interface"
+fi
 [ "${ANI_PREFLIGHT_ONLY:-}" = 1 ] && { echo "Checks passed: $OS $ARCH, $MEM_GB GB memory, $NAME."; exit 0; }
 
 # From here on things change. The screen gets a few plain lines; everything else goes to the log.
@@ -170,15 +208,52 @@ say "Step 2 of 3: Getting the chat engine"
 note "pulling $IMAGE and $HELPER"
 podman pull -q "$IMAGE" >> "$LOG" 2>&1 || fail "The chat engine could not be downloaded. Is the internet working?"
 podman pull -q "$HELPER" >> "$LOG" 2>&1 || fail "A helper for the download could not be fetched. Is the internet working?"
-note "governor files into $GOVDIR; building $GOV_IMAGE"
-mkdir -p "$GOVDIR"
 [ -n "$GOV_FILES" ] || fail "ANI's files could not be put in place."
+if [ -n "$GREF" ]; then
+  # Signed release: ANI's signature rule first, then the pull (Podman refuses an unsigned or wrong-key image), then
+  # every file of this download checked against release.txt inside the signed image, BEFORE anything is installed.
+  W="$LOGDIR/signed-check"; rm -rf "$W"; mkdir -p "$W"
+  if [ "$OS" = "Linux" ]; then
+    note "ANI's signature rule for $SCOPE into $CFGDIR"
+    trust install --pubkey "$PUBKEY" >> "$LOG" 2>&1 && trust check --pubkey "$PUBKEY" >> "$LOG" 2>&1 \
+      || fail "Podman could not be set up to check ANI's signature."
+  else
+    note "macOS: Podman runs in its VM and does not read the signature rule here; the governor is pinned by digest"
+  fi
+  note "pulling the signed governor $GREF"
+  podman pull -q "$GREF" >> "$LOG" 2>&1 \
+    || fail "ANI's governor could not be downloaded, or it does not carry ANI's signature. Is the internet working?"
+  podman run --rm --network none --entrypoint cat "$GREF" /governor/release.txt > "$W/release.txt" 2>> "$LOG" &&
+    podman run --rm --network none --entrypoint cat "$GREF" /governor/manifest.json > "$W/manifest.json" 2>> "$LOG" &&
+    grep '^file ' "$W/release.txt" | tr -d '\r' > "$W/files" && [ -s "$W/files" ] \
+    || fail "ANI's signed governor could not be read."
+  [ "$(version_of "$W/manifest.json")" = "$(version_of "$HERE/governor/manifest.json")" ] \
+    || fail "This download is not the version ANI's signed governor is. Download ANI again."
+  while read -r _ f want; do
+    case "$f" in governor/*|launch.sh) ;; *) fail "ANI's signed governor lists a file it may not ($f)." ;; esac
+    [ -f "$HERE/$f" ] && [ "$(sha "$HERE/$f")" = "$want" ] \
+      || fail "This download does not match ANI's signed release ($f). Download ANI again."
+  done < "$W/files"
+  for f in $GOV_FILES; do
+    [ "$f" = release.txt ] || grep -q "^file governor/$f " "$W/files" \
+      || fail "This download has a file ANI's signed release does not ($f). Download ANI again."
+  done
+fi
+note "governor files into $GOVDIR"
+mkdir -p "$GOVDIR"
 for f in $GOV_FILES; do mkdir -p "$GOVDIR/$(dirname "$f")" && tr -d '\r' < "$HERE/governor/$f" > "$GOVDIR/$f" \
   || fail "ANI's files could not be put in place."; done
 printf '%s\n' $GOV_FILES > "$GOVDIR/files.txt"   # for the uninstaller
-# Built fresh on every install, so a new version of ANI always gets the new governor.
-podman build -q -t "$GOV_IMAGE" -f "$GOVDIR/Containerfile" "$GOVDIR" >> "$LOG" 2>&1 \
-  || fail "ANI's governor could not be built. Is the internet working?"
+if [ -n "$GREF" ]; then
+  cp "$W/release.txt" "$GOVDIR/release.txt" && echo "$GREF" > "$GOVDIR/governor.ref" && rm -rf "$W" &&
+    podman tag "$GREF" "$GOV_IMAGE" >> "$LOG" 2>&1 || fail "ANI's governor could not be put in place."
+else
+  # Development checkout (no signed release named): built fresh on every install, so a new version gets the new governor.
+  note "building $GOV_IMAGE"
+  rm -f "$GOVDIR/governor.ref"
+  podman build -q -t "$GOV_IMAGE" -f "$GOVDIR/Containerfile" "$GOVDIR" >> "$LOG" 2>&1 \
+    || fail "ANI's governor could not be built. Is the internet working?"
+fi
 
 say "Step 3 of 3: Getting the AI model, $NAME ($ABOUT, the long part)"
 echo "  Gemma is provided under and subject to the Gemma Terms of Use: https://ai.google.dev/gemma/terms"

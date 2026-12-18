@@ -50,6 +50,9 @@ jobs:
       - name: Rogue-AI hook (event log without chat text, host checker stops the model, report link)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_events.py
+      - name: ANI's signature rule (scoped Podman policy merged, fails closed, uninstall restores the exact bytes)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_trust_setup.py
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
         if: runner.os == 'Windows'
         shell: bash

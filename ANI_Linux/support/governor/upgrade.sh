@@ -34,7 +34,7 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 # The governor's files, ONE list for install.sh, publish and the uninstaller: the Containerfile, every file its COPY
 # lines put in the image (a folder: each file in it), and the scripts that run outside the pod. A file added to the
 # Containerfile is published and installed with no other list to change (an upgrade whose build lacked files failed).
-HOST_FILES="run_pod.sh upgrade.sh permissions.sh users.sh memory.sh containment_check.sh event_check.sh searxng/settings.yml"
+HOST_FILES="run_pod.sh upgrade.sh permissions.sh users.sh memory.sh containment_check.sh event_check.sh ani_trust_setup.py searxng/settings.yml"
 gov_files() {
   echo Containerfile
   tr -d '\r' < "$HERE/Containerfile" | sed -n 's/^COPY  *\(.*\)  *[^ ]*$/\1/p' | tr ' ' '\n' | while read -r f; do
@@ -154,6 +154,9 @@ while read -r f; do
   mkdir -p "$GOVDIR/$(dirname "$f")" && cp "$W/new/governor/$f" "$GOVDIR/.new" && mv "$GOVDIR/.new" "$GOVDIR/$f"
 done < "$W/govlist"
 cp "$W/govlist" "$GOVDIR/files.txt"   # for the uninstaller
+# The signed digest this version came from: run_pod.sh pulls it again (Podman checks the signature) if the image is
+# ever missing, instead of building an unsigned one from these files. A built (unsigned) version has no such file.
+if [ -n "$GREF" ]; then echo "$GREF" > "$GOVDIR/governor.ref"; else rm -f "$GOVDIR/governor.ref"; fi
 {
   echo '#!/bin/sh'
   echo "IMAGE='$NIMAGE'; FILE='$NFILE'; VOLUME='$VOLUME'; MEMORY='$MEMORY'; KEYNAME='$KEYNAME'"

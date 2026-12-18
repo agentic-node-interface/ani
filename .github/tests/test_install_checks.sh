@@ -327,6 +327,61 @@ s_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "g
     spublish 9.9.9; sed -i.bak "s|^governor=.*|governor=$r|" "$PUB/latest.txt"; installed; upgrade yes
     [ ! -s "$S/out" ] && ! has "pull" && [ "$(ver)" = "$CURV" ] || return 1; done; }
 check "governor= naming another repository, a tag, or a malformed digest: nothing is offered" s_badref
+s_ref() { spublish 9.9.9; installed; upgrade yes && [ "$(cat "$INST/gov/governor.ref")" = "$GREF" ] &&
+  rm -f "$S/trusted"; publish 9.9.10; upgrade yes && [ "$(ver)" = 9.9.10 ] && [ ! -e "$INST/gov/governor.ref" ]; }
+check "Signed upgrade records its digest (governor.ref) for run_pod.sh; a later built upgrade removes it" s_ref
+pod_ref() { G="$HERE/governor"
+  grep -q 'GREF=$(cat "$HERE"/governor.ref' "$G/run_pod.sh" && grep -q 'ghcr.io/phillipabell/ani-governor@sha256:\*) { podman pull -q "$GREF" && podman tag "$GREF" "$GOV_IMAGE"; }' "$G/run_pod.sh"; }
+check "run_pod.sh: a missing governor image of a signed install is pulled by its digest again, never built" pod_ref
+# Signed install (task 316a27b4): latest.txt in the download names the signed governor; install.sh sets up ANI's
+# signature rule (ani_trust_setup.py, in a throwaway HOME), pulls by digest, never builds, and checks every file of
+# the download against release.txt inside the image before installing anything.
+H3="$T/home3"; CFG3="$H3/.config/containers"; G3="$H3/.local/share/ani/governor"
+sdownload() {  # sdownload [image version] : this version as a signed download in $PUB
+  spublish "$CURV" "${1:-$CURV}"
+  for f in uninstall.sh get_model.sh get_age.sh ani_chat.sh ani_chat.py; do cp "$HERE/$f" "$PUB/"; done
+  printf '%s\n' '-----BEGIN PUBLIC KEY-----' 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtestonly' '-----END PUBLIC KEY-----' > "$PUB/ani-release.pub"
+}
+sinstall() {  # runs the download's install.sh against the stand-in podman; HOME and DEST are $H3; output in $S/out
+  rm -rf "$H3"; mkdir -p "$H3"; rm -f "$S/calls"
+  [ -n "${PRE_POLICY:-}" ] && mkdir -p "$CFG3" && printf '%s' "$PRE_POLICY" > "$CFG3/policy.json"
+  HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" ANI_TEST_DEST="$H3" ANI_TEST_UNAME_S=Linux ANI_TEST_UNAME_M=x86_64 \
+    ANI_TEST_MEM_KB=$BIG ANI_TEST_DISK_KB=$DISK ANI_TEST_BOARD= sh "$PUB/install.sh" < /dev/null > "$S/out" 2>&1
+}
+rule_in_force() { python3 "$HERE/governor/ani_trust_setup.py" check --config-dir "$CFG3" --pubkey "$PUB/ani-release.pub" >/dev/null; }
+si_yes() { sdownload; sinstall || return 1
+  grep -q "Ready. ANI is installed." "$S/out" && has "pull -q $GREF" && ! has "build" &&
+  has "tag $GREF localhost/ani-governor:latest" && rule_in_force && [ "$(cat "$G3/governor.ref")" = "$GREF" ] &&
+  cmp -s "$G3/release.txt" "$S/img/governor/release.txt" && grep -qx ani_trust_setup.py "$G3/files.txt" &&
+  [ "$(grep -c '"type": "sigstoreSigned"' "$CFG3/policy.json")" = 1 ] && grep -q "use-sigstore-attachments: true" "$CFG3/registries.d/ani.yaml"; }
+check "Signed install: ANI's signature rule set up, governor pulled by digest and tagged, never built" si_yes
+si_refused() { sdownload; : > "$S/unsigned"; sinstall; rc=$?; rm -f "$S/unsigned"
+  [ "$rc" = 1 ] && grep -q "does not carry ANI's signature" "$S/out" && ! has "tag " && [ ! -e "$G3" ]; }
+check "Signed install whose image Podman refuses (unsigned or another key): stops, nothing of ANI installed" si_refused
+si_tampered() { sdownload; echo "# changed" >> "$PUB/governor/run_pod.sh"; sinstall; rc=$?
+  [ "$rc" = 1 ] && grep -q "does not match ANI's signed release (governor/run_pod.sh)" "$S/out" && ! has "tag " && [ ! -e "$G3" ]; }
+check "Signed install: a download file that differs from the signed release.txt stops the install" si_tampered
+si_launch() { sdownload; echo "# changed" >> "$PUB/launch.sh"; sinstall; [ $? = 1 ] && grep -q "(launch.sh)" "$S/out"; }
+check "Signed install: launch.sh is checked too" si_launch
+si_version() { sdownload 0.0.1; sinstall; [ $? = 1 ] && grep -q "not the version" "$S/out" && ! has "tag "; }
+check "Signed install: an image of another version than the download is refused" si_version
+si_nokey() { sdownload; rm -f "$PUB/ani-release.pub"; sinstall; [ $? = 3 ] && grep -q "missing ANI's release key" "$S/out" &&
+  grep -q "Nothing was changed" "$S/out" && [ ! -e "$S/calls" ] && [ ! -e "$CFG3" ]; }
+check "Signed release without ANI's public key in the download: stops before changing anything (fail closed)" si_nokey
+si_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "ghcr.io/phillipabell/ani-governor:latest" \
+    "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063d 7)" "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063dZ 7)"; do
+    sdownload; sed -i.bak "s|^governor=.*|governor=$r|" "$PUB/latest.txt"; sinstall
+    [ $? = 3 ] && grep -q "not ANI's signed release" "$S/out" && [ ! -e "$S/calls" ] || return 1; done; }
+check "governor= naming another repository, a tag, or a malformed digest: the install stops, nothing changed" si_badref
+si_dev() { sdownload; sed -i.bak '/^governor=/d' "$PUB/latest.txt"; sinstall || return 1
+  has "build -q -t localhost/ani-governor:latest" && ! has "pull -q ghcr.io/phillipabell" && [ ! -e "$G3/governor.ref" ] && [ ! -e "$CFG3" ]; }
+check "No signed release named (development download): built here as before, Podman's settings untouched" si_dev
+si_uninstall() { sdownload; PRE_POLICY='{ "default": [{"type": "reject"}] }'; sinstall; PRE_POLICY=""
+  rule_in_force || return 1
+  HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" sh "$PUB/uninstall.sh" > "$S/out" 2>&1
+  [ "$(cat "$CFG3/policy.json")" = '{ "default": [{"type": "reject"}] }' ] && [ "$(ls -A "$CFG3")" = policy.json ] &&
+  [ ! -e "$G3" ] && grep -q "signature rule" "$S/out"; }
+check "Uninstall puts the person's Podman settings back exactly (their own policy.json byte for byte)" si_uninstall
 s_release() { sh "$HERE/governor/upgrade.sh" release | cmp -s - "$HERE/governor/release.txt"; }
 check "release.txt matches this download (sh upgrade.sh release > release.txt, then publish > latest.txt)" s_release
 published() { sh "$HERE/governor/upgrade.sh" publish | cmp -s - "$HERE/latest.txt"; }
@@ -405,6 +460,8 @@ images_pinned() {
   [ "$(sed -n 's/^\$Image *= *"\([^"]*\)".*/\1/p' "$ROOT/ANI_Windows/support/install.ps1" | tr -d '\r')" = "$(pin model)" ] &&
   [ "$(sed -n 's/^\$Helper *= *"\([^"]*\)".*/\1/p' "$ROOT/ANI_Windows/support/install.ps1" | tr -d '\r')" = "$(pin helper)" ] &&
   [ "$(sed -n 's/^FROM //p' "$G/Containerfile")" = "$(pin base)" ] &&
+  [ "$(sed -n 's/^PYBASE="\([^"]*\)".*/\1/p' "$HERE/install.sh")" = "$(pin base)" ] &&
+  [ "$(sed -n 's/^PYBASE="\([^"]*\)".*/\1/p' "$HERE/uninstall.sh")" = "$(pin base)" ] &&
   grep -q '^image=.*@sha256:' "$HERE/latest.txt" &&
   ! grep -n -E '(docker\.io|ghcr\.io)/[^ "]*:[A-Za-z0-9._-]+(["} ]|$)' "$G/run_pod.sh" "$G/upgrade.sh" "$HERE/install.sh" "$G/Containerfile" | grep -v '@sha256:' | grep -q . &&
   ! grep -q 'searxng:2026\|tailscale:stable}' "$G/run_pod.sh"
