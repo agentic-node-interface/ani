@@ -29,14 +29,24 @@ MAX_BODY = 16_000
 
 
 class _Gov:
-    """One governor for the API, built lazily (memory read-only)."""
-    gov = None
+    """One governor per person for the API, built lazily (memory read-only). get() with no id is the owner's,
+    used for answers that are about the machine, not a person (version, tools, nodes)."""
+    govs = {}
 
     @classmethod
-    def get(cls):
-        if cls.gov is None:
-            cls.gov = governor.Governor()
-        return cls.gov
+    def get(cls, uid=None):
+        uid = uid or registry.OWNER
+        if uid not in cls.govs:
+            person = registry.user(uid)
+            if person is None and uid != registry.OWNER:
+                raise PermissionError("no such person")
+            cls.govs[uid] = governor.Governor(user=person)
+        return cls.govs[uid]
+
+
+# Request fields a client might use to say who it is. All are ignored as identity: the person is the one the
+# client was paired for (pairing.user_for). A body that names someone else is refused (review item 4).
+WHO_FIELDS = ("user", "user_id", "userId", "uid", "person", "as", "as_user", "owner")
 
 
 def tools_now():
@@ -57,9 +67,10 @@ def tailscale_now():
             "ani_nodes": [{"name": n, "online": up} for n, up in nodes or []]}
 
 
-def ask(text):
-    """One question through the same gate and tools as the chat window. Returns (answer, tool used or None)."""
-    gov = _Gov.get()
+def ask(text, uid=None):
+    """One question, as person uid, through the same gate and tools as the chat window. Returns (answer, tool used
+    or None)."""
+    gov = _Gov.get(uid)
     reply, lang = gov.gate(text, say=lambda _msg: None)
     if reply is not None:
         return reply, None
@@ -162,10 +173,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/v1/ask":
             return self.send(404, {"error": "unknown path"})
         try:
-            text = str(self.body().get("text", "")).strip()
+            b = self.body()
+            uid = pairing.user_for(self.headers.get("Authorization"))
+            claimed = [str(b[k]) for k in WHO_FIELDS if k in b and b[k] not in (None, "")]
+            if any(c != uid for c in claimed):
+                return self.send(403, {"error": "this client is paired as %s and cannot ask as anyone else" % uid})
+            text = str(b.get("text", "")).strip()
             if not text:
                 return self.send(400, {"error": "missing text"})
-            answer, tool = ask(text)
+            try:
+                answer, tool = ask(text, uid)
+            except PermissionError:
+                return self.send(403, {"error": "the person this client was paired for is no longer on this ANI"})
             return self.send(200, {"answer": answer, "tool": tool})
         except (ValueError, AttributeError):
             return self.send(400, {"error": "body must be a JSON object up to %d bytes" % MAX_BODY})

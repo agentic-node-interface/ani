@@ -49,10 +49,13 @@ def _hash(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
 
-def new_code(now=None):
-    """Console /pair: a fresh 6-digit code (replaces any earlier one). Returns the code to show the person."""
+def new_code(now=None, user="owner"):
+    """Console /pair: a fresh 6-digit code (replaces any earlier one). Returns the code to show the person.
+    The code is for one person (user id, default the owner); the client it pairs acts as that person and no one
+    else. Only the console and the host call this: the API has no way to issue a code (review item 4)."""
     code = "%06d" % secrets.randbelow(1_000_000)
-    _save("code.json", {"hash": _hash(code), "expires": (now or time.time()) + CODE_LIFE, "tries": 0})
+    _save("code.json", {"hash": _hash(code), "expires": (now or time.time()) + CODE_LIFE, "tries": 0,
+                        "user": str(user or "owner")})
     return code
 
 
@@ -75,7 +78,8 @@ def pair(code, client, now=None):
     os.remove(_path("code.json"))
     token = secrets.token_urlsafe(32)
     clients = [x for x in _load("clients.json", []) if x["name"] != client]
-    clients.append({"name": client, "token_sha256": _hash(token), "paired": time.strftime("%Y-%m-%d %H:%M:%S")})
+    clients.append({"name": client, "token_sha256": _hash(token), "paired": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "user": c.get("user") or "owner"})       # from the code, never from the client's request
     _save("clients.json", clients)
     return token, None
 
@@ -88,6 +92,18 @@ def client_for(header):
     for x in _load("clients.json", []):
         if hmac.compare_digest(x["token_sha256"], h):
             return x["name"]
+    return None
+
+
+def user_for(header):
+    """The person a paired client acts as, or None when the header is not a paired client's. Clients paired before
+    codes named a person were paired by the owner at the console, so they act as the owner."""
+    if not header or not header.startswith("Bearer "):
+        return None
+    h = _hash(header[7:].strip())
+    for x in _load("clients.json", []):
+        if hmac.compare_digest(x["token_sha256"], h):
+            return x.get("user") or "owner"
     return None
 
 
