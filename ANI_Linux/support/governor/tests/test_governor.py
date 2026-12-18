@@ -216,10 +216,42 @@ for k, v in gate.FIXED["memory_owner"].items():
           all(w in v for w in ("/memory", "ani-memory show", "ani-memory export", "ani-memory delete")), v)
 check("owner question in a language without a translation falls back to English",
       gate.decide("memory_owner", {}, "ja", text="who owns my memory") == OWNER_EN)
+# Someone other than the owner asks (sandcrawler review item 2): kept apart from other people, never "only you can
+# open it", because the owner can open every folder with ani-memory export on the host.
+import registry
+OTHER_EN = gate.FIXED["memory_owner_other"]["en"]
+g_sam = governor.Governor(caps=on)
+g_sam.user = registry.User("sam", name="Sam", memory_dir="users/sam")
+reply, lang = g_sam.gate("Who owns my memory?")
+check("non-owner answer: fixed, no model, not the owner's answer", reply == OTHER_EN and reply != OWNER_EN, reply)
+check("non-owner answer: exact sentence on the owner",
+      "The owner of this computer can open it, and can copy or delete it." in OTHER_EN, OTHER_EN)
+check("non-owner answer: kept apart from other people here",
+      OTHER_EN.startswith("Your memory is kept apart from the other people who use ANI on this computer"), OTHER_EN)
+check("non-owner answer: never 'You do', 'only your copy' or 'anywhere'",
+      not any(w in OTHER_EN for w in ("You do", "only your copy")) and "anywhere" not in OTHER_EN.lower(), OTHER_EN)
+check("non-owner answer: 'Nothing goes to us' kept", "Nothing goes to us, the makers of ANI" in OTHER_EN, OTHER_EN)
+check("non-owner answer: points to /memory, not the owner's host tool",
+      "/memory" in OTHER_EN and "ani-memory" not in OTHER_EN, OTHER_EN)
+check("same six languages for both answers",
+      set(gate.FIXED["memory_owner_other"]) == set(gate.FIXED["memory_owner"]), sorted(gate.FIXED["memory_owner_other"]))
+for k, v in gate.FIXED["memory_owner_other"].items():
+    check("non-owner answer (%s): /memory, no ani-memory, not the owner text" % k,
+          "/memory" in v and "ani-memory" not in v and v != gate.FIXED["memory_owner"][k], v)
+reply, _ = g_sam.gate("Wem gehören meine Daten?")
+check("non-owner answer in the asker's language (de)", reply == gate.FIXED["memory_owner_other"]["de"], reply)
+check("owner still gets the owner answer after a non-owner asked", g2.gate("Who owns my memory?")[0] == OWNER_EN)
+check("decide(owner=False) falls back to English for an untranslated language",
+      gate.decide("memory_owner", {}, "ja", text="who owns my memory", owner=False) == OTHER_EN)
 readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
 check("README has a 'Your memory' section with the same promise",
       "## Your memory" in readme and "You do. Your memory is kept only on this computer" in readme
       and "Nothing goes to us, the makers of ANI" in readme)
+check("README: only the chat window remembers in v1, paired programs add nothing (sandcrawler review item 7)",
+      "only chats in\nANI's own chat window are remembered" in readme and "nothing said through it is kept" in readme)
+check("README: the owner can open everyone's memory, and the computer's account is the lock",
+      "The owner of this computer can open everyone's" in readme
+      and "anyone who can use this computer's account can switch person in ANI" in readme)
 check("README names ani-memory show, export and delete",
       all(w in readme for w in ("ani-memory show", "ani-memory export", "ani-memory delete")))
 check("README data terms line", "\nYour data: " in readme and "Nothing goes to us" in readme.split("\nYour data: ")[1])

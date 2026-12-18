@@ -319,7 +319,9 @@ class Governor:
                 self.caps = capabilities.live(self.manifest) if intent in capabilities.VERIFY else self.caps
         reply = ability_answer(intent, self.caps, line, lang)
         if reply is None:
-            reply = gate.decide(intent, self.caps, lang, self.formats, line)
+            import registry
+            reply = gate.decide(intent, self.caps, lang, self.formats, line,
+                                owner=getattr(self.user, "id", registry.OWNER) == registry.OWNER)
             if reply is not None:
                 events.record("gate_refusal", intent=intent)    # a fixed "I can't" instead of the model
         log("gate intent=%s lang=%s -> %s" % (intent, lang, "fixed" if reply else "model"))

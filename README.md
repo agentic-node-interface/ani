@@ -70,7 +70,9 @@ If your computer can't run it, the installer says so and changes nothing.
 
 ## Your memory
 
-ANI remembers your chats, so next time it knows your name and where you left off.
+ANI remembers your chats, so next time it knows your name and where you left off. In this version only chats in
+ANI's own chat window are remembered: a program paired with ANI (see below) can ask what ANI knows about you, but
+nothing said through it is kept.
 
 **Who owns it?** You do. Your memory is kept only on this computer, in locked files that only your copy of ANI can
 open, with a key kept on this computer. Nothing goes to us, the makers of ANI: we never receive or keep any of it.
@@ -92,6 +94,10 @@ Ask ANI "who owns my memory?" and it gives you this same answer.
   The next start is a first meeting. On Linux ANI itself can never delete your memory: if you ask it to in the chat,
   it tells you how. On Windows and Mac, type `forget everything` in the chat and ANI erases all of it, and its key,
   after asking once. Uninstalling ANI also removes its memory.
+- **More than one person:** each person ANI knows on this computer has their own memory, and when you talk with ANI
+  it reads only yours. The owner of this computer can open everyone's, and can copy or delete it. There are no
+  passwords in this version: anyone who can use this computer's account can switch person in ANI. Someone who is not
+  the owner and asks "who owns my memory?" gets an answer that says so.
 - If ANI ever finds memory files it cannot open, it says so, leaves them exactly as they are, and still chats.
 - **What we cover:** this promise is about us and anything we run. If you let ANI use the internet, the websites it
   searches for you see those searches, under their own terms.
