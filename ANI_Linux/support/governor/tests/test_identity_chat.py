@@ -188,5 +188,17 @@ out = console(new_gov(), ["what's your name?"])
 check("choose: an answer that is not one name -> stays ANI, choice closed",
       "My name is ANI." in out and identity.load()["pending"] is False, out)
 
+# The API (a paired phone) gets the same name, fixed, and cannot rename ANI: its memory is read-only.
+import api  # noqa: E402
+api._Gov.govs.clear()
+SENT.clear()
+ans, tool = api.ask("what's your name?")
+check("api: 'what's your name?' -> the record's name, no model", ans == "My name is %s." % identity.current()["name"]
+      and SENT == [] and tool is None, (ans, SENT))
+before = digest()
+ans, _ = api.ask("I'll call you Orion")
+check("api: naming over the API is refused, record unchanged, no model",
+      "chat window" in ans and digest() == before and SENT == [] and identity.load()["name"] != "Orion", ans)
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

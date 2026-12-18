@@ -24,6 +24,7 @@ import governor  # noqa: E402
 import pairing  # noqa: E402
 import registry  # noqa: E402
 import situation  # noqa: E402
+import identity  # noqa: E402
 
 API_VERSION = "1"
 OPEN = {("GET", "/"), ("GET", "/v1/version"), ("POST", "/v1/pair")}   # everything else needs a paired client's token
@@ -83,6 +84,13 @@ def ask(text, uid=None):
     """One question from the person `uid` (bound to the token) through the same gate and tools as the chat window.
     Returns (answer, tool used or None)."""
     gov = _Gov.get(uid)
+    # ANI's own name, as in the chat window: asked -> the record's name, fixed, never the model. Naming ANI happens
+    # only in the chat window (the person's typed turn, the one writer; memory is read-only here).
+    if identity.ASK.match(text or ""):
+        return "My name is %s." % gov.ani_name(), None
+    if identity.given_word(text):
+        return ("To give me a name, type it in ANI's chat window on this computer. For now I am %s."
+                % gov.ani_name()), None
     reply, lang = gov.gate(text, say=lambda _msg: None)
     if reply is not None:
         return reply, None
