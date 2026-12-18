@@ -400,12 +400,16 @@ images_pinned() {
   [ "$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$HERE/install.sh")" = "$(pin model)" ] &&
   [ "$(sed -n 's/^HELPER="\([^"]*\)".*/\1/p' "$HERE/install.sh")" = "$(pin helper)" ] &&
   [ "$(sed -n 's/^HELPER="\([^"]*\)".*/\1/p' "$G/upgrade.sh")" = "$(pin helper)" ] &&
+  [ "$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$ROOT/ANI_Mac/support/install.sh")" = "$(pin model)" ] &&
+  [ "$(sed -n 's/^HELPER="\([^"]*\)".*/\1/p' "$ROOT/ANI_Mac/support/install.sh")" = "$(pin helper)" ] &&
+  [ "$(sed -n 's/^\$Image *= *"\([^"]*\)".*/\1/p' "$ROOT/ANI_Windows/support/install.ps1" | tr -d '\r')" = "$(pin model)" ] &&
+  [ "$(sed -n 's/^\$Helper *= *"\([^"]*\)".*/\1/p' "$ROOT/ANI_Windows/support/install.ps1" | tr -d '\r')" = "$(pin helper)" ] &&
   [ "$(sed -n 's/^FROM //p' "$G/Containerfile")" = "$(pin base)" ] &&
   grep -q '^image=.*@sha256:' "$HERE/latest.txt" &&
   ! grep -n -E '(docker\.io|ghcr\.io)/[^ "]*:[A-Za-z0-9._-]+(["} ]|$)' "$G/run_pod.sh" "$G/upgrade.sh" "$HERE/install.sh" "$G/Containerfile" | grep -v '@sha256:' | grep -q . &&
   ! grep -q 'searxng:2026\|tailscale:stable}' "$G/run_pod.sh"
 }
-check "Third-party images are pinned by digest, one list in manifest.json (model, search, tailscale, helper, base)" images_pinned
+check "Third-party images are pinned by digest, one list in manifest.json (model, search, tailscale, helper, base; Mac and Windows installers too)" images_pinned
 # run_pod.sh: the default for each image is its pin; a launcher from before the pins (model by tag) gets the pinned one.
 pod_pins() {
   G="$HERE/governor"; M="$G/manifest.json"

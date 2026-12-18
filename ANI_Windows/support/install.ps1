@@ -9,8 +9,8 @@
 param([switch]$Small)
 $ErrorActionPreference = "Stop"
 
-$Image  = "ghcr.io/ggml-org/llama.cpp:light-b12921"
-$Helper = "docker.io/library/alpine:3.20"
+$Image  = "ghcr.io/ggml-org/llama.cpp:light-b12921@sha256:e267d0ad694b513ee0270ea4b5354ca1478975956464d660e590a3e5986f4936"   # pinned by digest (= ANI_Linux governor/manifest.json images.model)
+$Helper = "docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc"   # = manifest.json images.helper
 $Volume = "ani-models"
 $Memory = "ani-memory"                       # ANI's memory of your chats, encrypted; mounted at /memory in the chat
 $AgeVer = "v1.4.0"                           # age (https://age-encryption.org) does the encryption
