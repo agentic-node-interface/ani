@@ -26,6 +26,9 @@ jobs:
       - name: ANI governor (/forget WORDS lists matches, removes them only after a typed yes, day logs untouched)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_forget.py
+      - name: ANI's own name end to end (first run, 'I'll call you Sol', 'what's your name?', restart, choose mode)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_identity_chat.py
       - name: An upgrade keeps every person and never widens anyone's tools
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_upgrade_keeps_people.py

@@ -387,5 +387,22 @@ check("a current user missing from users.json gets no tools", "not allowed for t
 check("pick 'none' is never refused", g9.tool_result("hello", pick=lambda line: "none") == "")
 os.remove(UF)
 
+# Every local module that the image's own code imports is COPYed into the image (identity.py was not, 2026-12-18:
+# the governor would have failed to start in the real pod while every test here passed).
+import ast  # noqa: E402
+_copy = set()
+for _l in open(os.path.join(GOV, "Containerfile"), encoding="utf-8"):
+    if _l.startswith("COPY ") and not _l.split()[1].endswith("/"):
+        _copy.update(_l.split()[1:-1])
+_local = {f[:-3] for f in os.listdir(GOV) if f.endswith(".py")}
+_missing = set()
+for _f in sorted(_copy):
+    if _f.endswith(".py"):
+        for _n in ast.walk(ast.parse(open(os.path.join(GOV, _f), encoding="utf-8").read())):
+            _names = ([a.name for a in _n.names] if isinstance(_n, ast.Import) else
+                      [_n.module] if isinstance(_n, ast.ImportFrom) and _n.module else [])
+            _missing.update(m for m in _names if m in _local and m + ".py" not in _copy)
+check("Containerfile copies every local module the image's code imports", not _missing, sorted(_missing))
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

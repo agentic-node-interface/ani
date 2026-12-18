@@ -18,6 +18,7 @@ import urllib.request
 
 import capabilities
 import gate
+import identity
 import capture
 import discovery
 import events
@@ -250,8 +251,41 @@ class Governor:
         reply_in = "The person writes in %s. Answer only in %s." % ((gate.LANG_NAMES[lang],) * 2)
         # Fixed text first, then what changes rarely, then per-message lines LAST: llama.cpp re-reads everything
         # after the first changed token (task 690a2855).
-        return {"role": "system", "content": capabilities.permissions_line(self.caps) + "\n" + SYS +
+        sys_text = SYS.replace("Your name is ANI.", "Your name is %s." % self.ani_name())
+        return {"role": "system", "content": capabilities.permissions_line(self.caps) + "\n" + sys_text +
                 situation.facts(self.caps, self.mem) + self.mem.for_model() + "\n\n" + reply_in + situation.clock()}
+
+    def ani_name(self):
+        """ANI's own name from self.json.age (plan items 6-7), read each time so a rename counts at once."""
+        return identity.current().get("name") or "ANI"
+
+    def naming_pass(self, rec):
+        """One model answer while a choice is open: exactly "keep" or one valid name, enforced by identity.choose.
+        Anything else keeps the name offered (or ANI's current name). Returns the record after."""
+        try:
+            answer = ask(identity.naming_prompt(rec), show=False, limit=8, one_line_only=True)
+        except OSError:
+            answer = ""
+        got = identity.choose(rec, answer) or identity.choose(rec, "keep")
+        log("naming pass -> %s" % ("chosen" if got and got["name"] != rec.get("given_name") else "kept"))
+        return got or rec
+
+    def give_name(self, word):
+        """The person's "I'll call you WORD". Only the owner names ANI; one choice, then a fixed line to show."""
+        import registry
+        if self.user.id != registry.OWNER:
+            return "Only the owner of this computer can give me a name. I am %s." % self.ani_name()
+        try:
+            rec = identity.give(identity.load(), word)
+        except (OSError, ValueError):
+            return "I can't change my name right now: I could not open my own record."
+        if rec is None:
+            return "%s does not work as a name for me. A name is one word, such as Sol." % word
+        given = rec["given_name"]
+        rec = self.naming_pass(rec)
+        if rec["name"] == given:
+            return "Thank you. From now on my name is %s." % given
+        return "Thank you for the name %s. I would rather be called %s, so that is my name now." % (given, rec["name"])
 
     def tool_result(self, line, pick=None):
         self.last_tool = (None, "")
@@ -462,6 +496,14 @@ def show_link(url, line=True):
 
 def chat(gov):
     mem, history = gov.mem, []
+    if mem.can_save:                        # ANI's own record (plan item 6): made once, by the chat window only
+        try:
+            identity.first_run()
+            rec = identity.load()
+            if rec.get("pending"):          # "choose" mode, or a naming pass that never finished
+                gov.naming_pass(rec)
+        except (OSError, ValueError):
+            log("identity: own record could not be made or opened")
     if mem.state == "first" and mem.on and not mem.can_save:
         print("\nNote: ANI's memory could not be set up, so this chat will not be remembered.")
     elif mem.state == "locked":
@@ -551,9 +593,20 @@ def chat(gov):
                 return RESTART
             print("\nNothing was changed.")
             continue
+        word = identity.given_word(line)
+        if word:                                # "I'll call you Sol": the person's own turn, never model output
+            answer = gov.give_name(word)
+            print("\n" + answer)
+            history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+            continue                            # not saved as a fact about the person
+        if identity.ASK.match(line):
+            answer = "My name is %s." % gov.ani_name()
+            print("\n" + answer)
+            history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+            continue
         reply, lang = gov.gate(line)
         if reply is None and lang == "en" and p in ("who are you", "what are you"):
-            reply = INTRO
+            reply = INTRO if gov.ani_name() == "ANI" else INTRO.replace("I am ANI,", "I am %s, an ANI," % gov.ani_name())
         if reply is not None:
             answer = reply
             print("\n" + answer)
