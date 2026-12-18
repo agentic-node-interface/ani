@@ -355,7 +355,10 @@ class Governor:
             if intent != "chat":   # the check: re-run the quick-check for what is needed, live
                 self.caps = capabilities.live(self.manifest) if intent in capabilities.VERIFY else self.caps
         reply = ability_answer(intent, self.caps, line, lang)
-        if reply is None:
+        if reply is None and search_down(intent, self.caps, line):
+            reply = gate.fixed("search_down", lang)             # honest, and the model never gets to claim a search
+            events.record("gate_refusal", intent="web_search")
+        elif reply is None:
             import registry
             reply = gate.decide(intent, self.caps, lang, self.formats, line,
                                 owner=getattr(self.user, "id", registry.OWNER) == registry.OWNER)
@@ -393,6 +396,16 @@ def own_answer(line, lang):
     return None
 
 
+URL_Q = re.compile(r"https?://|\bwww\.", re.I)
+
+
+def search_down(intent, caps, line):
+    """A request that needs a web search (internet intent, no address given), internet allowed, and the pod's search
+    service not answering, checked now. Internet off keeps its own reply (internet_off)."""
+    return (intent == "internet" and bool(caps.get("internet", (False,))[0]) and not URL_Q.search(line)
+            and not situation.search_ready())
+
+
 def ability_answer(intent, caps, line, lang):
     """Phil 2026-12-14: "can you connect to the internet?" is answered from the check just run, never from
     training. Only for English yes/no questions about an ability; everything else goes on to gate.decide."""
@@ -400,9 +413,13 @@ def ability_answer(intent, caps, line, lang):
         return None
     on, why = caps.get(intent, (False, "no check"))
     if intent == "internet":
-        return ("Yes. I checked just now and I can reach the internet (%s). I can't browse pages for you yet; "
-                "that comes in a later version." % why) if on else (
-                "No, not right now. I checked just now: %s." % why)
+        if not on:
+            return "No, not right now. I checked just now: %s." % why
+        if situation.search_ready():                        # the second check: the search service in the pod
+            return ("Yes. I checked just now: I can reach the internet (%s) and search the web for you. Opening "
+                    "whole pages comes in a later version." % why)
+        return ("I checked just now: I can reach the internet (%s), but my search service isn't answering, so I "
+                "can't search the web right now." % why)
     return ("Yes, I can read the folders you allowed (checked just now)." if on else
             "No. I checked just now: %s." % why)
 

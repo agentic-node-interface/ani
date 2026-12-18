@@ -172,6 +172,14 @@ FIXED = {
                          "de": "Um das Internet zu nutzen, muss ich auf die neuere Version von ANI aktualisieren.",
                          "pt": "Para usar a internet, preciso atualizar para a versão mais nova do ANI.",
                          "it": "Per usare internet, devo aggiornarmi alla versione più recente di ANI."},
+    # Internet allowed, but the search service in the pod (SearXNG) does not answer: say that, never "upgrade" and never
+    # let the model claim it can search (naboo 2026-12-17: no search container ran and the model said it could search).
+    "search_down": {"en": "I can't search the web right now: my search service isn't answering. Everything else still works.",
+                    "es": "Ahora mismo no puedo buscar en la web: mi servicio de búsqueda no responde. Todo lo demás funciona.",
+                    "fr": "Je ne peux pas chercher sur le web pour l'instant : mon service de recherche ne répond pas. Le reste fonctionne.",
+                    "de": "Ich kann gerade nicht im Web suchen: Mein Suchdienst antwortet nicht. Alles andere funktioniert.",
+                    "pt": "Agora não consigo pesquisar na web: o meu serviço de pesquisa não responde. O resto funciona.",
+                    "it": "Al momento non posso cercare sul web: il mio servizio di ricerca non risponde. Il resto funziona."},
     "internet_off": {"en": "Right now I can't use the internet.",
                      "es": "Ahora mismo no puedo usar internet.",
                      "fr": "Pour l'instant, je ne peux pas utiliser internet.",

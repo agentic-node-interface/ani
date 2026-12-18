@@ -149,6 +149,39 @@ check("unclear: says 'I'm not sure if I can do that. Let me check.' first",
 check("unclear then internet: fixed reply after the check", reply is not None and "internet" in reply, reply)
 reply, _ = g.gate("can you check my grammar: me and him goes", say=said.append, classify_unclear=lambda t: "chat")
 check("unclear then chat: the model answers", reply is None, reply)
+# naboo 2026-12-17: internet on, no search service, and the model said it could search. Search down -> one honest
+# fixed reply (never "upgrade", never the model); search up -> the model with the web_search tool; internet off and
+# a typed address keep their own paths.
+import situation  # noqa: E402
+real_live, real_ready = capabilities.live, situation.search_ready
+capabilities.live = lambda *a, **k: on
+try:
+    situation.search_ready = lambda *a, **k: False
+    reply, _ = g.gate("Can you look this up online?", say=lambda *_: None)
+    check("search down: ability question says reachable but search not answering",
+          reply and "search service isn't answering" in reply and "later version" not in reply, reply)
+    for q in ("search the web for the weather in Toronto", "what's the news today"):
+        reply, _ = g.gate(q, say=lambda *_: None)
+        check("search down: %r -> honest fixed reply" % q, reply == gate.fixed("search_down", "en"), reply)
+    reply, _ = g.gate("¿puedes buscar en internet?", say=lambda *_: None)
+    check("search down: Spanish asker gets the Spanish reply", reply == gate.fixed("search_down", "es"), reply)
+    reply, _ = g.gate("open https://example.com for me", say=lambda *_: None)
+    check("search down: a typed address is not a search (own reply)", reply != gate.fixed("search_down", "en"), reply)
+    g_off = governor.Governor(caps=off)
+    capabilities.live = lambda *a, **k: off
+    reply, _ = g_off.gate("search the web for the weather", say=lambda *_: None)
+    check("search down, internet off: internet_off reply, not search_down", reply == gate.fixed("internet_off", "en"),
+          reply)
+    capabilities.live = lambda *a, **k: on
+    situation.search_ready = lambda *a, **k: True
+    reply, _ = g.gate("search the web for the weather in Toronto", say=lambda *_: None)
+    check("search up: the model answers, with web_search forced", reply is None and g.forced == "web_search", reply)
+    reply, _ = g.gate("Can you look this up online?", say=lambda *_: None)
+    check("search up: ability question says it can search", reply and "search the web for you" in reply, reply)
+finally:
+    capabilities.live, situation.search_ready = real_live, real_ready
+check("search_down reply never mentions an upgrade", all("upgrade" not in t and "actualiz" not in t
+      for t in gate.FIXED["search_down"].values()))
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     governor.heading(True)
