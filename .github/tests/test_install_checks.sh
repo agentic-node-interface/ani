@@ -384,7 +384,9 @@ si_uninstall() { sdownload; PRE_POLICY='{ "default": [{"type": "reject"}] }'; si
 check "Uninstall puts the person's Podman settings back exactly (their own policy.json byte for byte)" si_uninstall
 s_release() { sh "$HERE/governor/upgrade.sh" release | cmp -s - "$HERE/governor/release.txt"; }
 check "release.txt matches this download (sh upgrade.sh release > release.txt, then publish > latest.txt)" s_release
-published() { sh "$HERE/governor/upgrade.sh" publish | cmp -s - "$HERE/latest.txt"; }
+# A governor= line is added by the sign job (ANI_GOVERNOR_REF) after CI signs; the rest must match this download.
+published() { sh "$HERE/governor/upgrade.sh" publish | cmp -s - "$(grep -v '^governor=' "$HERE/latest.txt" > "$T/lt"; echo "$T/lt")" &&
+  { ! grep -q '^governor=' "$HERE/latest.txt" || grep -qx 'governor=ghcr.io/phillipabell/ani-governor@sha256:[0-9a-f]\{64\}' "$HERE/latest.txt"; }; }
 check "latest.txt matches this download (sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt)" published
 
 # The memory key in the desktop keyring (task 5927647a) ------------------------------------------------------------

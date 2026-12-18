@@ -1,0 +1,102 @@
+# Build, push and SIGN the ANI governor image (SIGNING-V1.md, task 316a27b4). Has never run: it runs only once this
+# branch is pushed and a version tag (v<manifest version>) is pushed, inside the "release" environment.
+#
+# Before the first run (needs Phil, nothing here creates keys):
+#   1. Make ANI's release key pair where the fleet vault is (cosign generate-key-pair), escrow the private key and its
+#      password in the vault.
+#   2. Repo -> Settings -> Environments -> "release": require Phil's approval (so a pushed tag alone cannot publish a
+#      signed image), add secrets COSIGN_PRIVATE_KEY (contents of cosign.key) and COSIGN_PASSWORD.
+#   3. Commit the PUBLIC half as ANI_Linux/support/ani-release.pub (the installer ships it; this job refuses to run
+#      without it).
+#
+# Key pair, not keyless: Podman 4.9.x (Ubuntu 24.04, every fleet node) can match keyless signers only by e-mail, and a
+# GitHub Actions certificate carries a workflow URI, so Podman could not enforce "only this workflow".
+# Signs the pushed DIGEST, never a tag, with --recursive so every platform image (what Podman actually copies out of
+# the manifest list) carries the signature. No transparency-log upload is needed for Podman's keyPath check, but it is
+# kept on (the default) so each signature is publicly logged.
+#
+# After a run: the job's "latest.txt" artifact is the version file with governor=<repo>@sha256:<digest>. Commit it to
+# main as ANI_Linux/support/latest.txt; from then on install.sh and upgrade.sh pull that signed digest.
+name: sign governor image
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: sign-governor
+  cancel-in-progress: false
+jobs:
+  build-sign:
+    runs-on: ubuntu-24.04
+    environment: release
+    env:
+      REPO: ghcr.io/phillipabell/ani-governor
+      PUBKEY: ANI_Linux/support/ani-release.pub
+      COSIGN_VERSION: v2.4.1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - name: ANI's public key is in the repository
+        run: |
+          grep -q 'BEGIN PUBLIC KEY' "$PUBKEY" || { echo "::error::$PUBKEY missing, make the key pair first"; exit 1; }
+      - name: Tag matches manifest.json; release.txt matches this commit
+        run: |
+          v=$(python3 -c 'import json;print(json.load(open("ANI_Linux/support/governor/manifest.json"))["version"])')
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "::error::tag ${GITHUB_REF_NAME} != manifest v$v"; exit 1; }
+          sh ANI_Linux/support/governor/upgrade.sh release | cmp - ANI_Linux/support/governor/release.txt \
+            || { echo "::error::release.txt is stale: sh upgrade.sh release > release.txt"; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: Installer checks and the signature-rule tests pass first
+        run: |
+          sh .github/tests/test_install_checks.sh
+          python3 ANI_Linux/support/governor/tests/test_trust_setup.py
+      - uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da   # v3.7.0
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - uses: docker/setup-qemu-action@49b3bc8e6bdd4a60e6116a5414239cba5943d3cf   # v3.2.0
+      - uses: docker/setup-buildx-action@c47758b77c9736f4b2ef4073d4d51994fabfe349   # v3.7.1
+      - uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567   # v3.3.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push (amd64 + arm64)
+        id: build
+        uses: docker/build-push-action@4f58ea79222b3b9dc2c8bbdd6debcef730109a75   # v6.9.0
+        with:
+          context: ANI_Linux/support/governor
+          file: ANI_Linux/support/governor/Containerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.REPO }}:${{ env.VERSION }}
+          provenance: false
+          sbom: false
+      - name: Sign the digest and every platform image in it (never a tag)
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "${REPO}@${DIGEST}"
+      - name: Verify the list and each platform image with the shipped public key
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          cosign verify --key "$PUBKEY" "${REPO}@${DIGEST}" > /dev/null
+          docker buildx imagetools inspect --raw "${REPO}@${DIGEST}" \
+            | python3 -c 'import json,sys;[print(m["digest"]) for m in json.load(sys.stdin)["manifests"]]' > platforms.txt
+          [ "$(wc -l < platforms.txt)" -ge 2 ] || { echo "::error::expected amd64 + arm64"; exit 1; }
+          while read -r d; do cosign verify --key "$PUBKEY" "${REPO}@${d}" > /dev/null; done < platforms.txt
+      - name: Write latest.txt naming the signed digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          ANI_GOVERNOR_REF="${REPO}@${DIGEST}" sh ANI_Linux/support/governor/upgrade.sh publish > latest.txt
+          grep -qx "governor=${REPO}@${DIGEST}" latest.txt
+          { echo "Signed: \`${REPO}@${DIGEST}\` (v${VERSION})."
+            echo "Commit the latest.txt artifact to main as ANI_Linux/support/latest.txt."; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882   # v4.4.3
+        with:
+          name: latest.txt
+          path: latest.txt
