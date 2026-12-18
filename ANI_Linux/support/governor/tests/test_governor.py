@@ -167,8 +167,8 @@ mm = memory.Memory()
 mm.save_turn("my name is Sam", "Hi Sam.")
 g2 = governor.Governor(caps=on)
 reply, _ = g2.gate("forget everything")
-check("'forget everything' gets the fixed uninstaller reply, nothing erased",
-      reply == "I can't erase my memory myself. To delete it, uninstall ANI and remove its memory too."
+check("'forget everything' gets the fixed refusal and the ani-memory delete pointer, nothing erased",
+      reply == "I can't erase my memory myself. To delete it, run this in a terminal: ani-memory delete"
       and len(os.listdir(MEM)) >= 2, (reply, os.listdir(MEM)))
 check("intent 'delete your memory' -> forget", gate.classify("please delete your memory") == "forget")
 os.remove(KEY)

@@ -21,6 +21,10 @@ B=$(dirname "$0")
 # ani-events (what the rogue-AI hook saw, and "report this") came later still: same.
 [ "$(basename "$0")" != ani-chat ] || [ -e "$B/ani-events" ] || [ ! -f "$GOVDIR/event_check.sh" ] || [ ! -w "$B" ] ||
   { printf '#!/bin/sh\nexec sh "%s/event_check.sh" "$@"\n' "$GOVDIR" > "$B/ani-events" && chmod +x "$B/ani-events"; }
+# ani-memory (the person's tool to delete ANI's memory) arrived later still: the same, with this install's names.
+[ "$(basename "$0")" != ani-chat ] || [ -e "$B/ani-memory" ] || [ ! -f "$GOVDIR/memory.sh" ] || [ ! -w "$B" ] ||
+  { printf '#!/bin/sh\nMEMORY='"'%s'"' KEYNAME='"'%s'"' exec sh "%s/memory.sh" "$@"\n' "${MEMORY:-ani-memory}" \
+      "${KEYNAME:-ani-memory-key}" "$GOVDIR" > "$B/ani-memory" && chmod +x "$B/ani-memory"; }
 export IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR
 [ -n "${GOV_IMAGE:-}" ] && export GOV_IMAGE
 if [ -z "${ANI_UPGRADED:-}" ] && [ -f "$GOVDIR/upgrade.sh" ]; then

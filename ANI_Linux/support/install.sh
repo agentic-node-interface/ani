@@ -219,6 +219,9 @@ chmod +x "$BIN/ani-users"
 # ani-events: what ANI's rogue-AI hook saw, and the opt-in "report this" link (governor/event_check.sh).
 printf '#!/bin/sh\nexec sh "%s/event_check.sh" "$@"\n' "$GOVDIR" > "$BIN/ani-events"
 chmod +x "$BIN/ani-events"
+# ani-memory: the person's own tool to delete ANI's memory and its key (governor/memory.sh). ANI never runs it.
+printf '#!/bin/sh\nMEMORY='"'%s'"' KEYNAME='"'%s'"' exec sh "%s/memory.sh" "$@"\n' "$MEMORY" "$KEYNAME" "$GOVDIR" > "$BIN/ani-memory"
+chmod +x "$BIN/ani-memory"
 
 if [ "$OS" = "Darwin" ]; then
   printf '#!/bin/sh\nexec "%s"\n' "$BIN/ani-chat" > "$DEST/Desktop/ANI_Chat.command"
@@ -254,4 +257,5 @@ else
 fi
 echo "Next time, open it with Start_ANI or the ANI icon on your desktop."
 echo "To see or change what ANI may do (internet, voice, your folders; all off until you allow them), run: ani-permissions"
+echo "To delete ANI's memory of your chats, run: ani-memory delete"
 echo "ANI remembers your chats. That memory is kept encrypted, inside Podman on this computer, and nowhere else."

@@ -26,6 +26,9 @@ jobs:
       - name: ani-users host tool (add, remove keeps or deletes memory, safe ids, list)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_users_tool.py
+      - name: ani-memory tool (delete only after an exact yes; the models volume is never touched)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_memory_tool.py
       - name: ANI name pickup in the 14 languages
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_names.py

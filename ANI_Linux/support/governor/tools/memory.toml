@@ -4,4 +4,4 @@ verify_tool = "memory.Memory state"
 [config]
 volume = "ani-memory"
 key = "desktop keyring"
-wipe = "uninstaller only"
+wipe = "the person, on the host: ani-memory delete or the uninstaller"

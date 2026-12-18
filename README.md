@@ -81,7 +81,8 @@ ANI remembers your chats, so next time it knows your name and where you left off
   keyring), apart from the memory files.
 - What the encryption protects: a copy or backup of the memory files is unreadable without the key. What it does
   not protect: someone who is logged in to this computer as you can start ANI, and could get the key.
-- Type `forget everything` in the chat and ANI erases all of it, and its key, after asking once.
+- ANI never erases its memory itself. To delete all of it and its key, run `ani-memory delete` in a terminal
+  (Linux): it says what will go, and deletes only after you type `yes`. The next start is a first meeting.
 - Type `/memory` to see what ANI remembers.
 - If ANI ever finds memory files it cannot open, it says so, leaves them exactly as they are, and still chats.
 
