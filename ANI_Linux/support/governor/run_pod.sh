@@ -118,7 +118,10 @@ while :; do
     (umask 077; printf '%s\n' "$KEY" > "$RUN/key") || exit 1
     MOUNT="-v $RUN/key:/run/secrets/ani-memory-key:ro,z"
   elif in_podman; then
-    SECRET="--secret $KEYNAME,target=ani-memory-key"
+    # --read-only (part 1) leaves runc nowhere to create /run/secrets/<name>, even when the image has the file: the
+    # start failed with "make mountpoint ... read-only file system" (gonk, podman 4.9, 2026-12-18). A small private
+    # tmpfs at /run/secrets gives the secret a mount point; the root filesystem stays read-only.
+    SECRET="--tmpfs /run/secrets:size=64k,mode=0700 --secret $KEYNAME,target=ani-memory-key"
   fi
   KEY=""; OLD=""
   podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
