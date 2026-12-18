@@ -4,6 +4,16 @@
 #   sh upgrade.sh check LAUNCHER   looks for a newer ANI; offers it with one yes; on yes upgrades in place
 #   sh upgrade.sh publish          prints the version file (latest.txt) for the files in this download
 #   sh upgrade.sh files            lists the governor's files (paths under governor/), one per line
+#   sh upgrade.sh release          prints release.txt: the "file" lines for this download, baked into the image
+#
+# Signed releases (SIGNING-V1.md, task 316a27b4): when the version file carries
+# governor=ghcr.io/phillipabell/ani-governor@sha256:<digest>, the new governor is PULLED by that digest, never built,
+# and Podman itself refuses it unless it carries ANI's signature (ani_trust_setup.py puts that rule in place). The file
+# list and every file's sha256 are then taken from release.txt INSIDE the signed image, not from the version file, and
+# the image's own manifest.json must name the offered version: a tampered version file can neither change a file nor
+# relabel an older signed image as newer. On a computer whose Podman checks ANI's signature, a version file without
+# governor= is never offered (no unsigned build there). Without that check in place a signed release is not offered
+# either: it could not be verified, so nothing changes.
 #
 # check exits 0 = nothing changed (start the current version), 10 = upgraded (the launcher starts again, new version).
 # The version file (ANI_UPDATE_URL) is plain "key=value" lines and "file <path> <sha256>" lines, never run as code.
@@ -16,6 +26,7 @@ URL=${ANI_UPDATE_URL:-https://raw.githubusercontent.com/phillipabell/agentic-nod
 HELPER="docker.io/library/alpine:3.20"
 GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
 POD=${POD:-ani}
+SCOPE="ghcr.io/phillipabell/ani-governor"   # the only image path ANI's signature rule covers
 
 version_of() { sed -n 's/.*"version": *"\([0-9][0-9.]*\)".*/\1/p' "$1" | head -n 1; }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
@@ -36,6 +47,10 @@ gov_files() {
   for f in $HOST_FILES; do echo "$f"; done
 }
 if [ "${1:-}" = files ]; then gov_files; exit 0; fi
+# release.txt cannot carry its own sha256; the image's signature covers it.
+release() { gov_files | grep -vx release.txt | while read -r f; do echo "file governor/$f $(sha "$HERE/$f")"; done
+  echo "file launch.sh $(sha "$HERE/../launch.sh")"; }
+if [ "${1:-}" = release ]; then release; exit 0; fi
 
 if [ "${1:-}" = publish ]; then
   S=$(cd "$HERE/.." && pwd)
@@ -44,6 +59,8 @@ if [ "${1:-}" = publish ]; then
   echo "version=$(version_of "$HERE/manifest.json")"
   echo "base=https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/"
   echo "image=$(sed -n 's/^IMAGE="\([^"]*\)".*/\1/p' "$S/install.sh")"
+  # The signed governor, once CI has built, pushed and signed it (ANI_GOVERNOR_REF=<SCOPE>@sha256:...).
+  [ -n "${ANI_GOVERNOR_REF:-}" ] && echo "governor=$ANI_GOVERNOR_REF"
   # A model change, when there is one: "model <old file> <new file> <url> <sha256> <bytes>". None in this version.
   gov_files | while read -r f; do echo "file governor/$f $(sha "$HERE/$f")"; done
   echo "file launch.sh $(sha "$S/launch.sh")"
@@ -66,6 +83,16 @@ CUR=$(version_of "$GOVDIR/manifest.json")
 case "$NEW" in ""|*[!0-9.]*) exit 0 ;; esac
 case "$BASE" in https://*|file://*) ;; *) exit 0 ;; esac
 case "$NIMAGE" in ""|*[!A-Za-z0-9./:_@-]*) NIMAGE=$IMAGE ;; esac
+# Does this computer's Podman require ANI's signature on ANI's images? (the effective policy, user or system file)
+trusted() { podman image trust show --raw 2>/dev/null | tr -d ' \t\r\n' | grep -q "\"$SCOPE\":\[{\"type\":\"sigstoreSigned\""; }
+GREF=$(val governor)
+if [ -n "$GREF" ]; then
+  d=${GREF#"$SCOPE"@sha256:}
+  [ "$d" != "$GREF" ] && [ ${#d} = 64 ] || exit 0
+  case "$d" in *[!0-9a-f]*) exit 0 ;; esac
+  trusted || exit 0
+elif trusted; then exit 0
+fi
 [ -n "$CUR" ] || CUR=0
 [ "$NEW" != "$CUR" ] && [ "$(printf '%s\n%s\n' "$CUR" "$NEW" | sort -V | tail -n 1)" = "$NEW" ] || exit 0
 
@@ -80,7 +107,16 @@ no() { printf '\nThe upgrade did not work, nothing was changed. Starting the ver
 echo "Upgrading ANI. This needs the internet and can take a few minutes."
 # 1. Download and check every file. Only known kinds of names are accepted.
 mkdir -p "$W/new/governor"
-grep '^file ' "$W/latest.txt" | tr -d '\r' > "$W/files"
+if [ -n "$GREF" ]; then
+  # Signed: pull by digest (Podman checks the signature), then take the file list and the version from INSIDE it.
+  podman pull -q "$GREF" >/dev/null 2>&1 || no
+  podman run --rm --network none --entrypoint cat "$GREF" /governor/release.txt > "$W/new/governor/release.txt" 2>/dev/null || no
+  podman run --rm --network none --entrypoint cat "$GREF" /governor/manifest.json > "$W/image-manifest.json" 2>/dev/null || no
+  [ "$(version_of "$W/image-manifest.json")" = "$NEW" ] || no
+  grep '^file ' "$W/new/governor/release.txt" | tr -d '\r' > "$W/files"
+else
+  grep '^file ' "$W/latest.txt" | tr -d '\r' > "$W/files"
+fi
 [ -s "$W/files" ] || no
 while read -r _ f want; do
   # governor/NAME, governor/FOLDER/NAME (one level: tools/, searxng/) or launch.sh; plain characters only.
@@ -92,7 +128,12 @@ while read -r _ f want; do
 done < "$W/files"
 [ -f "$W/new/governor/Containerfile" ] && [ -f "$W/new/governor/run_pod.sh" ] && [ -f "$W/new/launch.sh" ] || no
 # 2. Build the new governor; get the new chat engine only if it changed.
-podman build -q -t "localhost/ani-governor:$NEW" -f "$W/new/governor/Containerfile" "$W/new/governor" >/dev/null 2>&1 || no
+if [ -n "$GREF" ]; then
+  podman tag "$GREF" "localhost/ani-governor:$NEW" >/dev/null 2>&1 || no
+  echo release.txt >> "$W/govlist"
+else
+  podman build -q -t "localhost/ani-governor:$NEW" -f "$W/new/governor/Containerfile" "$W/new/governor" >/dev/null 2>&1 || no
+fi
 [ "$NIMAGE" = "$IMAGE" ] || podman pull -q "$NIMAGE" >/dev/null 2>&1 || no
 # 3. The model: fetched only if this version names a new one for the model this computer has.
 NFILE=$FILE
@@ -108,10 +149,11 @@ fi
 # 4. The switch: stop the old pod, put the new files in place, rewrite the launcher. Memory and key stay as they are.
 podman pod rm -f "$POD" >/dev/null 2>&1
 podman tag "localhost/ani-governor:$NEW" "$GOV_IMAGE" >/dev/null 2>&1 || no
-grep '^file governor/' "$W/files" | sed 's/^file governor\///; s/ .*//' | while read -r f; do
+grep '^file governor/' "$W/files" | sed 's/^file governor\///; s/ .*//' >> "$W/govlist"
+while read -r f; do
   mkdir -p "$GOVDIR/$(dirname "$f")" && cp "$W/new/governor/$f" "$GOVDIR/.new" && mv "$GOVDIR/.new" "$GOVDIR/$f"
-done
-grep '^file governor/' "$W/files" | sed 's/^file governor\///; s/ .*//' > "$GOVDIR/files.txt"   # for the uninstaller
+done < "$W/govlist"
+cp "$W/govlist" "$GOVDIR/files.txt"   # for the uninstaller
 {
   echo '#!/bin/sh'
   echo "IMAGE='$NIMAGE'; FILE='$NFILE'; VOLUME='$VOLUME'; MEMORY='$MEMORY'; KEYNAME='$KEYNAME'"

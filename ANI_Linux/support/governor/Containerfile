@@ -1,7 +1,9 @@
 # ANI governor image: short Python, age for the memory encryption, and the version manifest baked in.
+# release.txt (sh upgrade.sh release > release.txt) lists every file of this version with its sha256; the signed image
+# carries it, so an upgrade checks the files it downloads against the signature, not against the version file.
 FROM docker.io/library/python:3.12-alpine
 RUN apk add --no-cache age libqrencode-tools && pip install --no-cache-dir zeroconf==0.154.1
-COPY manifest.json capabilities.py gate.py memory.py events.py situation.py registry.py governor.py api.py capture.py discovery.py pairing.py testset.py testset.json chat.html users_tool.py memory_export.py /governor/
+COPY manifest.json release.txt capabilities.py gate.py memory.py events.py situation.py registry.py governor.py api.py capture.py discovery.py pairing.py testset.py testset.json chat.html users_tool.py memory_export.py /governor/
 COPY tools/ /governor/tools/
 WORKDIR /governor
 ENV PYTHONDONTWRITEBYTECODE=1

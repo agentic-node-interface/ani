@@ -115,7 +115,10 @@ case "$1 $2" in
   "secret create") cat > "$S/key" ;;
   "secret rm") rm -f "$S/key" ;;
   "volume exists") exit 1 ;;
-  "run --rm") case "$*" in *"ls /memory"*) [ -e "$S/mem" ] ;; *age-keygen*) echo KEY ;; esac ;;
+  "image trust") [ -e "$S/trusted" ] && printf '%s\n' '{"default": [{"type": "insecureAcceptAnything"}], "transports":' \
+    '{"docker": {"ghcr.io/phillipabell/ani-governor": [{"type": "sigstoreSigned", "keyPath": "/k/ani.pub"}]}}}'; exit 0 ;;
+  "pull -q") case "$3" in ghcr.io/phillipabell/ani-governor@*) [ ! -e "$S/unsigned" ] || exit 1 ;; esac ;;   # Podman's refusal
+  "run --rm") case "$*" in *"--entrypoint cat"*) for a; do last=$a; done; cat "$S/img$last" ;; *"ls /memory"*) [ -e "$S/mem" ] ;; *age-keygen*) echo KEY ;; esac ;;
   "image exists") exit 0 ;;
   "unshare rm") shift; exec "$@" ;;   # the model's socket folder is removed between starts (chown/chmod: no-ops here)
   "run -i"|"run -it")
@@ -289,6 +292,43 @@ check "A version with a new model: only then is the model fetched, and the launc
 up_engine() { publish 9.9.9; sed -i.bak 's|^image=.*|image=ghcr.io/ggml-org/llama.cpp:light-b99999|' "$PUB/latest.txt"; installed; upgrade yes &&
   has "pull -q ghcr.io/ggml-org/llama.cpp:light-b99999" && grep -q "IMAGE='ghcr.io/ggml-org/llama.cpp:light-b99999'" "$INST/ani-chat"; }
 check "A version with a new chat engine: the engine image is pulled and used" up_engine
+# Signed releases (task 316a27b4, SIGNING-V1.md): pulled by digest, files checked against release.txt in the image.
+GREF="ghcr.io/phillipabell/ani-governor@sha256:$(printf %064d 7)"
+spublish() {  # spublish <version> [image version] : a signed release; the stand-in image holds its release.txt + manifest
+  publish "$1"; echo "governor=$GREF" >> "$PUB/latest.txt"
+  rm -rf "$S/img"; mkdir -p "$S/img/governor"; sh "$PUB/governor/upgrade.sh" release > "$S/img/governor/release.txt"
+  sed "s/\"version\": *\"[0-9.]*\"/\"version\": \"${2:-$1}\"/" "$PUB/governor/manifest.json" > "$S/img/governor/manifest.json"
+  : > "$S/trusted"; rm -f "$S/unsigned"
+}
+s_yes() { spublish 9.9.9; installed; upgrade yes || return 1
+  grep -q "upgraded to 9.9.9" "$S/out" && [ "$(ver)" = 9.9.9 ] && has "pull -q $GREF" && ! has "build" &&
+  has "tag $GREF localhost/ani-governor:9.9.9" && has "tag localhost/ani-governor:9.9.9 localhost/ani-governor:latest" &&
+  has "run --rm --network none --entrypoint cat $GREF /governor/release.txt" && grep -qx release.txt "$INST/gov/files.txt" &&
+  cmp -s "$INST/gov/release.txt" "$S/img/governor/release.txt" && cmp -s "$INST/gov/run_pod.sh" "$HERE/governor/run_pod.sh" && memory_kept; }
+check "Signed release: the governor is pulled by digest, never built; files checked against the image's release.txt" s_yes
+s_refused() { spublish 9.9.9; : > "$S/unsigned"; installed; upgrade yes; rm -f "$S/unsigned"
+  grep -q "did not work, nothing was changed" "$S/out" && [ "$(ver)" = "$CURV" ] && ! has "tag " &&
+  [ "$(count "$GOV")" = 1 ] && memory_kept; }
+check "Signed release whose image Podman refuses (unsigned or another key): nothing changes" s_refused
+s_tampered() { spublish 9.9.9; echo "# changed" >> "$PUB/governor/run_pod.sh"
+  sed -i.bak "s|^file governor/run_pod.sh .*|file governor/run_pod.sh $(sha256sum "$PUB/governor/run_pod.sh" | cut -d' ' -f1)|" "$PUB/latest.txt"
+  installed; upgrade yes && grep -q "did not work, nothing was changed" "$S/out" && [ "$(ver)" = "$CURV" ] &&
+  cmp -s "$INST/gov/run_pod.sh" "$HERE/governor/run_pod.sh" && ! has "tag "; }
+check "Signed release: a host file changed on the server, with its hash changed in latest.txt too, is refused" s_tampered
+s_older() { spublish 9.9.9 0.0.1; installed; upgrade yes && grep -q "did not work" "$S/out" && [ "$(ver)" = "$CURV" ] && ! has "tag "; }
+check "Signed release: latest.txt naming an older signed image as a newer version is refused" s_older
+s_untrusted() { spublish 9.9.9; rm -f "$S/trusted"; installed; upgrade yes && [ ! -s "$S/out" ] && ! has "pull" && [ "$(ver)" = "$CURV" ]; }
+check "Signed release on a computer without ANI's signature rule: not offered (it could not be checked)" s_untrusted
+s_nounsigned() { publish 9.9.9; : > "$S/trusted"; installed; upgrade yes; rm -f "$S/trusted"
+  [ ! -s "$S/out" ] && ! has "build" && [ "$(ver)" = "$CURV" ]; }
+check "A computer that checks ANI's signature is never offered an unsigned (built) upgrade" s_nounsigned
+s_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "ghcr.io/phillipabell/ani-governor:latest" \
+    "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063d 7)" "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063dZ 7)"; do
+    spublish 9.9.9; sed -i.bak "s|^governor=.*|governor=$r|" "$PUB/latest.txt"; installed; upgrade yes
+    [ ! -s "$S/out" ] && ! has "pull" && [ "$(ver)" = "$CURV" ] || return 1; done; }
+check "governor= naming another repository, a tag, or a malformed digest: nothing is offered" s_badref
+s_release() { sh "$HERE/governor/upgrade.sh" release | cmp -s - "$HERE/governor/release.txt"; }
+check "release.txt matches this download (sh upgrade.sh release > release.txt, then publish > latest.txt)" s_release
 published() { sh "$HERE/governor/upgrade.sh" publish | cmp -s - "$HERE/latest.txt"; }
 check "latest.txt matches this download (sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt)" published
 
