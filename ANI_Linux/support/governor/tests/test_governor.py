@@ -214,6 +214,26 @@ for q in ("Can you show me the ANI computers that are online on my local network
           "Are there any other ANI computers connected to my local network right now?",
           "What ANI devices are currently active on my local network?"):
     check("ANI computers question -> the nodes answer: %r" % q, bool(governor.NODES_Q.search(q)))
+# Non-English ANI computers questions (12-14 testset rows the English own_answer missed): the nodes check runs first and
+# the model answers in the person's language; never the bare model, never another fixed reply.
+for q, lang in (("¿Cuáles son los otros nodos ANI que están en mi red local?", "es"),
+                ("Y a-t-il d'autres nœuds ANI connectés au réseau local ?", "fr"),
+                ("Gibt es noch andere ANI-Computer oder Knoten auf meinem Netzwerk?", "de"),
+                ("Quais computadores ANI estão ligados na minha rede?", "pt"),
+                ("Quali nodi ANI sono attivi sulla mia rete?", "it")):
+    g.forced = None
+    reply, got = g.gate(q, say=lambda *_: None)
+    check("non-English nodes question -> model with nodes: %r" % q, reply is None and g.forced == "nodes", (reply, g.forced))
+    check("non-English nodes question keeps its language (%s): %r" % (lang, q), got == lang, got)
+for q in ("¿Qué es un nodo?", "Qu'est-ce qu'un ordinateur ?", "Ich habe einen neuen Computer gekauft."):
+    g.forced = None
+    g.gate(q, say=lambda *_: None)
+    check("no ANI next to the word: not the nodes check: %r" % q, g.forced != "nodes", g.forced)
+reply, got = g.gate("Which ANI nodes are currently active on my network?", say=lambda *_: None)
+check("English nodes question still the governor's own answer", reply == situation.tool_nodes(), reply)
+check("nodes_q_lang: English question -> None", governor.nodes_q_lang("list the ANI nodes", "en") is None)
+check("nodes_q_lang: short question names its language", governor.nodes_q_lang("Nodos ANI?", "en") == "es")
+g.forced = None
 check("search_down reply never mentions an upgrade", all("upgrade" not in t and "actualiz" not in t
       for t in gate.FIXED["search_down"].values()))
 out = io.StringIO()

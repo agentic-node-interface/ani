@@ -334,6 +334,11 @@ class Governor:
         if own is not None:
             log("gate own answer lang=%s" % lang)
             return own, lang
+        nodes_lang = nodes_q_lang(line, lang)
+        if nodes_lang is not None:
+            self.forced = "nodes"                           # run the nodes check now; the model words it in this language
+            log("gate nodes lang=%s -> model" % nodes_lang)
+            return None, nodes_lang
         if lang == "en" and CONFIG_Q.search(line):
             self.forced = "config"                          # answered from the tool's own file, never "upgrade"
             log("gate config lang=en -> model")
@@ -398,6 +403,26 @@ CREATOR_Q = re.compile(r"\bwho (made|created|built|wrote|developed|trained) you\
 NODES_Q = re.compile(r"\b(which|what|how many|list)\b.*\b(ani )?nodes?\b|"
                      r"\b(which|what|how many|list|show|see|any|other)\b.*\bani (computers?|devices?|machines?|nodes?)\b",
                      re.I)
+# The same question in the languages ANI's fixed answers are written in. own_answer is English only, so these go to
+# the model with the nodes check run first and the model answers in the person's language (gate, below). "ANI" next
+# to the word is required, so "¿qué es un nodo?" stays chat. The key names the language for a short question.
+_ANI_NEXT_TO = r"\bani[- ]?(%s)\b|\b(%s)[- ]ani\b"
+NODES_Q_OTHER = {k: re.compile(_ANI_NEXT_TO % (w, w), re.I) for k, w in (
+    ("es", r"nodos?|computadoras?|ordenadores?|equipos?|dispositivos?|m[áa]quinas?"),
+    ("fr", r"n(œ|oe)uds?|ordinateurs?|appareils?|machines?"),
+    ("de", r"knoten|computern?|rechnern?|ger[äa]ten?|ger[äa]te|maschinen?"),
+    ("pt", r"n[óo]s|computadores?|dispositivos?|m[áa]quinas?"),
+    ("it", r"nodi|nodo|computer|dispositivi|dispositivo|macchine|macchina"))}
+
+
+def nodes_q_lang(line, lang):
+    """The language of a non-English "which ANI computers are up?" question, or None when it is not one."""
+    if lang == "en" and NODES_Q.search(line):
+        return None                                     # English: own_answer has it
+    hit = [k for k, p in NODES_Q_OTHER.items() if p.search(line)]
+    if not hit:
+        return None
+    return lang if lang in hit else hit[0]
 
 
 def own_answer(line, lang):
