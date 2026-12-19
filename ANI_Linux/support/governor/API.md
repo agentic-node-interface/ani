@@ -25,7 +25,7 @@ The communications channel for reaching your own ANI from your own devices. Plai
 | GET | `/v1/nodes` | needs the `nodes` tool for the paired person (403 otherwise); `{"nodes": [{"name", "tailnet_name", "has_ani_pod", "reachable", "last_seen"}, ...], "local": [{"name", "ip", "port", "version", "api", "this_computer", "last_seen"}, ...], "local_note"}`: `local` = ANIs found on the home network (DISCOVERY.md) |
 | GET | `/v1/tailscale` | needs the `tailscale` tool (403 otherwise); parked (Tailscale is off in v1): `{"present", "signed_in", "state", "login_url", "message", "ani_nodes"}` |
 | POST | `/v1/tailscale/link` | needs the `tailscale` tool (403 otherwise); parked: the same keyless link step as the model's `tailscale` tool; returns the login link or "Already linked" |
-| POST | `/v1/ask` | body `{"text": "your question"}`, returns `{"answer": "...", "tool": "<tool used or null>"}` |
+| POST | `/v1/ask` | body `{"text": "your question"}`, returns `{"answer": "...", "tool": "<tool used or null>", "sources": ["https://...", ...]}`; `sources` is the governor's own list for a web search (empty otherwise), never taken from the model's text |
 
 Tool states: 1 not there, 2 there but off, 3 on but not working now, 4 ready (tested just now), 5 ready and used before.
 

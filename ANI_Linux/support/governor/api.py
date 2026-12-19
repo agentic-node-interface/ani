@@ -136,9 +136,14 @@ def tailscale_now():
             "ani_nodes": [{"name": n, "online": up} for n, up in nodes or []]}
 
 
+_REQ = threading.local()
+
+
 def ask(text, uid=None):
     """One question from the person `uid` (bound to the token) through the same gate and tools as the chat window.
-    Returns (answer, tool used or None)."""
+    Returns (answer, tool used or None). The source addresses of a web search, the governor's own list, are left in
+    _REQ.sources for this request's thread."""
+    _REQ.sources = []
     gov = _Gov.fresh(uid)
     # ANI's own name, as in the chat window: asked -> the record's name, fixed, never the model. Naming ANI happens
     # only in the chat window (the person's typed turn, the one writer; memory is read-only here).
@@ -151,13 +156,17 @@ def ask(text, uid=None):
     if reply is not None:
         return reply, None
     extra = gov.tool_result(text)
+    block, sources = getattr(gov, "web_block", ""), list(getattr(gov, "sources", []))    # this request's, read at once
     sysmsg = gov.system(lang)
     sysmsg = dict(sysmsg, content=sysmsg["content"] + extra)
-    sent = [sysmsg, {"role": "user", "content": text}]
+    sent = [sysmsg, {"role": "user", "content": text + block}]      # web results: a marked block, never the system message
     answer = governor.ask(sent, show=False)
+    if block:
+        answer = governor.without_addresses(answer, sources)
     tool = getattr(gov, "last_tool", (None, ""))
     governor.capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0], tool[1],
                          answer, False, situation.NODE, governor.LAST_PICK["messages"], governor.LAST_PICK["pick"])
+    _REQ.sources = [u for u in sources if u] if block else []
     return answer, getattr(gov, "forced", None)
 
 
@@ -289,8 +298,9 @@ class Handler(BaseHTTPRequestHandler):
             text = str(b.get("text", "")).strip()
             if not text:
                 return self.send(400, {"error": "missing text"})
+            _REQ.sources = []
             answer, tool = ask(text, self.user_id)      # authorized() has checked the person is still here
-            return self.send(200, {"answer": answer, "tool": tool})
+            return self.send(200, {"answer": answer, "tool": tool, "sources": getattr(_REQ, "sources", [])})
         except (ValueError, AttributeError):
             return self.send(400, {"error": "body must be a JSON object up to %d bytes" % MAX_BODY})
         except Exception as exc:

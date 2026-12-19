@@ -12,8 +12,12 @@ What the model is sent for one exchange, in order. The source is the code named 
    Answer only in <lang>."` + `situation.facts()` (live block: name, node, model, date/time, tool index
    `name (state): meaning; ...`, ANI nodes, memory) + memory facts (`memory.for_model`) + the tool result
    (`Governor.tool_result`: "Result of the <tool> check, run by the governor just now: ... Answer from this.", or for
-   web_search: "The governor searched the web just now ... end with the sources as their web addresses.").
-   Then the recent turns (`governor.trimmed`, about 5,000 characters) and the user line.
+   web_search: only the rule `governor.WEB_RULE`; the results themselves never join the system message).
+   Then the recent turns (`governor.trimmed`, about 5,000 characters) and the user line. For a web search the user
+   line is followed by the results in a marked block (`governor.web_block`: `[web search results. ...]` ...
+   `[end of web search results]`, no web addresses, no square brackets or control bytes from the websites). The
+   governor shows the sources from its own list, removes any other address from the answer, and saves
+   `governor.WEB_SAVED` to memory in place of that answer.
    Sampling: temperature 0.7, max_tokens 350, `cache_prompt`.
 4. **Fixed replies** (no model): `own_answer` (creator, nodes), `ability_answer` (can you connect/read ...),
    `gate.decide` (off / upgrade / speech / permission replies).

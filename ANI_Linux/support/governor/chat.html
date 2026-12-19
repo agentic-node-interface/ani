@@ -52,7 +52,7 @@ $("ask").onsubmit = async e => { e.preventDefault();
   try {
     const [s, j] = await call("POST", "/v1/ask", {text});
     if (s === 401) { localStorage.removeItem(KEY); wait.className = "m err"; wait.textContent = "Not paired any more. Get a new code with ani-pair."; show(); }
-    else if (s === 200) wait.textContent = j.answer + "  (" + Math.round((Date.now() - t0) / 1000) + " s)";
+    else if (s === 200) wait.textContent = j.answer + ((j.sources || []).length ? "\nSources: " + j.sources.join("  ") : "") + "  (" + Math.round((Date.now() - t0) / 1000) + " s)";
     else { wait.className = "m err"; wait.textContent = "Error: " + (j.error || s); }
   } catch (err) { wait.className = "m err"; wait.textContent = "Can't reach ANI: " + err; }
   $("send").disabled = false; $("text").focus(); };

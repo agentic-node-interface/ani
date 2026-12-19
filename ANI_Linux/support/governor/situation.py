@@ -16,6 +16,7 @@ import http.client
 import json
 import os
 import socket
+import threading
 
 NODE = os.environ.get("ANI_NODE", "") or socket.gethostname()
 MODEL_NAME = os.environ.get("ANI_MODEL_NAME", "Gemma 3n E2B from Google")
@@ -215,6 +216,16 @@ def search_ready(url=None):
         return False
 
 
+_SEARCH = threading.local()        # this thread's last search, as records: the API answers several people at once
+
+
+def last_search():
+    """The records of the search this thread just ran ([{"title", "content", "url"}]), handed over once: the
+    governor builds the model's block and the source list from these, never from the model's text."""
+    got, _SEARCH.results = getattr(_SEARCH, "results", []), []
+    return got
+
+
 def web_search(query, url=None):
     """Top results from SearXNG in the pod, with sources. Reads its limits from its own tool file."""
     import urllib.parse
@@ -222,11 +233,15 @@ def web_search(query, url=None):
     import registry
     cfg = registry.config_for("web_search")
     n = int(cfg.get("max_results", 5))
+    _SEARCH.results = []
     with urllib.request.urlopen("%s/search?%s" % (url or SEARCH_URL, urllib.parse.urlencode(
             {"q": query, "format": "json"})), timeout=int(cfg.get("timeout_s", 15))) as r:
-        results = json.loads(r.read()).get("results", [])[:n]
+        results = json.loads(r.read()).get("results", [])
+    results = [x for x in results if isinstance(x, dict)][:n] if isinstance(results, list) else []
     if not results:
         return "The search found nothing."
+    _SEARCH.results = [{"title": str(x.get("title") or "").strip(), "content": str(x.get("content") or "").strip()[:200],
+                        "url": str(x.get("url") or "")} for x in results]
     return " ".join("[%d] %s: %s (%s)" % (i + 1, x.get("title", "").strip(), (x.get("content") or "").strip()[:200],
                                           x.get("url", "")) for i, x in enumerate(results))
 REGISTRY = os.environ.get("ANI_REGISTRY", "/memory/registry.json")
