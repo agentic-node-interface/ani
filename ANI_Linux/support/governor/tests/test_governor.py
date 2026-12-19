@@ -472,6 +472,24 @@ g9.user_id = "nobody"
 r = g9.tool_result("what time is it", pick=pick_time)
 check("a current user missing from users.json gets no tools", "not allowed for this person" in r, r)
 check("pick 'none' is never refused", g9.tool_result("hello", pick=lambda line: "none") == "")
+# English and non-English ANI computers questions agree on registry.allowed (task 37508b2f): a person without the
+# nodes tool never gets the node list from the English own_answer.
+with open(UF, "w") as f:
+    json.dump([{"id": "owner", "tools": ["*"]}, {"id": "sam", "tools": ["time"]}], f)
+for uid, q, lang in (("sam", "Which ANI nodes are currently active on my network?", "en"),
+                     ("sam", "Quali nodi ANI sono attivi sulla mia rete?", "it")):
+    g9.user_id, g9.forced = uid, None
+    reply, _ = g9.gate(q, say=lambda *_: None)
+    r = g9.tool_result(q)
+    check("no nodes tool (%s): no fixed node list, nodes check refused" % lang,
+          reply is None and g9.forced == "nodes" and "not allowed for this person" in r, (reply, g9.forced, r))
+g9.user_id, g9.forced = "owner", None
+reply, _ = g9.gate("Which ANI nodes are currently active on my network?", say=lambda *_: None)
+check("owner with '*': English nodes question still the governor's own answer", reply == situation.tool_nodes(), reply)
+owner_may = g9.may("nodes")
+g9.user_id = "sam"
+check("may(): owner allowed nodes, sam without it refused", owner_may and not g9.may("nodes"))
+g9.user_id = "owner"
 os.remove(UF)
 
 # Every local module that the image's own code imports is COPYed into the image (identity.py was not, 2026-12-18:

@@ -287,6 +287,12 @@ class Governor:
             return "Thank you. From now on my name is %s." % given
         return "Thank you for the name %s. I would rather be called %s, so that is my name now." % (given, rec["name"])
 
+    def may(self, tool):
+        """True when the current person may use this tool now (registry.allowed, the AND rule)."""
+        import registry
+        user = registry.user(self.user.id) or registry.User(self.user.id, tools=[])
+        return registry.allowed(tool, self.caps, user, registry.State.TESTED)[0]
+
     def tool_result(self, line, pick=None):
         self.last_tool = (None, "")
         LAST_PICK["messages"], LAST_PICK["pick"] = None, None
@@ -330,6 +336,13 @@ class Governor:
         intent = gate.classify(line)
         self.forced = None
         events.check_input(line)                            # rogue-AI hook: jailbreak patterns, counted only
+        if lang == "en" and NODES_Q.search(line) and not self.may("nodes"):
+            # Task 37508b2f (headless cycle): the English own_answer used to skip registry.allowed, so a person
+            # without the nodes tool still got the node list. Same path as the other languages now: the model is
+            # told the check is not allowed for this person (tool_result records iam_refused).
+            self.forced = "nodes"
+            log("gate nodes lang=en -> model (not allowed)")
+            return None, lang
         own = own_answer(line, lang)
         if own is not None:
             log("gate own answer lang=%s" % lang)
@@ -624,6 +637,9 @@ def chat(gov):
                           else "No paired program is called that. Type /paired to see them."))
             continue
         if p == "nodes" and line.startswith("/"):
+            if not gov.may("nodes"):
+                print("\nThe nodes list is not allowed for you on this computer.")
+                continue
             found, why = discovery.read()
             print("\n" + ("\n".join(discovery.lines(found)) if found is not None else "I can't see other ANI computers: %s." % why))
             continue
