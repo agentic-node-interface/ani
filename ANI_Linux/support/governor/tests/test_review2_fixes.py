@@ -237,10 +237,12 @@ for c in caps_now:
     if c.name == "internet":
         c.config["current_link"] = "Wi-Fi HomeNetworkName"
 old_umask = os.umask(0o022)
-open(REG + ".%d.tmp" % os.getpid(), "w").close()            # a leftover world-readable temp file
-os.chmod(REG + ".%d.tmp" % os.getpid(), 0o644)
-registry.save(REG, caps_now, nodes_now)
+savers = [threading.Thread(target=registry.save, args=(REG, caps_now, nodes_now)) for _ in range(12)]
+[t.start() for t in savers]
+[t.join() for t in savers]                                  # API threads share one process: no shared temp name
 os.umask(old_umask)
+check("parallel saves leave one whole file and no temp files", len(registry.load(REG)[0]) == len(caps_now)
+      and not [f for f in os.listdir(T) if f.startswith("reg-save.json.")], os.listdir(T))
 check("registry.json is 0600 whatever the umask", stat.S_IMODE(os.stat(REG).st_mode) == 0o600, oct(os.stat(REG).st_mode))
 on_disk = open(REG).read()
 check("no Tailscale login address or link name on disk",

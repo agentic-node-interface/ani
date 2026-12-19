@@ -12,6 +12,7 @@ import datetime
 import json
 import os
 import sys
+import tempfile
 
 
 class State(enum.IntEnum):
@@ -184,10 +185,8 @@ def save(path, caps, nodes):
         d = dataclasses.asdict(c)
         d["config"] = {k: v for k, v in d["config"].items() if k not in LIVE_FIELDS}
         return d
-    tmp = "%s.%d.tmp" % (path, os.getpid())
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        os.fchmod(fd, 0o600)                     # a leftover temp file from an older version keeps its old mode
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=os.path.dirname(path) or ".")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:      # mkstemp: 0600 and a name of its own, per thread too
         json.dump({"capabilities": [record(c) for c in caps],
                    "nodes": [dataclasses.asdict(n) for n in nodes]}, f, indent=1)
     os.replace(tmp, path)
