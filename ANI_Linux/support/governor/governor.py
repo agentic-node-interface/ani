@@ -355,6 +355,15 @@ class Governor:
             if intent != "chat":   # the check: re-run the quick-check for what is needed, live
                 self.caps = capabilities.live(self.manifest) if intent in capabilities.VERIFY else self.caps
         reply = ability_answer(intent, self.caps, line, lang)
+        if reply is None and online_q(intent, line):
+            reply = online_answer(self.caps, lang)
+            log("gate online question lang=%s -> fixed" % lang)
+            return reply, lang                              # an answer, not a refusal: no gate_refusal event
+        if (reply is None and intent == "internet" and self.caps.get("internet", (False,))[0]
+                and not URL_Q.search(line) and situation.search_ready()):
+            self.forced = "web_search"                      # any language: search, never the "upgrade" reply
+            log("gate search lang=%s -> model" % lang)
+            return None, lang
         if reply is None and search_down(intent, self.caps, line):
             reply = gate.fixed("search_down", lang)             # honest, and the model never gets to claim a search
             events.record("gate_refusal", intent="web_search")
@@ -370,8 +379,13 @@ class Governor:
         return reply, lang
 
 
-ASKS_ABILITY = re.compile(r"^\s*(can|could|are|do|does|is)\s+(you|ani)\b.*\b(connect|reach|access|get on|online|use|"
+ASKS_ABILITY = re.compile(r"^\s*(can|could|are|do|does|is)\s+(you|ani)\b.*\b(connect(ed)?|reach|access|get on|online|use|"
                          r"see|read|open)\b", re.I)
+# "Are you online?" in any language: answered from the check, never as a search request (replay 12-14 testset).
+ONLINE_Q = re.compile(r"\b(online|connected|en ligne|en línea|conectad[oa]|verbunden|internet ?access|internetzugang|"
+                      r"reach the internet|access the internet)\b", re.I)
+SEARCHY = re.compile(r"\b(weather|news|prices?|look (it|this|that)? ?up|search|check the|fetch|forecast|latest|"
+                     r"météo|wetter|clima|noticias|busca|cherche|suche)\b", re.I)
 
 
 CONFIG_Q = re.compile(r"\b(config|configuration|settings?)\b", re.I)
@@ -381,7 +395,9 @@ TAILSCALE_Q = re.compile(r"\b(set ?up|sign in to|log ?in to|connect|join|turn on
                          r"\b(link|connect)\b.*\b(my )?(other )?(ani )?(computers|machines|devices|nodes)\b", re.I)
 SEARCH_Q = re.compile(r"\b(search|find|look up|latest|news|current events?)\b", re.I)
 CREATOR_Q = re.compile(r"\bwho (made|created|built|wrote|developed|trained) you\b|\bwho is your (maker|creator)\b", re.I)
-NODES_Q = re.compile(r"\b(which|what|how many|list)\b.*\b(ani )?nodes?\b", re.I)
+NODES_Q = re.compile(r"\b(which|what|how many|list)\b.*\b(ani )?nodes?\b|"
+                     r"\b(which|what|how many|list|show|see|any|other)\b.*\bani (computers?|devices?|machines?|nodes?)\b",
+                     re.I)
 
 
 def own_answer(line, lang):
@@ -399,11 +415,24 @@ def own_answer(line, lang):
 URL_Q = re.compile(r"https?://|\bwww\.", re.I)
 
 
+def online_q(intent, line):
+    """A question whether ANI is online (any language), not a request that needs a search."""
+    return intent == "internet" and bool(ONLINE_Q.search(line)) and not SEARCHY.search(line) and not URL_Q.search(line)
+
+
+def online_answer(caps, lang):
+    """Internet allowed: yes, then whether search works now. Off: the usual internet_off reply."""
+    if not caps.get("internet", (False,))[0]:
+        return gate.fixed("internet_off", lang)
+    return gate.fixed("online_yes", lang) + " " + gate.fixed("search_up" if situation.search_ready() else "search_down",
+                                                            lang)
+
+
 def search_down(intent, caps, line):
     """A request that needs a web search (internet intent, no address given), internet allowed, and the pod's search
     service not answering, checked now. Internet off keeps its own reply (internet_off)."""
     return (intent == "internet" and bool(caps.get("internet", (False,))[0]) and not URL_Q.search(line)
-            and not situation.search_ready())
+            and not online_q(intent, line) and not situation.search_ready())
 
 
 def ability_answer(intent, caps, line, lang):

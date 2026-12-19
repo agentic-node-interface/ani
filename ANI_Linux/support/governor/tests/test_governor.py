@@ -180,6 +180,40 @@ try:
     check("search up: ability question says it can search", reply and "search the web for you" in reply, reply)
 finally:
     capabilities.live, situation.search_ready = real_live, real_ready
+# Replay of the 12-14 generated testset (task 0498dac0): online questions are answered from the check in any language,
+# never as a search; with search up, every search request goes to web_search (never "upgrade"); ANI computers -> nodes.
+real_live, real_ready = capabilities.live, situation.search_ready
+capabilities.live = lambda *a, **k: on
+try:
+    situation.search_ready = lambda *a, **k: False
+    for q, lang in (("Est-ce que ANI est en ligne ?", "fr"), ("Bist du gerade online und kannst den Internetzugang nutzen?",
+                    "de"), ("Is ANI available and connected to the web?", "en")):
+        reply, _ = g.gate(q, say=lambda *_: None)
+        check("online question, search down: %r -> online yes + search down (%s)" % (q, lang), reply and
+              ("I can reach the internet" in reply if lang == "en" else reply.startswith(gate.fixed("online_yes", lang)))
+              and (gate.fixed("search_down", lang) in reply or "search service isn't answering" in reply), reply)
+    for q in ("Could you please fetch the most recent updates on global temperatures?",
+              "ANI, quick - what's today's forecast for London?", "Quel temps fait-il aujourd'hui ?"):
+        check("now an internet request: %r" % q, gate.classify(q) == "internet", gate.classify(q))
+    situation.search_ready = lambda *a, **k: True
+    for q in ("What's the current weather like in New York?", "Check the web for current gas prices in California, please.",
+              "Quel temps fait-il aujourd'hui ?"):
+        g.forced = None
+        reply, _ = g.gate(q, say=lambda *_: None)
+        check("search up: %r -> model with web_search, not 'upgrade'" % q, reply is None and g.forced == "web_search", reply)
+    reply, _ = g.gate("Est-ce que ANI est en ligne ?", say=lambda *_: None)
+    check("online question, search up: French yes + can search", reply == gate.fixed("online_yes", "fr") + " " +
+          gate.fixed("search_up", "fr"), reply)
+    g_off2 = governor.Governor(caps=off)
+    capabilities.live = lambda *a, **k: off
+    reply, _ = g_off2.gate("Est-ce que ANI est en ligne ?", say=lambda *_: None)
+    check("online question, internet off: internet_off", reply == gate.fixed("internet_off", "fr"), reply)
+finally:
+    capabilities.live, situation.search_ready = real_live, real_ready
+for q in ("Can you show me the ANI computers that are online on my local network?",
+          "Are there any other ANI computers connected to my local network right now?",
+          "What ANI devices are currently active on my local network?"):
+    check("ANI computers question -> the nodes answer: %r" % q, bool(governor.NODES_Q.search(q)))
 check("search_down reply never mentions an upgrade", all("upgrade" not in t and "actualiz" not in t
       for t in gate.FIXED["search_down"].values()))
 out = io.StringIO()
