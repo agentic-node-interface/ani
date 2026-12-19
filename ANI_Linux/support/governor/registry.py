@@ -82,12 +82,20 @@ def tool_file(name):
             d = tomllib.load(f)
     except (OSError, ValueError):
         return "", {}
-    cfg = dict(d.get("config", {}))
+    return d.get("meaning", ""), with_live(name, dict(d.get("config", {})))
+
+
+# Config fields read live at every call and never saved: the host's link name (such as the Wi-Fi network) and
+# Tailscale's state with its one-time login address. registry.json sits unencrypted in the memory volume.
+LIVE_FIELDS = ("current_link", "signed_in", "login", "login_url", "tailnet_name")
+
+
+def with_live(name, cfg):
     if name == "internet":
         cfg["current_link"] = os.environ.get("ANI_LINK", "unknown")
     if name == "tailscale":
         cfg.update(tailscale_live())
-    return d.get("meaning", ""), cfg
+    return cfg
 
 
 def tailscale_live():
@@ -116,10 +124,7 @@ def config_for(name, path=None):
     try:
         for c in load(path or REGISTRY_FILE)[0]:
             if c.name == name and c.config:
-                cfg = dict(c.config)
-                if name == "tailscale":
-                    cfg.update(tailscale_live())
-                return cfg
+                return with_live(name, {k: v for k, v in c.config.items() if k not in LIVE_FIELDS})
     except (OSError, ValueError, TypeError):
         pass
     return tool_file(name)[1]
@@ -173,9 +178,17 @@ def build(caps, mem, ts_state, ani_nodes, this_node, previous=None):
 
 
 def save(path, caps, nodes):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"capabilities": [dataclasses.asdict(c) for c in caps],
+    """Written 0600 whatever the umask, and without the live config fields (task 4513f46d): the Tailscale login
+    address and the host's link name were landing on disk, readable by anyone the umask let in."""
+    def record(c):
+        d = dataclasses.asdict(c)
+        d["config"] = {k: v for k, v in d["config"].items() if k not in LIVE_FIELDS}
+        return d
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        os.fchmod(fd, 0o600)                     # a leftover temp file from an older version keeps its old mode
+        json.dump({"capabilities": [record(c) for c in caps],
                    "nodes": [dataclasses.asdict(n) for n in nodes]}, f, indent=1)
     os.replace(tmp, path)
 

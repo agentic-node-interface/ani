@@ -13,10 +13,13 @@ governor reads for the /nodes console command.
 """
 import json
 import os
+import re
 import signal
 import socket
 import sys
 import time
+
+import safetext
 
 SERVICE = "_ani._tcp.local."          # LOCKED, never change: every ANI looks for exactly this name
 OUT = os.environ.get("ANI_DISCOVERY_FILE", "/discovery/nodes.json")
@@ -131,7 +134,33 @@ def read(path=OUT, stale=60):
         return None, "the discovery list could not be read"
     if time.time() - os.path.getmtime(path) > stale:
         return None, "local discovery stopped updating"
-    return data.get("nodes") or [], None
+    nodes = data.get("nodes") if isinstance(data, dict) else None
+    return [n for n in (_node(x) for x in (nodes if isinstance(nodes, list) else [])) if n], None
+
+
+_HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}\Z")
+_ADDR = re.compile(r"[0-9A-Fa-f:.]{2,45}\Z")
+_VER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,19}\Z")
+
+
+def _node(n):
+    """One nodes.json record, checked, or None. Every field here was sent by ANOTHER device on the network (mDNS
+    names and TXT records), and /nodes prints it on the person's terminal: a name carrying an escape sequence could
+    clear the screen or write the clipboard (task 4513f46d). Names are host names, addresses are address characters,
+    the port is a number, the version is a short version word; a record that does not fit is dropped, not repaired."""
+    if not isinstance(n, dict):
+        return None
+    name, port, ver = n.get("name"), n.get("port"), n.get("version") or ""
+    if not isinstance(name, str) or not _HOST.match(name):
+        return None
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+        return None
+    ips = n.get("ip") if isinstance(n.get("ip"), list) else []
+    out = {"name": name, "ip": [a for a in ips if isinstance(a, str) and _ADDR.match(a)][:8], "port": port,
+           "version": ver if isinstance(ver, str) and _VER.match(ver) else ""}
+    if n.get("this_computer") is True:
+        out["this_computer"] = True
+    return out
 
 
 def lines(nodes):
@@ -142,7 +171,7 @@ def lines(nodes):
         out.append("  %s  %s  port %s%s%s" % (n["name"], ", ".join(n["ip"]) or "no address", n["port"],
                                              ("  (version %s)" % n["version"]) if n.get("version") else "",
                                              "  (this computer)" if n.get("this_computer") else ""))
-    return out
+    return [safetext.clean(l) for l in out]     # second wall: nothing with control bytes reaches the terminal
 
 
 if __name__ == "__main__":

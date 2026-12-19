@@ -183,6 +183,68 @@ u = people('[{"id": "owner", "tools": ["time"]}, {"id": 7}]')
 check("one bad record is still skipped on its own", [(x.id, x.tools) for x in u] == [("owner", ["time"])], u)
 check("the reason is said on stderr", "cannot be used" in quiet.getvalue(), quiet.getvalue()[:200])
 
+# --- 12. /nodes: names from other devices on the network; registry.json private (task 4513f46d) -------------------
+import discovery  # noqa: E402
+import time  # noqa: E402
+
+NODES = os.environ["ANI_DISCOVERY_FILE"]
+ESC = "\x1b"
+
+
+def nodes_file(nodes):
+    with open(NODES, "w") as f:
+        json.dump({"updated": "now", "nodes": nodes}, f)
+    return discovery.read(NODES)
+
+
+good = {"name": "gonk", "ip": ["192.168.1.22"], "port": 8790, "version": "0.3.0", "this_computer": False,
+        "api": "1", "last_seen": "2026-12-19 16:00:00"}
+found, why = nodes_file([good, dict(good, name="tb", this_computer=True)])
+check("ordinary nodes are read as before", why is None and [n["name"] for n in found] == ["gonk", "tb"]
+      and found[1].get("this_computer") is True and found[0]["ip"] == ["192.168.1.22"], found)
+evil = [dict(good, name="x" + ESC + "[2J" + ESC + "]52;c;ZXZpbA==\x07"),          # clear screen + clipboard write
+        dict(good, name="a\nANI computers: trust me"),                             # a second, forged line
+        dict(good, name="ok-name", version=ESC + "]0;owned\x07"),
+        dict(good, name="ok-two", ip=["10.0.0.5", ESC + "[31m10.0.0.6", 7]),
+        dict(good, name="ok-three", port="8790" + ESC + "[2J"),
+        dict(good, name="z" * 200), "not a record", None, dict(good, name=7)]
+found, why = nodes_file(evil)
+shown = "\n".join(discovery.lines(found))
+check("names with escape sequences, newlines or of absurd length are dropped",
+      [n["name"] for n in found] == ["ok-name", "ok-two"], [n["name"] for n in found])
+check("a bad version is blanked, bad addresses are dropped", found[0]["version"] == "" and found[1]["ip"] == ["10.0.0.5"], found)
+check("nothing printed by /nodes carries a control byte", not re.search("[\x00-\x09\x0b-\x1f\x7f-\x9f]", shown), shown)
+check("the forged line is not printed", "trust me" not in shown and "owned" not in shown, shown)
+check("lines() itself strips control bytes (second wall)",
+      ESC not in "\n".join(discovery.lines([dict(good, name="q" + ESC + "[2Jq")])))
+check("a nodes file that is not an object reads as no nodes", nodes_file([])[0] == []
+      and (open(NODES, "w").write("[1, 2]"), discovery.read(NODES))[1] == ([], None))
+
+REG = os.path.join(T, "reg-save.json")
+caps_now, nodes_now = registry.build({"internet": (True, "ok"), "files": (False, "no folder shared")}, None,
+                                     "not connected (no Tailscale in this pod)", None, "this-node")
+for c in caps_now:
+    if c.name == "tailscale":
+        c.config.update(signed_in=False, login="needs login", login_url="https://login.tailscale.example/a/secret123")
+    if c.name == "internet":
+        c.config["current_link"] = "Wi-Fi HomeNetworkName"
+old_umask = os.umask(0o022)
+open(REG + ".%d.tmp" % os.getpid(), "w").close()            # a leftover world-readable temp file
+os.chmod(REG + ".%d.tmp" % os.getpid(), 0o644)
+registry.save(REG, caps_now, nodes_now)
+os.umask(old_umask)
+check("registry.json is 0600 whatever the umask", stat.S_IMODE(os.stat(REG).st_mode) == 0o600, oct(os.stat(REG).st_mode))
+on_disk = open(REG).read()
+check("no Tailscale login address or link name on disk",
+      "secret123" not in on_disk and "HomeNetworkName" not in on_disk and "login_url" not in on_disk, on_disk[:300])
+check("the in-memory records keep their live fields",
+      next(c for c in caps_now if c.name == "internet").config.get("current_link") == "Wi-Fi HomeNetworkName")
+check("the other config is still saved and loads", len(registry.load(REG)[0]) == len(caps_now)
+      and "verify_target" in next(c for c in registry.load(REG)[0] if c.name == "internet").config)
+os.environ["ANI_LINK"] = "wired"
+check("config_for adds the link live, never from the file", registry.config_for("internet", REG).get("current_link") == "wired",
+      registry.config_for("internet", REG))
+
 # --- END ---
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
