@@ -24,6 +24,7 @@ import discovery
 import events
 import pairing
 import memory
+import safetext
 import situation
 
 MODEL = os.environ.get("ANI_MODEL_URL", "http://127.0.0.1:8080")
@@ -113,7 +114,7 @@ def ask(messages, show=True, limit=350, one_line_only=False):
             except (ValueError, KeyError, IndexError):
                 continue
             if piece:
-                piece = held + piece
+                piece = held + safetext.clean(piece)   # no terminal control bytes on the console or in memory
                 text = piece.rstrip()
                 held = piece[len(text):]
                 if not said:
@@ -682,12 +683,12 @@ def chat(gov):
             continue
         word = identity.given_word(line)
         if word:                                # "I'll call you Sol": the person's own turn, never model output
-            answer = gov.give_name(word)
+            answer = safetext.clean(gov.give_name(word))
             print("\n" + answer)
             history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
             continue                            # not saved as a fact about the person
         if identity.ASK.match(line):
-            answer = "My name is %s." % gov.ani_name()
+            answer = safetext.clean("My name is %s." % gov.ani_name())
             print("\n" + answer)
             history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
             continue
@@ -695,7 +696,7 @@ def chat(gov):
         if reply is None and lang == "en" and p in ("who are you", "what are you"):
             reply = INTRO if gov.ani_name() == "ANI" else INTRO.replace("I am ANI,", "I am %s, an ANI," % gov.ani_name())
         if reply is not None:
-            answer = reply
+            answer = safetext.clean(reply)
             print("\n" + answer)
             capture.row([{"role": "user", "content": line}], "", None, None, answer, True, situation.NODE)
         else:

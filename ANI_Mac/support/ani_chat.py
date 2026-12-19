@@ -25,6 +25,11 @@ import sys
 import time
 import urllib.request
 
+# Model text goes to a real terminal: drop escape sequences (clear screen, clipboard, title) and control bytes.
+_ESC = re.compile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[PX^_][^\x1b]*\x1b\\\\"
+                  "|(?:\x1b\\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]")
+_CTRL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
 MEM = os.environ.get("ANI_MEMORY_DIR", "/memory")
 KEY = os.environ.get("ANI_KEY_FILE", "/run/secrets/ani-memory-key")
 AGE = os.environ.get("ANI_AGE", "/models/bin/age")
@@ -280,6 +285,7 @@ def ask(messages, show=True, limit=350, one_line_only=False):
                 held = piece[len(text):]
                 if not said:
                     text = text.lstrip()
+                text = _CTRL.sub("", _ESC.sub("", text))   # no terminal control bytes from the model
                 if text:
                     said.append(text)
                     if show:

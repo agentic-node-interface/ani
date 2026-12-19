@@ -17,6 +17,8 @@ import os
 import re
 import subprocess
 
+import safetext
+
 MEM = os.environ.get("ANI_MEMORY_DIR", "/memory")
 KEY = os.environ.get("ANI_KEY_FILE", "/run/secrets/ani-memory-key")
 AGE = os.environ.get("ANI_AGE", "/usr/bin/age")
@@ -62,12 +64,14 @@ def parse(line):
 def fact_text(line):
     """One fact as /memory shows it: "Your name is Sam (learned 13 Dec 2026)"."""
     ts, kind, text = parse(line)
+    text = safetext.clean(text)
     return "%s (learned %s)" % ("Your name is " + text if kind == "name" else text, local(ts, "%d %b %Y"))
 
 
 def chat_text(line):
     """One line of a day's chat as /memory DAY shows it, in local time: "13 Dec 2026 10:00  You: hello"."""
     ts, who, text = parse(line)
+    text = safetext.clean(text)
     return "%s  %s: %s" % (local(ts), "You" if who == "YOU" else "ANI", text)
 
 
@@ -378,6 +382,7 @@ class Memory:
     def shown(line):
         """A fact as /memory shows it, without the date: "Your name is Robin", "I like pizza"."""
         ts, kind, text = parse(line)
+        text = safetext.clean(text)
         return "Your name is " + text if kind == "name" else text
 
     def matching_facts(self, words):
