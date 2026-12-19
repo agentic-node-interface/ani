@@ -566,8 +566,8 @@ def heading(first):
         print("  ANI is a chatbot running on your computer. What it can do depends on what you allow it to do.")
         print("  It remembers your chats, kept encrypted on this computer.")
         print("  Type a question and press Enter. Type /nodes to see other ANI computers here,\n"
-              "  /pair to connect a program to ANI, /forget and a few words to remove something ANI remembers,\n"
-              "  /exit to quit.\n")
+              "  /forget and a few words to remove something ANI remembers, /exit to quit.\n"
+              "  To connect a program (such as a phone) to ANI, run ani-pair in a terminal on this computer.\n")
     print("  Starting, one moment...", flush=True)
 
 
