@@ -255,20 +255,30 @@ def users(path=None):
     where it is. More users get their own memory folder; memories are never mixed. Unknown keys in a record are
     ignored, so a newer users.json still reads."""
     fields = {f.name for f in dataclasses.fields(User)}
+    name = os.environ.get("ANI_USER_NAME", "")
     try:
         with open(path or users_file(), encoding="utf-8") as f:
             raw = json.load(f)
-    except (OSError, ValueError):
-        raw = None
+    except FileNotFoundError:
+        return [User(OWNER, name)]              # first run, no file yet: the owner with every ready tool, as before
+    except (OSError, ValueError) as e:
+        raw = e
+    # A file that is THERE but gives no person (unreadable, not JSON, not a list, empty, or every record bad) fails
+    # closed: the owner with NO tools, never the dataclass default "*" (task 71a9a81e). An owner who had narrowed
+    # their own list must not get everything back because the file broke. ani-users repairs the file.
+    if not isinstance(raw, list) or not raw:
+        sys.stderr.write("users.json is there but cannot be used (%s): no tools until it is repaired\n"
+                         % (type(raw).__name__ if isinstance(raw, Exception) else "no people in it"))
+        return [User(OWNER, name, tools=[])]
     # One record that cannot be read is skipped on its own (and said on stderr); it never drops the whole file
     # back to the default owner with every tool, which would widen an owner who had narrowed their own list.
     found = []
-    for r in raw if isinstance(raw, list) else []:
+    for r in raw:
         try:
             found.append(_record(r, fields))
         except (TypeError, ValueError, AttributeError) as e:
             sys.stderr.write("users.json: skipped a record that cannot be read (%s)\n" % e)
-    return found or [User(OWNER, os.environ.get("ANI_USER_NAME", ""))]   # v1: no authentication, the user is just named
+    return found or [User(OWNER, name, tools=[])]   # every record bad: closed too. v1: no authentication
 
 
 def _record(raw, fields):

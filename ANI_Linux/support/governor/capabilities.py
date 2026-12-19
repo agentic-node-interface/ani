@@ -35,12 +35,20 @@ def load_manifest(path=MANIFEST):
 def settings():
     """The person's own settings, from ANI_PERMISSIONS such as "internet=off files=on". run_pod.sh fills it from
     the settings file that the ani-permissions program (permissions.sh, outside the pod) writes; ANI never changes
-    it. Unknown names and values are ignored."""
-    out = {}
+    it. Unknown names are ignored. A known name with any value but exactly "on" or "off" (internet=OFF, internet=,
+    a bare "internet") reads as off, never as the manifest default: a revoke that is spelled wrong must not turn
+    into a grant (task 71a9a81e). A name given twice with one bad value stays off."""
+    out, bad = {}, set()
     for part in os.environ.get("ANI_PERMISSIONS", "").replace(",", " ").split():
         name, _, value = part.partition("=")
-        if name in NAMES and value in ("on", "off"):
+        if name not in NAMES:
+            continue
+        if value in ("on", "off"):
             out[name] = value
+        else:
+            bad.add(name)
+    for name in bad:
+        out[name] = "off"
     return out
 
 
