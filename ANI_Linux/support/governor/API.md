@@ -9,6 +9,9 @@ The communications channel for reaching your own ANI from your own devices. Plai
   so the pairing code and token cross the home network unencrypted. Over the internet (tailnet): a later version.
 - Every call except `GET /v1/version` and `POST /v1/pair` needs a paired program's token
   (`Authorization: Bearer <token>`), otherwise `401`. How to pair: PAIRING.md.
+- A token whose person was removed (`ani-users remove`), or removed and added again under the same name, gets `403`
+  on every call: pair the program again.
+- `POST /v1/pair` answers `429` after 10 tries in a minute.
 - `ANI_API_LAN=1` keeps every call token-guarded.
 
 ## Endpoints
@@ -17,8 +20,8 @@ The communications channel for reaching your own ANI from your own devices. Plai
 |---|---|---|
 | GET | `/v1/version` | `{"api": "1", "ani": "<version>", "node": "<computer>"}` (no token needed) |
 | POST | `/v1/pair` | body `{"code": "123456", "client": "<name>"}`, returns `{"token", "client", "node"}` (no token needed, see PAIRING.md) |
-| GET | `/v1/tools` | `{"tools": [{"name", "state", "meaning"}, ...]}`: the tool index |
-| GET | `/v1/tools/<name>` | the full record of one tool, including its `config` |
+| GET | `/v1/tools` | `{"tools": [{"name", "state", "meaning"}, ...]}`: the tools in the paired person's own list |
+| GET | `/v1/tools/<name>` | `{"name", "kind", "state", "meaning"}` for a tool in the paired person's list (403 otherwise). Never its `config` or `reason`: those hold the Tailscale login address, shared folder names and the host's link name |
 | GET | `/v1/nodes` | needs the `nodes` tool for the paired person (403 otherwise); `{"nodes": [{"name", "tailnet_name", "has_ani_pod", "reachable", "last_seen"}, ...], "local": [{"name", "ip", "port", "version", "api", "this_computer", "last_seen"}, ...], "local_note"}`: `local` = ANIs found on the home network (DISCOVERY.md) |
 | GET | `/v1/tailscale` | needs the `tailscale` tool (403 otherwise); parked (Tailscale is off in v1): `{"present", "signed_in", "state", "login_url", "message", "ani_nodes"}` |
 | POST | `/v1/tailscale/link` | needs the `tailscale` tool (403 otherwise); parked: the same keyless link step as the model's `tailscale` tool; returns the login link or "Already linked" |
@@ -27,7 +30,9 @@ The communications channel for reaching your own ANI from your own devices. Plai
 Tool states: 1 not there, 2 there but off, 3 on but not working now, 4 ready (tested just now), 5 ready and used before.
 
 Questions go through the same checks and tools as the chat window. In version 1 the API reads ANI's memory but does
-not add to it.
+not add to it. It reads the memory as it is now: a fact removed with `/forget` in the chat is gone from the API's
+answers at the next question. With the internet turned off (`ani-permissions revoke internet`), web search is
+refused over the API as it is in the chat. Warning signs seen over the API are counted by `ani-events` too.
 
 ## Opening the console
 
@@ -44,7 +49,7 @@ Installer hook for linking: TODO, later.
 ## Example
 
 ```
-# once: type /pair in the ANI console, then
+# once: run ani-pair on this computer (it shows the code), then
 TOKEN=$(curl -s -X POST http://127.0.0.1:8790/v1/pair -d '{"code": "123456", "client": "my script"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8790/v1/tools
 curl -s -H "Authorization: Bearer $TOKEN" -X POST http://127.0.0.1:8790/v1/ask -H 'Content-Type: application/json' -d '{"text": "What is the date today?"}'

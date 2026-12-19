@@ -25,6 +25,10 @@ B=$(dirname "$0")
 [ "$(basename "$0")" != ani-chat ] || [ -e "$B/ani-memory" ] || [ ! -f "$GOVDIR/memory.sh" ] || [ ! -w "$B" ] ||
   { printf '#!/bin/sh\nMEMORY='"'%s'"' KEYNAME='"'%s'"' exec sh "%s/memory.sh" "$@"\n' "${MEMORY:-ani-memory}" \
       "${KEYNAME:-ani-memory-key}" "$GOVDIR" > "$B/ani-memory" && chmod +x "$B/ani-memory"; }
+# ani-pair (pairing codes made outside the chat; the only way to an owner code) came later still: the same.
+[ "$(basename "$0")" != ani-chat ] || [ -e "$B/ani-pair" ] || [ ! -f "$GOVDIR/pair.sh" ] || [ ! -w "$B" ] ||
+  { printf '#!/bin/sh\nMEMORY='"'%s'"' GOV_IMAGE='"'%s'"' exec sh "%s/pair.sh" "$@"\n' "${MEMORY:-ani-memory}" \
+      "${GOV_IMAGE:-localhost/ani-governor:latest}" "$GOVDIR" > "$B/ani-pair" && chmod +x "$B/ani-pair"; }
 export IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR
 [ -n "${GOV_IMAGE:-}" ] && export GOV_IMAGE
 if [ -z "${ANI_UPGRADED:-}" ] && [ -f "$GOVDIR/upgrade.sh" ]; then

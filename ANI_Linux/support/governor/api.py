@@ -5,7 +5,8 @@ Plain HTTP and JSON. Documented in API.md. Standard library only.
 Runs as its own container in the ANI pod (same image as the governor). It listens on port 8790 inside the pod; the
 launcher publishes that port on this computer's loopback only (127.0.0.1), and the pod's Tailscale container can
 serve it to the person's own tailnet once they turn that on. Memory is mounted read-only here: in version 1 the
-API answers questions but does not add to the memory (the chat window is the one writer).
+API answers questions but does not add to the memory (the chat window is the one writer). Its events and its log
+go to a small folder of its own (ANI_EVENTS_FILE, ANI_LOG; run_pod.sh), which ani-events reads too.
 
 Every token belongs to one person (pairing.py, plan item 8): a question asked with it is answered from that person's
 memory folder and checked against that person's tools list. The person comes only from the token, never from the
@@ -25,6 +26,7 @@ import pairing  # noqa: E402
 import registry  # noqa: E402
 import situation  # noqa: E402
 import identity  # noqa: E402
+import memory  # noqa: E402
 
 API_VERSION = "1"
 OPEN = {("GET", "/"), ("GET", "/v1/version"), ("POST", "/v1/pair")}   # everything else needs a paired client's token
@@ -52,9 +54,50 @@ class _Gov:
             return cls.govs[uid]
 
     @classmethod
+    def fresh(cls, uid):
+        """The person's governor with their memory as it is on disk NOW. The API never writes memory, so a snapshot
+        taken when the API started kept giving the model a fact the person had since removed with /forget at the
+        console (task 1b7d38bb). The memory files' names, sizes and times are compared before every question and
+        the memory is opened again when anything differs; so is the person's record, if their folder changed."""
+        gov = cls.get(uid)
+        if not hasattr(gov, "mem") or not hasattr(gov, "user"):     # a stand-in governor in tests
+            return gov
+        person = registry.user(gov.user.id) or gov.user
+        folder = memory.folder(person)
+        sig = _signature(folder)
+        with cls.lock:
+            if getattr(gov, "_mem_sig", None) != sig or gov.mem.dir != folder:
+                gov.user, gov.mem, gov._mem_sig = person, memory.Memory(folder), sig
+        return gov
+
+    @classmethod
     def forget(cls, uid):
         with cls.lock:
             cls.govs.pop(uid, None)
+
+
+def _signature(folder):
+    try:
+        return tuple(sorted((e.name, e.stat().st_size, e.stat().st_mtime_ns) for e in os.scandir(folder)
+                            if e.name.endswith(".age")))
+    except OSError:
+        return ()
+
+
+def visible(uid):
+    """The tool names the token's person may see at all: those in their users.json tools list ("*" = every tool).
+    A removed person sees none. What a tool may DO still goes through person_may at the time it is used."""
+    person = registry.user(uid) if uid else None
+    if person is None:
+        return lambda name: False
+    return lambda name: "*" in person.tools or name in person.tools
+
+
+def public(c):
+    """One tool record as the API gives it. Never `config` or `reason`: they carry the Tailscale login address,
+    the names of the shared folders and the host's link name, and a paired program has no need of them (task
+    575b7a96). The model still reads a tool's config through the governor's own config tool, inside the pod."""
+    return {"name": c.name, "kind": c.kind, "state": c.state, "meaning": c.meaning}
 
 
 # Request fields a client might use to say who it is. All are ignored as identity: the person is the one the
@@ -96,7 +139,7 @@ def tailscale_now():
 def ask(text, uid=None):
     """One question from the person `uid` (bound to the token) through the same gate and tools as the chat window.
     Returns (answer, tool used or None)."""
-    gov = _Gov.get(uid)
+    gov = _Gov.fresh(uid)
     # ANI's own name, as in the chat window: asked -> the record's name, fixed, never the model. Naming ANI happens
     # only in the chat window (the person's typed turn, the one writer; memory is read-only here).
     if identity.ASK.match(text or ""):
@@ -120,6 +163,7 @@ def ask(text, uid=None):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "ANI/" + API_VERSION
+    timeout = 30        # seconds a client may sit on an open connection without sending; then it is closed
 
     def send(self, code, obj):
         body = json.dumps(obj, ensure_ascii=False).encode()
@@ -138,11 +182,23 @@ class Handler(BaseHTTPRequestHandler):
         self.user_id = None
         if (method, self.path) in OPEN:
             return True
-        client, self.user_id = pairing.binding(self.headers.get("Authorization"))
-        if client:
-            return True
-        self.send(401, {"error": "not paired: type /pair in the ANI console, then POST /v1/pair with the code"})
-        return False
+        header = self.headers.get("Authorization")
+        client, self.user_id = pairing.binding(header)
+        if not client:
+            self.send(401, {"error": "not paired: get a code (ani-pair on this computer for the owner, /pair NAME "
+                                     "in the ANI console for someone else), then POST /v1/pair with it"})
+            return False
+        # Every route, not only /v1/ask: the person the token was paired for must still be here, and be the SAME
+        # record. Removed with ani-users remove -> refused. Removed and a new person added under the same name ->
+        # refused too: the token carries the first person's `created` stamp (tasks 575b7a96, 1b7d38bb).
+        person = registry.user(self.user_id)
+        if person is None or pairing.generation(header) != (person.created or ""):
+            _Gov.forget(self.user_id)
+            self.user_id = None
+            self.send(403, {"error": "the person this program was paired for is no longer on this ANI: "
+                                     "pair it again"})
+            return False
+        return True
 
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -169,16 +225,20 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/v1/version":
                 return self.send(200, {"api": API_VERSION, "ani": _Gov.get().manifest.get("version"),
                                        "node": situation.NODE})
-            if self.path == "/v1/tools":
+            if self.path == "/v1/tools":           # only the tools in this person's own list
                 caps, _ = tools_now()
+                mine = visible(self.user_id)
                 return self.send(200, {"tools": [{"name": c.name, "state": c.state, "meaning": c.meaning}
-                                                 for c in caps]})
+                                                 for c in caps if mine(c.name)]})
             if self.path.startswith("/v1/tools/"):
                 name = self.path[len("/v1/tools/"):]
                 caps, _ = tools_now()
                 for c in caps:
                     if c.name == name:
-                        return self.send(200, registry.dataclasses.asdict(c))
+                        if not visible(self.user_id)(name):
+                            governor.events.record("iam_refused", person=self.user_id, tool=name)
+                            return refuse(self, name, "not in this person's tools")
+                        return self.send(200, public(c))
                 return self.send(404, {"error": "no such tool"})
             if self.path in ("/v1/nodes", "/v1/tailscale"):
                 tool = "nodes" if self.path == "/v1/nodes" else "tailscale"
@@ -203,8 +263,10 @@ class Handler(BaseHTTPRequestHandler):
                 token, why = pairing.pair(b.get("code"), b.get("client"))
             except (ValueError, AttributeError):
                 return self.send(400, {"error": "body must be JSON: {\"code\": \"123456\", \"client\": \"name\"}"})
+            except OSError as exc:              # the pairing folder could not be read or written: say so, as JSON
+                return self.send(500, {"error": type(exc).__name__})
             if token is None:
-                return self.send(403, {"error": why})
+                return self.send(429 if why == pairing.BUSY else 403, {"error": why})
             return self.send(200, {"token": token, "client": b.get("client").strip(), "node": situation.NODE})
         if not self.authorized("POST"):
             return
@@ -227,11 +289,7 @@ class Handler(BaseHTTPRequestHandler):
             text = str(b.get("text", "")).strip()
             if not text:
                 return self.send(400, {"error": "missing text"})
-            if registry.user(self.user_id) is None:     # removed with ani-users remove since pairing
-                _Gov.forget(self.user_id)
-                return self.send(403, {"error": "the person this program was paired for is no longer on this ANI: "
-                                                "pair it again"})
-            answer, tool = ask(text, self.user_id)
+            answer, tool = ask(text, self.user_id)      # authorized() has checked the person is still here
             return self.send(200, {"answer": answer, "tool": tool})
         except (ValueError, AttributeError):
             return self.send(400, {"error": "body must be a JSON object up to %d bytes" % MAX_BODY})
@@ -240,6 +298,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    if not governor.events.writable():      # said at start, in podman logs: nothing over the API would be counted
+        sys.stderr.write("ANI API: the event log %s cannot be written; warning signs seen over the API will be "
+                         "lost\n" % governor.events.FILE)
+        sys.stderr.flush()
     governor.wait_for_model()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
 

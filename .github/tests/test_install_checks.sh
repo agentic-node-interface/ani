@@ -206,6 +206,9 @@ check "Install puts ani-permissions in place; upgrade carries it; uninstall remo
 users_installed() { sh "$HERE/governor/upgrade.sh" files | grep -qx users.sh && sh "$HERE/governor/upgrade.sh" files | grep -qx users_tool.py &&
   grep -q 'BIN/ani-users' "$HERE/install.sh" && grep -q 'local/bin/ani-users' "$HERE/uninstall.sh"; }
 check "Install puts ani-users in place (users.sh + users_tool.py in the image); uninstall removes it" users_installed
+pair_installed() { sh "$HERE/governor/upgrade.sh" files | grep -qx pair.sh && sh "$HERE/governor/upgrade.sh" files | grep -qx pair_tool.py &&
+  grep -q 'BIN/ani-pair' "$HERE/install.sh" && grep -q 'local/bin/ani-pair' "$HERE/uninstall.sh" && grep -q 'B/ani-pair' "$HERE/launch.sh"; }
+check "Install puts ani-pair in place (pair.sh + pair_tool.py in the image); an upgrade adds it; uninstall removes it" pair_installed
 # ONE file list (dio, 12-18: publish listed 10 files while the Containerfile COPYs 14 + tools/, so every in-place
 # upgrade's build failed). The list comes from the Containerfile; every COPY entry, every file run_pod.sh uses from its
 # own folder, and nothing else missing, is in it, in publish, and in what install.sh and the uninstaller use.

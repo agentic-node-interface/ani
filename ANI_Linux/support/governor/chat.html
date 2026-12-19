@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- ANI phone page: served by api.py at GET / (open, holds no secrets). Pair once with the 6-digit code from /pair;
+<!-- ANI phone page: served by api.py at GET / (open, holds no secrets). Pair once with the 6-digit code from ani-pair;
      the token stays in this browser's localStorage and goes only to this same ANI as "Authorization: Bearer". -->
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -19,7 +19,7 @@
 <header>ANI <small id="node"></small></header>
 <div id="log"></div>
 <form id="pair" hidden>
- <input id="code" inputmode="numeric" maxlength="6" placeholder="6-digit code from /pair" autocomplete="off">
+ <input id="code" inputmode="numeric" maxlength="6" placeholder="6-digit code from ani-pair" autocomplete="off">
  <input id="client" maxlength="40" placeholder="name for this phone" value="phone">
  <button>Pair</button>
 </form>
@@ -51,7 +51,7 @@ $("ask").onsubmit = async e => { e.preventDefault();
   const wait = say("…", "ani"), t0 = Date.now();
   try {
     const [s, j] = await call("POST", "/v1/ask", {text});
-    if (s === 401) { localStorage.removeItem(KEY); wait.className = "m err"; wait.textContent = "Not paired any more. Get a new code with /pair."; show(); }
+    if (s === 401) { localStorage.removeItem(KEY); wait.className = "m err"; wait.textContent = "Not paired any more. Get a new code with ani-pair."; show(); }
     else if (s === 200) wait.textContent = j.answer + "  (" + Math.round((Date.now() - t0) / 1000) + " s)";
     else { wait.className = "m err"; wait.textContent = "Error: " + (j.error || s); }
   } catch (err) { wait.className = "m err"; wait.textContent = "Can't reach ANI: " + err; }

@@ -231,6 +231,8 @@ class User:
     tools: list = dataclasses.field(default_factory=lambda: ["*"])   # tools this person may use; "*" = all ready
     memory_dir: str = ""     # "" = the memory volume's root (the first user); later users: users/<id>
     type: str = "human"      # "human" or "machine" (same shape as ANI's own record, fleet identity_store)
+    created: str = ""        # set once by ani-users add; "" for the owner and for people added before stamps. A
+    #                          paired program's token names it, so a later person with the same id is someone else.
 
 
 OWNER = "owner"
@@ -304,6 +306,7 @@ def _record(raw, fields):
     if not isinstance(raw.get("id"), str) or not isinstance(raw.get("memory_dir", ""), str):
         raise ValueError("id and memory_dir must be strings")
     u = User(**{k: v for k, v in raw.items() if k in fields})
+    u.created = u.created if isinstance(u.created, str) else ""
     t = raw.get("tools")
     if isinstance(t, list):
         u.tools = [x for x in t if isinstance(x, str)]

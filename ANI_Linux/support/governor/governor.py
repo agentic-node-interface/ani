@@ -24,6 +24,7 @@ import discovery
 import events
 import pairing
 import memory
+import registry
 import safetext
 import situation
 
@@ -53,11 +54,21 @@ SYS = (
 
 def log(msg):
     """Governor log: version, capability results, gate decisions. Never what the person typed."""
+    global LOG_LOST
     try:
         with open(LOG, "a", encoding="utf-8") as f:
             f.write("%s %s\n" % (datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), msg))
-    except OSError:
-        pass
+    except OSError as e:
+        LOG_LOST += 1
+        if LOG_LOST == 1:           # said once (podman logs shows it): a log that is silently lost hid task 48853b78
+            try:
+                sys.stderr.write("ANI governor: cannot write its log %s (%s); log lines are being lost\n"
+                                 % (LOG, type(e).__name__))
+            except Exception:
+                pass
+
+
+LOG_LOST = 0
 
 
 # --- the model, over HTTP inside the pod --------------------------------------------------------------------------
@@ -221,6 +232,7 @@ class Governor:
         found = [u for u in registry.users() if want and want in (u.id.lower(), (u.name or "").lower())]
         if not found:
             log("user switch refused: no such user")          # the typed name is not logged, only that it failed
+            events.record("user_switch", refused=True)
             return "There is no one called %s here. The owner can add people with ani-users add." % name.strip()
         u = found[0]
         try:
@@ -229,23 +241,31 @@ class Governor:
             log("user switch refused: bad memory folder for %s" % u.id)
             return "I could not open %s's memory, so I am still talking with the same person." % (u.name or u.id)
         log("user switch %s -> %s" % (self.user.id, u.id))
+        events.record("user_switch", person=u.id)          # a record in the event log too, not only governor.log
         self.user, self.mem = u, mem
         return "Now talking with %s." % (u.name or u.id)
 
     def pair_person(self, name=""):
         """Whom a console /pair code is for (plan item 8): `/pair` = the person at the console, `/pair NAME` = NAME.
-        Only the owner may pair a program for someone else, so a guest at the console cannot mint an owner token.
-        Returns (person id, None) or (None, line to show)."""
+        Only the owner may pair a program for someone else. And NO ONE gets an owner code at the console: /user has
+        no proof in v1, so "/user owner" then "/pair" would hand anyone at the keyboard a lasting owner token (task
+        273efc3a). A program is paired as the owner with ani-pair, run on this computer outside the chat, like
+        ani-permissions. Returns (person id, None) or (None, line to show)."""
         import registry
         want = name.strip().lower()
         if not want:
-            return self.user.id, None
-        found = [u for u in registry.users() if want in (u.id.lower(), (u.name or "").lower())]
+            found = [self.user]
+        else:
+            found = [u for u in registry.users() if want in (u.id.lower(), (u.name or "").lower())]
         if not found:
             return None, "There is no one called %s here. The owner can add people with ani-users add." % name.strip()
-        if found[0].id != self.user.id and self.user.id != "owner":
+        if found[0].id != self.user.id and self.user.id != registry.OWNER:
             log("pair refused: %s asked to pair for someone else" % self.user.id)
             return None, "Only the owner can pair a program for someone else. Type /pair to pair one for yourself."
+        if found[0].id == registry.OWNER:
+            log("pair refused: owner pairing is a host command")
+            return None, ("To pair a program as the owner, open a terminal on this computer and run: ani-pair\n"
+                          "The code is shown there. Here, /pair NAME still pairs a program for someone else.")
         return found[0].id, None
 
     def system(self, lang):
@@ -621,20 +641,22 @@ def chat(gov):
                 print("\n" + why)
                 continue
             try:
-                code = pairing.new_code(user_id=uid)
+                who = registry.user(uid)
+                code = pairing.new_code(user_id=uid, generation=who.created if who else "")
                 print("\nPairing code: %s\nType it into the program you want to connect. It works once, for 5 minutes."
                       "\nThat program will talk to ANI as %s." % (" ".join((code[:3], code[3:])), uid))
             except OSError:
                 print("\nPairing is not available in this ANI.")
             continue
-        if p == "paired" and line.startswith("/"):
-            cl = pairing.clients()
+        if p == "paired" and line.startswith("/"):    # the owner sees every program; anyone else only their own
+            cl = pairing.clients(None if gov.user.id == registry.OWNER else gov.user.id)
             print("\n" + ("\n".join(["Paired programs:"] + ["  %s  (as %s, since %s)" % (c["name"], c["user_id"], c["paired"]) for c in cl])
                           if cl else "No programs are paired with this ANI."))
             continue
         if p.startswith("unpair") and line.startswith("/"):
             name = line[7:].strip()
-            print("\n" + ("%s can no longer use this ANI." % name if name and pairing.unpair(name)
+            mine = None if gov.user.id == registry.OWNER else gov.user.id     # not the owner: only your own
+            print("\n" + ("%s can no longer use this ANI." % name if name and pairing.unpair(name, mine)
                           else "No paired program is called that. Type /paired to see them."))
             continue
         if p == "nodes" and line.startswith("/"):

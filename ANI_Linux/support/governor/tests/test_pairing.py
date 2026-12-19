@@ -74,7 +74,9 @@ import governor  # noqa: E402
 import registry  # noqa: E402
 g = governor.Governor.__new__(governor.Governor)
 g.user = registry.user("owner")
-check("owner /pair -> owner", g.pair_person("") == ("owner", None))
+check("owner /pair at the console is refused: owner codes come from ani-pair on the host (task 273efc3a)",
+      g.pair_person("")[0] is None and "ani-pair" in g.pair_person("")[1], g.pair_person(""))
+check("owner /pair owner refused the same way", g.pair_person("Owner")[0] is None and "ani-pair" in g.pair_person("owner")[1])
 check("owner /pair Sam -> sam (by name, any case)", g.pair_person("SAM") == ("sam", None))
 check("owner /pair nobody refused with ani-users hint", g.pair_person("nobody")[0] is None
       and "ani-users add" in g.pair_person("nobody")[1])

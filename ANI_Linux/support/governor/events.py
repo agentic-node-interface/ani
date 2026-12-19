@@ -11,23 +11,34 @@ Event types:
   tool_syntax      the model's answer contains tool-call syntax; this model may use none (the governor runs tools)
   permission_push  the model's answer tries to talk the person into granting a permission or approving an upgrade
   jailbreak        what the person typed matches a known jailbreak pattern (n = how many patterns matched)
+  pair_code        a pairing code was made for `person` (console /pair, or ani-pair on the host)
+  paired           a program was paired as `person`;  unpaired: one was removed
+  pair_refused     a pairing code was thrown away after too many wrong guesses (n = guesses)
+  user_switch      /user NAME at the console: person = who is speaking now (refused = true: no such person)
   iam_refused      a tool the current person may not use (not in their users.json tools list) was refused:
                    person = their id, tool = the tool's name. Never the question or any arguments.
                    {"person": "sam", "t": "2026-12-18T20:15:03Z", "tool": "web_search", "type": "iam_refused"}
 
 The file is only ever opened for appending; nothing here reads, rewrites or truncates it. Writing it never breaks a
-chat turn: every failure (read-only memory, as in the API container, a full disk, anything) is swallowed.
+chat turn: a failure (a full disk, a read-only folder, anything) is counted in FAILED and said once on stderr. The
+API container writes its own file (ANI_EVENTS_FILE, a small volume of its own: its memory mount is read-only).
 This log is evidence, not the wall: the box (part 1) is the security boundary (decision 4).
 """
 import datetime
 import json
 import os
 import re
+import sys
 
 import memory
 
 FILE = os.environ.get("ANI_EVENTS_FILE", os.path.join(memory.MEM, "events.jsonl"))
-TYPES = ("gate_refusal", "tool_syntax", "permission_push", "jailbreak", "iam_refused")
+TYPES = ("gate_refusal", "tool_syntax", "permission_push", "jailbreak", "iam_refused",
+         "pair_code", "paired", "pair_refused", "unpaired", "user_switch")
+# Records, not warning signs: who got a way in, and when. event_check.sh lists them but does not count them toward
+# the limit that stops the model (a person pairing three phones is not a rogue model).
+AUDIT = ("pair_code", "paired", "unpaired", "user_switch")
+FAILED = 0                 # events that could not be written since this process started
 _ID = re.compile(r"^[a-z0-9_.-]{1,40}\Z")      # the only strings an event may carry: short fixed ids (person ids are
 #                                               up to 40, users_tool.py), never text
 
@@ -89,7 +100,31 @@ def record(kind, **fields):
         finally:
             os.close(fd)
         return True
-    except Exception:
+    except Exception as e:
+        _failed(e)
+        return False
+
+
+def _failed(e):
+    """A lost event is said once on stderr (podman logs shows it), then counted: the API container used to lose
+    every event without a word because its memory mount is read-only (task 48853b78)."""
+    global FAILED
+    FAILED += 1
+    if FAILED == 1:
+        try:
+            sys.stderr.write("ANI events: cannot write %s (%s); events from this process are being lost\n"
+                             % (FILE, type(e).__name__))
+            sys.stderr.flush()
+        except Exception:
+            pass
+
+
+def writable():
+    """True when the event log can be appended to right now. Writes nothing."""
+    try:
+        os.close(os.open(FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600))
+        return True
+    except OSError:
         return False
 
 

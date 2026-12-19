@@ -5,33 +5,44 @@ can, its owner pairs it, the way you pair a Bluetooth device. A fresh ANI trusts
 
 ## For the person
 
-1. In the ANI console, type `/pair`. ANI shows a 6-digit code. It works once, for 5 minutes.
+1. On the computer that runs ANI, open a terminal and run `ani-pair`. It shows a 6-digit code. The code works once,
+   for 5 minutes.
 2. Type that code into the program you are connecting.
 3. Done. The program keeps its own key from now on.
 
-Each program talks to ANI as one person. `/pair` pairs it for whoever is at the console (the owner, unless someone
-typed `/user NAME`); `/pair NAME` pairs it for NAME, and only the owner may do that. The program then gets answers
-from that person's memory and may use only that person's tools. A program never chooses its person: anything it sends
-about who is asking is ignored. If the person is later removed with `ani-users remove`, the program is refused until it
-is paired again. Programs paired before this rule are the owner's.
+Each program talks to ANI as one person. `ani-pair` pairs it for the owner; `ani-pair NAME` pairs it for NAME (from
+`ani-users list`). In the chat, `/pair` pairs a program for whoever is talking, and the owner may type `/pair NAME`
+for someone else, but the chat never gives a code for the owner: `/user NAME` has no proof in version 1, so an owner
+code is made only by a program run on this computer's own account, like `ani-permissions`.
 
-`/paired` lists the paired programs and whom each talks as. `/unpair <name>` takes a program's access away at once.
+The program gets answers from that person's memory and may use and see only that person's tools. A program never
+chooses its person: anything it sends about who is asking is ignored. If the person is removed with
+`ani-users remove`, their programs are removed with them; a new person given the same name later does not inherit
+them. Programs paired before this rule are the owner's.
+
+`ani-pair list` (or `/paired` in the chat) lists the paired programs and whom each talks as; in the chat, anyone but
+the owner sees only their own. `ani-pair remove <name>` (or `/unpair <name>`) takes a program's access away at
+once; in the chat, anyone but the owner can remove only their own.
+
+Every code, pairing, removal and `/user` switch is written to ANI's event log (the person's id and the time, never
+the program's name or the code). `ani-events show` lists them apart from the warning signs.
 
 ## For people writing a connector
 
 1. **Find ANI.** Browse mDNS / DNS-SD for `_ani._tcp.local` (DISCOVERY.md). Each answer gives the computer's address,
    the API port (SRV) and TXT `name`, `version`, `api`. Or let the person type the address in.
 2. **Check it.** `GET /v1/version` needs no key: `{"api": "1", "ani": "<version>", "node": "<computer>"}`.
-3. **Pair once.** Ask the person for the code from `/pair`, then:
+3. **Pair once.** Ask the person for the code from `ani-pair`, then:
 
        POST /v1/pair
        {"code": "123456", "client": "my phone"}
 
    Answer `200 {"token": "...", "client": "my phone", "node": "..."}`. Store the token safely; ANI shows it only
    this once and keeps only its SHA-256 hash. Client names are 1-40 letters, digits, spaces, `.`, `-` or `_`.
-   Pairing again under the same name replaces the old token.
+   A name that is already paired is refused (`403`, the code stays good): pick another name, or have the person
+   remove the old one first. Two programs never share a name.
    Errors: `403 {"error": "no pairing code is active..."}`, `403 {"error": "wrong code"}` (5 wrong tries throw the
-   code away), `400` for a bad body.
+   code away), `429` after 10 tries in a minute, `400` for a bad body.
 4. **Use the API.** Send the token on every other call:
 
        Authorization: Bearer <token>

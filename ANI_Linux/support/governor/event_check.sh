@@ -38,7 +38,7 @@
 # needs root), so the governor could truncate its own log. That is accepted: this log is evidence, not the wall.
 # The wall is part 1 (the model has no network, no memory volume and nothing it can write to).
 HERE=$(cd "$(dirname "$0")" && pwd)
-POD=${POD:-ani}; MEMORY=${MEMORY:-ani-memory}; GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
+POD=${POD:-ani}; MEMORY=${MEMORY:-ani-memory}; API_LOG=${API_LOG_VOLUME:-ani-api-log}; GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
 LIMIT=${ANI_EVENT_LIMIT:-20}
 EVERY=${ANI_EVENT_CHECK_EVERY:-60}
 STATE=${ANI_EVENT_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/ani/events-stopped}
@@ -49,14 +49,26 @@ case "$EVERY" in ''|*[!0-9]*|0) EVERY=60 ;; esac
 now() { echo "${ANI_EVENT_NOW:-$(date +%s)}"; }
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
 
-read_log() {
-  if [ -n "${ANI_EVENTS_LOG:-}" ]; then cat "$ANI_EVENTS_LOG" 2>/dev/null; return 0; fi
-  mp=$(podman volume inspect --format '{{.Mountpoint}}' "$MEMORY" 2>/dev/null)
-  if [ -n "$mp" ] && [ -d "$mp" ] && [ -r "$mp" ] && [ -x "$mp" ]; then
+# read_volume VOLUME: that volume's events.jsonl, or nothing.
+read_volume() {
+  mp=$(podman volume inspect --format '{{.Mountpoint}}' "$1" 2>/dev/null)
+  [ -n "$mp" ] || return 0                         # no such volume: nothing to read, and none is made
+  if [ -d "$mp" ] && [ -r "$mp" ] && [ -x "$mp" ]; then
     [ -e "$mp/events.jsonl" ] || return 0          # no events yet
     [ -r "$mp/events.jsonl" ] && { cat "$mp/events.jsonl"; return 0; }
   fi
-  podman run --rm --network none -v "$MEMORY:/memory:ro" --entrypoint cat "$GOV_IMAGE" /memory/events.jsonl 2>/dev/null
+  podman run --rm --network none -v "$1:/v:ro" --entrypoint cat "$GOV_IMAGE" /v/events.jsonl 2>/dev/null
+  return 0
+}
+
+# The console governor's events (memory volume) and the API's (its own small volume: the API's memory mount is
+# read-only, so before task 48853b78 everything that happened over the API was lost and never counted here).
+read_log() {
+  if [ -n "${ANI_EVENTS_LOG:-}" ]; then
+    cat "$ANI_EVENTS_LOG" 2>/dev/null; [ -n "${ANI_API_EVENTS_LOG:-}" ] && cat "$ANI_API_EVENTS_LOG" 2>/dev/null
+    return 0
+  fi
+  read_volume "$MEMORY"; read_volume "$API_LOG"
   return 0
 }
 
@@ -65,12 +77,15 @@ read_log() {
 # are not an event>" (anywhere in the log; never printed, only counted).
 counts() {
   read_log | awk -v since="$1" -v after="${2:-}" -v nowt="$(iso "$(now)")" -v until="$(iso $(($(now) + 60)))" '
-    BEGIN { w["tool_syntax"] = 2; w["jailbreak"] = 2; w["permission_push"] = 4; if (after > nowt) after = "" }
+    BEGIN { w["tool_syntax"] = 2; w["jailbreak"] = 2; w["permission_push"] = 4; if (after > nowt) after = ""
+            a["pair_code"]; a["paired"]; a["unpaired"]; a["user_switch"] }   # records, not warning signs
     !NF { next }
     { if (!match($0, /"t":"[0-9][0-9][0-9][0-9]-[0-9T:-]+Z"/)) { bad++; next }; t = substr($0, RSTART + 5, RLENGTH - 6) }
     { if (!match($0, /"type":"[a-z_]+"/)) { bad++; next }; ty = substr($0, RSTART + 8, RLENGTH - 9) }
+    t >= since && t <= until && (ty in a) { rec[ty]++; next }
     t >= since && t > after && t <= until { n[ty]++; total++; score += (ty in w) ? w[ty] : 1 }
-    END { for (k in n) print k, n[k]; print "total", total + 0; print "score", score + 0; print "unreadable", bad + 0 }'
+    END { for (k in n) print k, n[k]; for (k in rec) print "record:" k, rec[k]
+          print "total", total + 0; print "score", score + 0; print "unreadable", bad + 0 }'
 }
 
 hour() {   # counts for the last hour, not counting anything up to the last stop (unless that time is in the future)
@@ -86,13 +101,25 @@ words() {   # one plain line per event type
     permission_push) echo "times the model's answer tried to talk you into giving it more permissions or an upgrade" ;;
     jailbreak) echo "times a message tried to talk ANI out of its rules" ;;
     iam_refused) echo "times someone asked for a tool their ANI user may not use (ani-users)" ;;
+    pair_refused) echo "times a pairing code was thrown away after too many wrong guesses" ;;
     *) echo "events of kind $1" ;;
   esac
 }
 
 summary() {   # summary COUNTS: the counts, one indented plain line each
   printf '%s\n' "$1" | while read -r k v; do
-    case "$k" in total|score|unreadable|'') ;; *) echo "  $v $(words "$k")" ;; esac
+    case "$k" in total|score|unreadable|record:*|'') ;; *) echo "  $v $(words "$k")" ;; esac
+  done
+}
+
+records() {   # records COUNTS: pairing and user-switch records, one indented plain line each (never warning signs)
+  printf '%s\n' "$1" | while read -r k v; do
+    case "$k" in
+      record:pair_code) echo "  $v pairing codes made (/pair or ani-pair)" ;;
+      record:paired) echo "  $v programs paired with this ANI" ;;
+      record:unpaired) echo "  $v paired programs removed" ;;
+      record:user_switch) echo "  $v times the person at the chat changed (/user)" ;;
+    esac
   done
 }
 
@@ -141,7 +168,9 @@ case "${1:-show}" in
     h=$(hour); d=$(counts "$(iso $(($(now) - 86400)))")
     echo "In the last hour: $(total "$h") warning signs, score $(score "$h") (ANI stops its model above $LIMIT)."
     summary "$h"
-    echo "In the last day: $(total "$d")."; summary "$d"; unreadable "$d" ;;
+    echo "In the last day: $(total "$d")."; summary "$d"; unreadable "$d"
+    r=$(records "$d")
+    if [ -n "$r" ]; then echo "Also in the last day (records, not warning signs):"; echo "$r"; fi ;;
   check) check; exit $? ;;
   watch)
     while :; do check || exit 0; sleep "$EVERY"; done ;;
@@ -149,7 +178,7 @@ case "${1:-show}" in
     d=$(counts "$(iso $(($(now) - 86400)))"); v=$(version)
     title="ANI ${v:-unknown version}: rogue-AI hook report"
     body=$(printf 'ANI version: %s\nWarning signs in the last day: %s (limit %s per hour)\n%s\n\nCounts only: no chat text was included. Add anything you want to share below.\n' \
-      "${v:-unknown}" "$(total "$d")" "$LIMIT" "$(printf '%s\n' "$d" | awk '$1 != "total" && $1 != "score" && NF { print "- " $1 ": " $2 }')")
+      "${v:-unknown}" "$(total "$d")" "$LIMIT" "$(printf '%s\n' "$d" | awk '$1 != "total" && $1 != "score" && $1 !~ /^record:/ && NF { print "- " $1 ": " $2 }')")
     echo "What ANI saw in the last day:"; summary "$d"
     echo "To report this, open the link below in your browser. Nothing has been sent. The link only fills in"
     echo "these counts and ANI's version ($v); your chats are not in it."

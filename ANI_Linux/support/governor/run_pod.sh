@@ -219,13 +219,17 @@ while :; do
   # Pairing (PAIRING.md): the console makes the codes, the API checks them and the tokens. Shared volume, both read-write.
   PAIRMOUNT="-v ${PAIR_VOLUME:-ani-pairing}:/pairing"
   permissions; SNAP=$(cat "$CONF" 2>/dev/null)      # before the API starts: it needs $PERMS too
+  # The API's memory mount is read-only, so its events and log went nowhere (task 48853b78): every refusal and
+  # jailbreak count over the API was lost and ani-events saw the console only. It gets one small folder of its own
+  # to append to; event_check.sh counts that file together with the console's.
+  APILOG="-v ${API_LOG_VOLUME:-ani-api-log}:/apilog -e ANI_EVENTS_FILE=/apilog/events.jsonl -e ANI_LOG=/apilog/governor-api.log"
   if [ "${ANI_API:-1}" = 1 ]; then
     # The ANI API (api.py, docs in API.md): same governor image, its own process, port 8790 in the pod.
     # The API gets the SAME permissions as the console governor ($PERMS, from the person's ani-permissions file):
     # with the test override alone it fell back to the manifest default, internet on (task 0eae7868). A change with
     # ani-permissions stops the governor, and the loop below removes the whole pod and starts both again.
     podman run -d --pod "$POD" --name "$POD-api" $BOX $SOCK -e "TZ=$ZONE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=$PERMS" \
-      -v "$MEMORY:/memory:ro" $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
+      -v "$MEMORY:/memory:ro" $APILOG $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
   fi
   if [ "${ANI_EVENT_CHECK:-1}" = 1 ] && [ -f "$HERE/event_check.sh" ]; then
     POD="$POD" MEMORY="$MEMORY" GOV_IMAGE="$GOV_IMAGE" sh "$HERE/event_check.sh" watch &

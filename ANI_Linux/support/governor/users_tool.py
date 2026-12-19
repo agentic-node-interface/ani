@@ -19,11 +19,13 @@ Rules (plan review, sandcrawler 3 and threepio 3):
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
 
 import capabilities
 import memory
+import pairing
 import registry
 import situation
 
@@ -56,8 +58,9 @@ def save(people, path):
     tmp = path + ".new"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump([{"id": u.id, "type": u.type, "name": u.name, "tools": u.tools, "memory_dir": u.memory_dir,
-                    "preferences": u.preferences} for u in people], f, indent=1)
+        json.dump([dict({"id": u.id, "type": u.type, "name": u.name, "tools": u.tools, "memory_dir": u.memory_dir,
+                         "preferences": u.preferences}, **({"created": u.created} if u.created else {}))
+                   for u in people], f, indent=1)
         f.write("\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
@@ -94,7 +97,9 @@ def cmd_add(path, name, tools_arg=None):
         if off:
             return fail("%s needs the internet, which ANI may not use. Run ani-permissions allow internet first."
                         % ", ".join(off))
-    u = registry.User(uid, name.strip(), tools=tools)
+    # The stamp tells this person apart from anyone who had the same name before: a program paired for an earlier
+    # "sam" carries the earlier stamp and is refused (task 1b7d38bb).
+    u = registry.User(uid, name.strip(), tools=tools, created="%s-%s" % (registry.now(), secrets.token_hex(4)))
     try:
         folder = memory.folder(u)
     except ValueError:
@@ -124,6 +129,13 @@ def cmd_remove(path, name, choice=None, ask=input):
             choice = "keep"
     delete = choice.strip().lower() == "delete"
     save([p for p in people if p.id != u.id], path)
+    try:                    # every program paired as them stops working now, not at the next restart
+        gone = pairing.remove_person(u.id)
+    except OSError:
+        gone = None
+        print("Note: the programs paired as %s could not be removed here; they are refused anyway." % (u.name or u.id))
+    if gone:
+        print("%d paired program%s can no longer use ANI as %s." % (gone, "" if gone == 1 else "s", u.name or u.id))
     if delete and folder and os.path.isdir(folder):
         shutil.rmtree(folder)
         print("Removed %s and deleted their memory." % (u.name or u.id))

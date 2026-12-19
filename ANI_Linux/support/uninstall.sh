@@ -57,6 +57,9 @@ if command -v podman >/dev/null 2>&1; then
   done
   say "Removing ANI's memory of your chats, and the key that locked it"
   podman volume rm -f "$MEMORY" >/dev/null 2>&1 || true
+  # The paired programs (token hashes only) and the API's own event file go with the memory.
+  podman volume rm -f "${PAIR_VOLUME:-ani-pairing}" >/dev/null 2>&1 || true
+  podman volume rm -f "${API_LOG_VOLUME:-ani-api-log}" >/dev/null 2>&1 || true
   podman secret rm "$KEYNAME" >/dev/null 2>&1 || true   # where earlier versions kept the key
   say "Removing the container images"
   podman rmi "$IMAGE" >/dev/null 2>&1 || true
@@ -86,7 +89,7 @@ rmdir "${XDG_STATE_HOME:-$HOME/.local/state}/ani/signed-check" "$HOME/Library/Lo
 rm -f "$HOME/Library/Logs/ANI/install.log" "${XDG_STATE_HOME:-$HOME/.local/state}/ani/install.log" \
       "${XDG_STATE_HOME:-$HOME/.local/state}/ani/events-stopped"   # ani-events: time of the last stop
 rmdir "$HOME/Library/Logs/ANI" "${XDG_STATE_HOME:-$HOME/.local/state}/ani" 2>/dev/null
-rm -f "$HOME/.local/bin/ani-chat" "$HOME/.local/bin/ani-permissions" "$HOME/.local/bin/ani-users" "$HOME/.local/bin/ani-events" "$HOME/.local/bin/ani-memory" \
+rm -f "$HOME/.local/bin/ani-chat" "$HOME/.local/bin/ani-permissions" "$HOME/.local/bin/ani-users" "$HOME/.local/bin/ani-pair" "$HOME/.local/bin/ani-events" "$HOME/.local/bin/ani-memory" \
       "$HOME/.local/share/applications/ani-chat.desktop" \
       "$HOME/Desktop/ani-chat.desktop" \
       "$HOME/Desktop/ANI_Chat.command" \

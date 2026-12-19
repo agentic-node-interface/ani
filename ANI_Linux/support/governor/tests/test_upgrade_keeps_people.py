@@ -51,7 +51,7 @@ def tree():
     for d, _, files in os.walk(MEM):
         for n in files:
             p = os.path.join(d, n)
-            if n == "governor.log":
+            if n in ("governor.log", "events.jsonl"):   # the governor's own log and event records
                 continue
             with open(p, "rb") as f:
                 out[os.path.relpath(p, MEM)] = hashlib.sha256(f.read()).hexdigest()
