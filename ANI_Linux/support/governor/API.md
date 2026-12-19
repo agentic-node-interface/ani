@@ -19,9 +19,9 @@ The communications channel for reaching your own ANI from your own devices. Plai
 | POST | `/v1/pair` | body `{"code": "123456", "client": "<name>"}`, returns `{"token", "client", "node"}` (no token needed, see PAIRING.md) |
 | GET | `/v1/tools` | `{"tools": [{"name", "state", "meaning"}, ...]}`: the tool index |
 | GET | `/v1/tools/<name>` | the full record of one tool, including its `config` |
-| GET | `/v1/nodes` | `{"nodes": [{"name", "tailnet_name", "has_ani_pod", "reachable", "last_seen"}, ...], "local": [{"name", "ip", "port", "version", "api", "this_computer", "last_seen"}, ...], "local_note"}`: `local` = ANIs found on the home network (DISCOVERY.md) |
-| GET | `/v1/tailscale` | parked (Tailscale is off in v1): `{"present", "signed_in", "state", "login_url", "message", "ani_nodes"}` |
-| POST | `/v1/tailscale/link` | parked: the same keyless link step as the model's `tailscale` tool; returns the login link or "Already linked" |
+| GET | `/v1/nodes` | needs the `nodes` tool for the paired person (403 otherwise); `{"nodes": [{"name", "tailnet_name", "has_ani_pod", "reachable", "last_seen"}, ...], "local": [{"name", "ip", "port", "version", "api", "this_computer", "last_seen"}, ...], "local_note"}`: `local` = ANIs found on the home network (DISCOVERY.md) |
+| GET | `/v1/tailscale` | needs the `tailscale` tool (403 otherwise); parked (Tailscale is off in v1): `{"present", "signed_in", "state", "login_url", "message", "ani_nodes"}` |
+| POST | `/v1/tailscale/link` | needs the `tailscale` tool (403 otherwise); parked: the same keyless link step as the model's `tailscale` tool; returns the login link or "Already linked" |
 | POST | `/v1/ask` | body `{"text": "your question"}`, returns `{"answer": "...", "tool": "<tool used or null>"}` |
 
 Tool states: 1 not there, 2 there but off, 3 on but not working now, 4 ready (tested just now), 5 ready and used before.

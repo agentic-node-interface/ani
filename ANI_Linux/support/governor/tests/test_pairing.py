@@ -142,6 +142,20 @@ st, a = call("POST", "/v1/ask", {"text": "hi", "user": "owner", "user_id": "owne
 check("user id in the body never picks the person (refused, review item 4)",
       st == 403 and not a.get("answer"), (st, a))
 check("old token asks as owner", call("POST", "/v1/ask", {"text": "hi"}, old)[1].get("answer", "").startswith("owner|"))
+# Node list and Tailscale over the API go through registry.allowed like the chat path (task 37508b2f rumination,
+# headless cycle): sam has no nodes or tailscale tool, so no node list and no Tailscale sign-in link.
+api.tools_now = lambda: ([], [])
+api.discovery.read = lambda: ([{"name": "x"}], "")
+st, a = call("GET", "/v1/nodes", token=sam_tok)
+check("sam without nodes tool: GET /v1/nodes refused", st == 403 and "nodes" in a.get("error", "") and "local" not in a,
+      (st, a))
+st, a = call("GET", "/v1/tailscale", token=sam_tok)
+check("sam without tailscale tool: GET /v1/tailscale refused", st == 403 and "ani_nodes" not in a, (st, a))
+st, a = call("POST", "/v1/tailscale/link", None, sam_tok)
+check("sam without tailscale tool: POST /v1/tailscale/link refused", st == 403 and "tailscale" in a.get("error", ""),
+      (st, a))
+st, a = call("GET", "/v1/nodes", token=out.get("token"))
+check("owner with '*': GET /v1/nodes still answers", st == 200 and a.get("local") == [{"name": "x"}], (st, a))
 with open(USERS, "w") as f:
     json.dump([{"id": "owner", "tools": ["*"]}], f)
 st, a = call("POST", "/v1/ask", {"text": "hi"}, sam_tok)

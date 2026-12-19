@@ -62,6 +62,19 @@ class _Gov:
 WHO_FIELDS = ("user", "user_id", "userId", "uid", "person", "as", "as_user", "owner")
 
 
+def person_may(uid, tool):
+    """registry.allowed for the token's person: the same AND rule the chat path uses (task 37508b2f rumination,
+    headless cycle). Live grants are read only when the tool has one; a removed person may use nothing."""
+    person = registry.user(uid) if uid else None
+    needs_grant = person is not None and ("*" in person.tools or tool in person.tools) and registry.GRANT_OF.get(tool)
+    caps = capabilities.live(_Gov.get().manifest) if needs_grant else {}
+    return registry.allowed(tool, caps, person, registry.State.TESTED)
+
+
+def refuse(handler, tool, why):
+    return handler.send(403, {"error": "the %s tool is not allowed for this person: %s" % (tool, why)})
+
+
 def tools_now():
     gov = _Gov.get()
     gov.caps = capabilities.live(gov.manifest)
@@ -167,6 +180,11 @@ class Handler(BaseHTTPRequestHandler):
                     if c.name == name:
                         return self.send(200, registry.dataclasses.asdict(c))
                 return self.send(404, {"error": "no such tool"})
+            if self.path in ("/v1/nodes", "/v1/tailscale"):
+                tool = "nodes" if self.path == "/v1/nodes" else "tailscale"
+                ok, why = person_may(self.user_id, tool)
+                if not ok:
+                    return refuse(self, tool, why)
             if self.path == "/v1/nodes":
                 _, ns = tools_now()
                 found, why = discovery.read()
@@ -192,6 +210,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/v1/tailscale/link":
             try:
+                ok, why = person_may(self.user_id, "tailscale")
+                if not ok:
+                    return refuse(self, "tailscale", why)
                 return self.send(200, situation.link())       # same code path as the model's tailscale tool
             except Exception as exc:
                 return self.send(500, {"error": type(exc).__name__})
