@@ -12,6 +12,11 @@
 #                                    shows (no key); ANI_TS_AUTHKEY is an optional override for headless installs
 # The pod is on the network by default, on purpose (Phil, 2026-12-13); the model is not in the pod and has no network.
 #   ANI_MODEL_MEMORY (default 6g), ANI_MODEL_CPUS (default: all cores) cap the model container.
+#   ANI_SERVER=1                     server mode (SERVER.md): no chat window. The model, the API and its page run
+#                                    until stopped; the `ani-server` program and its systemd user unit start it so.
+#   ANI_API_BIND=ADDRESS             the address the API is published on (default 127.0.0.1). "auto" (server mode):
+#                                    this computer's own Tailscale address when it has one, else 127.0.0.1. Never a
+#                                    public address unless the person names one.
 # The governor and API containers run with a read-only root, no capabilities and no-new-privileges. They stay the
 # container's root user, which rootless Podman maps to the person's own unprivileged account with zero capabilities
 # here: that keeps their existing memory volume readable without changing its owner (decision, task 839e2355).
@@ -107,10 +112,41 @@ $(sh "$HERE/permissions.sh" folders)
 EOF
   [ -n "$FMOUNT" ] && FMOUNT="--security-opt label=disable$FMOUNT"   # SELinux: read the folder without relabelling it
 }
+SERVER=0; [ "${ANI_SERVER:-0}" = 1 ] && SERVER=1
+# A chat started while ANI runs here as a server would remove the server's pod. Say so instead, change nothing.
+if [ "$SERVER" = 0 ] && [ "$(podman pod inspect --format '{{index .Labels "ani.server"}}' "$POD" 2>/dev/null)" = 1 ]; then
+  echo "ANI is running as a server on this computer. Use its page (run ani-pair for a code to connect a device)."
+  echo "To chat in this window instead, stop the server first:  systemctl --user stop ani"
+  exit 1
+fi
+# The address the API is published on. auto: the host's own Tailscale address, waited for at boot (tailscaled may
+# come up after this). With userspace Tailscale no interface holds that address and Tailscale hands inbound tailnet
+# connections to 127.0.0.1 itself, so loopback is right there too. No Tailscale, or not signed in: loopback.
+api_bind() {
+  b=${ANI_API_BIND:-127.0.0.1}
+  [ "${ANI_API_LAN:-0}" = 1 ] && [ -z "${ANI_API_BIND:-}" ] && b=""
+  if [ "$b" = auto ]; then
+    b=127.0.0.1
+    if command -v tailscale >/dev/null 2>&1; then
+      i=0; ts=""
+      while [ $i -lt 12 ]; do
+        ts=$(tailscale ip -4 2>/dev/null | head -n 1); [ -n "$ts" ] && break
+        i=$((i+1)); sleep 5
+      done
+      [ -n "$ts" ] && ip -4 addr 2>/dev/null | grep -q "inet $ts/" && b=$ts
+    fi
+  fi
+  case "$b" in *[!0-9a-fA-F.:]*) echo "ANI: '$b' is not an address (ANI_API_BIND); using 127.0.0.1." >&2; b=127.0.0.1 ;; esac
+  printf '%s' "$b"
+}
+# Server mode: three cached slots, one per kind of model call the governor makes for a message (tool pick, intent,
+# answer), so a small server re-reads no fixed prompt text: about 10 s a message on one Arm core instead of 90.
+MODEL_ARGS="-c 4096"; [ "$SERVER" = 1 ] && MODEL_ARGS="-c 12288 -np 3 --swa-full"
+MODEL_ARGS=${ANI_MODEL_ARGS:-$MODEL_ARGS}
 RUN=""; WATCH=""
 cleanup() { [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   podman rm -f "$POD-discovery" >/dev/null 2>&1   # one name per call: Podman 4.9 removes nothing if one is missing
-  [ -n "$RUN" ] && { podman unshare rm -rf "$RUN/model" 2>/dev/null; rm -f "$RUN/key" "$RUN/searxng.yml"; rmdir "$RUN" 2>/dev/null; }; }
+  [ -n "$RUN" ] && { podman unshare rm -rf "$RUN/model" 2>/dev/null; rm -f "$RUN/key" "$RUN/searxng.yml" "$RUN/api.rc"; rmdir "$RUN" 2>/dev/null; }; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
@@ -158,19 +194,23 @@ while :; do
   # shellcheck disable=SC2086
   # The API is on this computer's loopback only, unless ANI_API_LAN=1 opens it to the home network (every call but
   # /v1/version and /v1/pair still needs a paired client's token, see PAIRING.md).
-  API_BIND="127.0.0.1:"; [ "${ANI_API_LAN:-0}" = 1 ] && API_BIND=""
+  API_BIND=$(api_bind); [ -n "$API_BIND" ] && API_BIND="$API_BIND:"
   API_PORT=""; [ "${ANI_API:-1}" = 1 ] && [ -z "$NET" ] && API_PORT="-p ${API_BIND}${ANI_API_PORT:-8790}:8790"
-  podman pod create --name "$POD" $NET $API_PORT >/dev/null || exit 1
+  LABEL=""; RESTART=""
+  # Server mode: the pod says so (the check above), and a model the system killed for memory is started again.
+  # A model stopped on purpose (the rogue-AI hook, podman stop) stays stopped.
+  [ "$SERVER" = 1 ] && { LABEL="--label ani.server=1"; RESTART="--restart on-failure:3"; }
+  podman pod create --name "$POD" $LABEL $NET $API_PORT >/dev/null || exit 1
   # The model's socket folder: fresh each start, owned by the model's user, group-readable for the governor only.
   [ -z "$RUN" ] && { RUN=$(mktemp -d "${XDG_RUNTIME_DIR:-/dev/shm}/ani.XXXXXX") || exit 1; chmod 700 "$RUN"; }
   podman unshare rm -rf "$RUN/model" 2>/dev/null; mkdir "$RUN/model" || exit 1
   podman unshare chown "$MUID:$MUID" "$RUN/model" && podman unshare chmod 750 "$RUN/model" || exit 1
   SOCK="-v $RUN/model:/sock:z -e ANI_MODEL_SOCKET=/sock/model.sock --group-add $MUID"
   # shellcheck disable=SC2086
-  podman run -d --name "$POD-model" --network "$MODEL_NET" $BOX --user "$MUID:$MUID" --pids-limit 256 \
+  podman run -d --name "$POD-model" --network "$MODEL_NET" $BOX $RESTART --user "$MUID:$MUID" --pids-limit 256 \
     --memory "${ANI_MODEL_MEMORY:-6g}" --cpus "${ANI_MODEL_CPUS:-$(nproc)}" \
     -v "$VOLUME:/models:ro" -v "$RUN/model:/sock:z" --entrypoint sh "$IMAGE" \
-    -c 'umask 117; exec /app/llama serve -m "/models/$1" -c 4096 --host /sock/model.sock --log-disable' sh "$FILE" \
+    -c 'umask 117; f=$1; shift; exec /app/llama serve -m "/models/$f" "$@" --host /sock/model.sock --log-disable' sh "$FILE" $MODEL_ARGS \
     >/dev/null || exit 1
   # The host's link right now (wired / Wi-Fi name), for the internet tool's record. The pod cannot choose it.
   LINK=$(nmcli -t -f TYPE,STATE,CONNECTION dev status 2>/dev/null | awk -F: '$2=="connected" && ($1=="ethernet"||$1=="wifi"){print ($1=="ethernet"?"wired":"Wi-Fi ")$3; exit}')
@@ -204,7 +244,8 @@ while :; do
       "$TS_IMAGE" >/dev/null || echo "Note: Tailscale did not start; ANI runs without it."
   fi
   DISCMOUNT=""
-  if [ "${ANI_DISCOVERY:-1}" = 1 ] && [ -z "$NET" ]; then
+  # (Not in server mode: a server in a data centre has no home network to announce itself on.)
+  if [ "${ANI_DISCOVERY:-1}" = 1 ] && [ -z "$NET" ] && [ "$SERVER" = 0 ]; then
     # Local discovery (v1 node linking, Phil 2026-12-14): advertises this ANI as _ani._tcp.local (LOCKED name, see
     # DISCOVERY.md) and lists the other ANIs on the home network. mDNS is multicast, which cannot leave the pod's
     # private network, so this one small container runs on the HOST network, outside the pod. It only speaks mDNS
@@ -235,9 +276,22 @@ while :; do
     POD="$POD" MEMORY="$MEMORY" GOV_IMAGE="$GOV_IMAGE" sh "$HERE/event_check.sh" watch &
     WATCH=$!
   fi
+  if [ "$SERVER" = 1 ]; then
+    # No chat window: the API and its page are ANI here. Warm the model's three slots in the background, so the
+    # first real question is not the slow one, then stay until the API stops. The wait runs in the background
+    # because a shell acts on a stop signal only between commands: `wait` is interruptible, a running podman is not.
+    [ "${ANI_API:-1}" = 1 ] || { echo "ANI server: the API is switched off (ANI_API=0), so there is nothing to serve."; exit 1; }
+    echo "ANI server: page and API on ${API_BIND}${ANI_API_PORT:-8790}"
+    ( i=0; until podman exec "$POD-api" test -S /sock/model.sock 2>/dev/null; do i=$((i+1)); [ $i -gt 60 ] && exit 0; sleep 5; done
+      podman exec "$POD-api" python3 -c 'import api; api.ask("Hello, are you there?")' >/dev/null 2>&1 ) &
+    podman wait "$POD-api" > "$RUN/api.rc" 2>/dev/null &
+    wait $!
+    rc=$(head -n 1 "$RUN/api.rc" 2>/dev/null); case "$rc" in ''|*[!0-9]*) rc=1 ;; esac
+  else
   eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \
     -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\""
   rc=$?
+  fi
   [ -n "$WATCH" ] && { kill "$WATCH" 2>/dev/null; WATCH=""; }
   # Stopped by ani-permissions after a change: start again with the new permissions.
   if [ "$rc" != 0 ] && [ "$rc" != 42 ] && [ "$(cat "$CONF" 2>/dev/null)" != "$SNAP" ]; then

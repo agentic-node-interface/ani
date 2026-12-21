@@ -115,6 +115,8 @@ case "$1 $2" in
   "secret create") cat > "$S/key" ;;
   "secret rm") rm -f "$S/key" ;;
   "volume exists") exit 1 ;;
+  "pod inspect") [ -e "$S/serverpod" ] && echo 1; exit 0 ;;   # the pod's ani.server label
+  "wait ani-api") echo "${WAITRC:-0}" ;;
   "image trust") [ -e "$S/trusted" ] && printf '%s\n' '{"default": [{"type": "insecureAcceptAnything"}], "transports":' \
     '{"docker": {"ghcr.io/phillipabell/ani-governor": [{"type": "sigstoreSigned", "keyPath": "/k/ani.pub"}]}}}'; exit 0 ;;
   "pull -q") case "$3" in ghcr.io/phillipabell/ani-governor@*) [ ! -e "$S/unsigned" ] || exit 1 ;; esac ;;   # Podman's refusal
@@ -290,7 +292,7 @@ up_bad() { publish 9.9.9; echo "# changed" >> "$PUB/governor/gate.py"; installed
 check "A download that fails its checksum: nothing changes, the current version starts" up_bad
 up_model() { publish 9.9.9; echo "model model.gguf new-model.gguf https://example.invalid/new-model.gguf $(printf %064d 0) 123" >> "$PUB/latest.txt"
   installed; upgrade yes && has "get_model.sh" && has "FILE=new-model.gguf" && grep -q "FILE='new-model.gguf'" "$INST/ani-chat" &&
-  has "run -d --name ani-model .* serve -m .*/models/.* new-model.gguf$" && memory_kept; }   # boxed model: file passed as \$1 (6a19751)
+  has "run -d --name ani-model .* serve -m .*/models/.* new-model.gguf -c 4096$" && memory_kept; }   # boxed model: file passed as \$1 (6a19751), then its settings
 check "A version with a new model: only then is the model fetched, and the launcher uses it" up_model
 up_engine() { publish 9.9.9; sed -i.bak 's|^image=.*|image=ghcr.io/ggml-org/llama.cpp:light-b99999|' "$PUB/latest.txt"; installed; upgrade yes &&
   has "pull -q ghcr.io/ggml-org/llama.cpp:light-b99999" && grep -q "IMAGE='ghcr.io/ggml-org/llama.cpp:light-b99999'" "$INST/ani-chat"; }
@@ -487,6 +489,71 @@ pod_pins() {
   [ "$other" = ghcr.io/ggml-org/llama.cpp:light-b99999 ]
 }
 check "run_pod.sh runs the pinned images; an old launcher's tag-only model name gets its pin" pod_pins
+# Server mode (SERVER.md): no chat window, the API and its page run as a service of the person's own user.
+server() {  # server <env assignments...> : run_pod.sh in server mode against the stand-in podman
+  rm -f "$S/calls" "$S/key" "$S/mem" "$S/out"; : > "$S/key"; : > "$S/mem"
+  env S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf VOLUME=ani-models MEMORY=ani-memory KEYNAME=ani-memory-key \
+    ANI_NO_KEYRING=1 ANI_SERVER=1 "$@" sh "$HERE/governor/run_pod.sh" </dev/null >"$S/out" 2>&1
+}
+srv_pod() { server && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" &&
+  has "run -d --name ani-model --network none .*--restart on-failure:3 .* model.gguf -c 12288 -np 3 --swa-full" &&
+  has "run -d --pod ani --name ani-api .*-v ani-memory:/memory:ro" && has "wait ani-api" &&
+  ! has "$GOV" && ! has "ani-discovery .*discovery.py" && grep -q "ANI server: page and API on 127.0.0.1:8790" "$S/out" &&
+  [ "$(count "pod rm -f ani")" -ge 2 ]; }
+check "Server mode: labelled pod on loopback, model boxed with three slots, API and no chat window, no discovery, cleaned up after" srv_pod
+srv_chat_same() { launch yes yes && has "pod create --name ani -p 127.0.0.1:8790:8790" && has "model.gguf -c 4096" &&
+  ! has "label ani.server=1" && ! has "restart on-failure" && ! has "wait ani-api"; }
+check "Chat mode is unchanged by server mode (loopback API, one slot, no label, no restart rule)" srv_chat_same
+srv_bind() { server ANI_API_BIND=100.64.0.5 && has "pod create --name ani --label ani.server=1 -p 100.64.0.5:8790:8790" &&
+  server ANI_API_BIND='0.0.0.0;x' && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790"; }
+check "Server mode: ANI_API_BIND names the address; anything that is not an address falls back to loopback" srv_bind
+srv_auto() {  # auto: the host's Tailscale address only when an interface really holds it (stand-in tailscale and ip)
+  mkdir -p "$T/tsbin"
+  printf '#!/bin/sh\n[ "$1 $2" = "ip -4" ] && echo 100.64.0.9\n' > "$T/tsbin/tailscale"
+  printf '#!/bin/sh\n[ -e "$S/tsif" ] && echo "    inet 100.64.0.9/32 scope global tailscale0"\nexit 0\n' > "$T/tsbin/ip"
+  chmod +x "$T/tsbin/tailscale" "$T/tsbin/ip"
+  : > "$S/tsif"; server ANI_API_BIND=auto PATH="$T/tsbin:$T/lbin:$PATH" && has "pod create .* -p 100.64.0.9:8790:8790" || return 1
+  rm -f "$S/tsif"; server ANI_API_BIND=auto PATH="$T/tsbin:$T/lbin:$PATH" && has "pod create .* -p 127.0.0.1:8790:8790"; }
+check "Server mode, auto: the Tailscale address when an interface holds it, loopback with userspace Tailscale" srv_auto
+srv_fail() { server WAITRC=1; [ $? = 1 ]; }
+check "Server mode: an API that stopped with an error ends the service with that error (systemd starts it again)" srv_fail
+srv_guard() { : > "$S/serverpod"; launch yes yes; rc=$?; rm -f "$S/serverpod"
+  [ "$rc" = 1 ] && grep -q "running as a server" "$S/out" && ! has "pod rm" && ! has "pod create"; }
+check "A chat started while the server runs changes nothing and says how to stop the server" srv_guard
+srv_perm() { P="$HERE/governor/permissions.sh"
+  grep -q 'ani.server' "$P" && grep -q 'podman stop -t 3 "$POD-api"' "$P"; }
+check "ani-permissions restarts a running server with the new settings" srv_perm
+srv_root() { out=$(HOME="$T/home" PATH="$T/bin:$PATH" ANI_TEST_UID=0 ANI_TEST_UNAME_S=Linux sh "$HERE/server.sh" 2>&1); rc=$?
+  [ "$rc" = 3 ] && printf '%s' "$out" | grep -q "logged in as root" && printf '%s' "$out" | grep -q "Nothing was changed" &&
+  [ -z "$(ls -A "$T/home")" ]; }
+check "Server installer run as root: friendly message, nothing changed" srv_root
+srv_mac() { out=$(HOME="$T/home" PATH="$T/bin:$PATH" ANI_TEST_UNAME_S=Darwin sh "$HERE/server.sh" 2>&1); rc=$?
+  [ "$rc" = 3 ] && printf '%s' "$out" | grep -q "Linux servers" && [ -z "$(ls -A "$T/home")" ]; }
+check "Server installer on a Mac: friendly message, nothing changed" srv_mac
+H4="$T/home4"
+srv_install() {  # srv_install <memory kB> <install args...> : server.sh against the stand-in podman; HOME and DEST are $H4
+  rm -rf "$H4"; mkdir -p "$H4"; rm -f "$S/calls"; m=$1; shift
+  HOME="$H4" S="$S" PATH="$T/lbin:$T/bin:$PATH" ANI_TEST_DEST="$H4" ANI_TEST_UNAME_S=Linux ANI_TEST_UNAME_M=aarch64 ANI_TEST_UID=1000 \
+    ANI_TEST_MEM_KB=$m ANI_TEST_DISK_KB=$DISK ANI_TEST_BOARD= sh "$HERE/server.sh" "$@" < /dev/null > "$S/out" 2>&1
+}
+srv_files() { srv_install $BIG || return 1
+  A="$H4/.local/bin/ani-server"; U="$H4/.config/systemd/user/ani.service"
+  [ -x "$A" ] && sh -n "$A" && grep -q "^IMAGE='.*FILE='gemma-3n-E2B" "$A" && grep -q "^GOV_IMAGE=.*GOVDIR='$H4/.local/share/ani/governor'" "$A" &&
+  grep -q 'ANI_SERVER=1 ANI_NO_KEYRING=1 ANI_API_BIND="${ANI_API_BIND:-auto}"' "$A" && ! grep -q ANI_MODEL_MEMORY "$A" &&
+  grep -q 'exec sh "$GOVDIR/run_pod.sh"' "$A" && grep -q "^ExecStart=$A$" "$U" && grep -q "^WantedBy=default.target$" "$U" &&
+  ! grep -q "^User=\|sudo" "$U"; }
+check "Server install: ani-server carries this install's settings, the unit is the user's own (no root)" srv_files
+srv_caps() { srv_install 6000000 && grep -q 'ANI_MODEL_MEMORY:-3500m' "$H4/.local/bin/ani-server" &&
+  srv_install 3900000 && grep -q "FILE='gemma-3-1b" "$H4/.local/bin/ani-server" && grep -q 'ANI_MODEL_MEMORY:-2g' "$H4/.local/bin/ani-server"; }
+check "Server install: a 6 GB server caps the model at 3500m; a 4 GB server gets the small model capped at 2g" srv_caps
+srv_small() { srv_install 2000000; [ $? = 3 ] && grep -q "Nothing was changed" "$S/out" && [ -z "$(ls -A "$H4")" ]; }
+check "Server install on a server that is too small: the installer's own message, nothing changed" srv_small
+srv_uninstall() { U="$HERE/uninstall.sh"
+  grep -q 'systemctl --user disable --now ani.service' "$U" && grep -q 'rm -f "$HOME/.local/bin/ani-server"' "$U" && grep -q 'left="$left service"' "$U"; }
+check "Uninstall stops and removes the service and ani-server" srv_uninstall
+srv_doc() { D="$HERE/SERVER.md"; L='archive/refs/heads/main.tar.gz | tar xz && sh agentic-node-interface-main/ANI_Linux/support/server.sh'
+  grep -q "$L" "$D" && grep -q "$L" README.md && grep -q "ani-pair" "$D" && grep -q "ssh -L 8790:127.0.0.1:8790" "$D" && grep -q -i "tailscale" "$D"; }
+check "The server guide and the README give the same one-line install, pairing, and both ways in" srv_doc
 no_passphrase() { ! grep -r -i -q "passphrase" ANI_Linux ANI_Mac ANI_Windows; }
 check "Nobody is asked for a passphrase" no_passphrase
 if command -v python3 >/dev/null 2>&1; then

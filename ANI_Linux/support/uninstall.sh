@@ -42,6 +42,14 @@ if [ -f "$CFGDIR/ani/trust-state.json" ]; then
   fi
 fi
 
+# Server mode (server.sh): stop the service first, or it would start ANI again while it is being removed.
+UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ani.service"
+if [ -f "$UNIT" ]; then
+  say "Stopping ANI's service"
+  systemctl --user disable --now ani.service >/dev/null 2>&1
+  rm -f "$UNIT"
+  systemctl --user daemon-reload >/dev/null 2>&1
+fi
 if command -v podman >/dev/null 2>&1; then
   [ "$OS" = "Darwin" ] && podman machine start >/dev/null 2>&1
   say "Stopping any running chat"
@@ -89,7 +97,7 @@ rmdir "${XDG_STATE_HOME:-$HOME/.local/state}/ani/signed-check" "$HOME/Library/Lo
 rm -f "$HOME/Library/Logs/ANI/install.log" "${XDG_STATE_HOME:-$HOME/.local/state}/ani/install.log" \
       "${XDG_STATE_HOME:-$HOME/.local/state}/ani/events-stopped"   # ani-events: time of the last stop
 rmdir "$HOME/Library/Logs/ANI" "${XDG_STATE_HOME:-$HOME/.local/state}/ani" 2>/dev/null
-rm -f "$HOME/.local/bin/ani-chat" "$HOME/.local/bin/ani-permissions" "$HOME/.local/bin/ani-users" "$HOME/.local/bin/ani-pair" "$HOME/.local/bin/ani-events" "$HOME/.local/bin/ani-memory" \
+rm -f "$HOME/.local/bin/ani-server" "$HOME/.local/bin/ani-chat" "$HOME/.local/bin/ani-permissions" "$HOME/.local/bin/ani-users" "$HOME/.local/bin/ani-pair" "$HOME/.local/bin/ani-events" "$HOME/.local/bin/ani-memory" \
       "$HOME/.local/share/applications/ani-chat.desktop" \
       "$HOME/Desktop/ani-chat.desktop" \
       "$HOME/Desktop/ANI_Chat.command" \
@@ -122,6 +130,7 @@ fi
 left=""
 [ -e "$HOME/.local/bin/ani-chat" ] && left="$left launcher"
 [ -e "$GOVDIR" ] && left="$left governor-files"
+[ -e "$UNIT" ] && left="$left service"
 [ -e "$CFGDIR/ani/trust-state.json" ] && left="$left signature-rule"
 command -v secret-tool >/dev/null 2>&1 && [ -n "$(timeout 15 secret-tool lookup app ani key "$KEYNAME" 2>/dev/null)" ] &&
   left="$left keyring-key"

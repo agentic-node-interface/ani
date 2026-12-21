@@ -1,0 +1,100 @@
+# ANI on a server
+
+You can run ANI on a computer with no screen: a free or cheap cloud server, or an old computer at home. ANI then
+runs all day, and you talk to it from your phone or your other computers through its own page. It keeps working
+when your home computer is off or your power is out.
+
+It is the same ANI as on a desktop: the model runs in its sealed box with no network, your memory stays on that
+server under its own key, and nothing goes to us, the makers of ANI.
+
+## What you need
+
+A 64-bit Linux server (Intel/AMD or Arm) with **6 GB of memory and 6 GB of free disk**, running Ubuntu, Debian or
+Fedora. With 4 GB of memory the smaller model is installed by itself.
+
+Two servers we suggest:
+
+| Server | Cost | Notes |
+|---|---|---|
+| Oracle Cloud "Always Free" Arm (VM.Standard.A1.Flex, 1 core or more, 6 GB or more, Ubuntu 24.04) | Free | Oracle is often out of free Arm servers in a region; you may have to try again over several days. |
+| Hetzner CAX11 (2 Arm cores, 4 GB, Ubuntu 24.04) | About 4 euros a month | Ready in a minute. Gets the smaller model (4 GB). The CAX21 (8 GB) runs the standard one. |
+
+An old computer or a Raspberry Pi 5 at home works the same way (it does not help in a power cut, of course).
+
+## Install: one line
+
+Log in to the server (`ssh USER@SERVER`) and paste this:
+
+    curl -fsSL https://github.com/phillipabell/agentic-node-interface/archive/refs/heads/main.tar.gz | tar xz && sh agentic-node-interface-main/ANI_Linux/support/server.sh
+
+It installs Podman if needed, downloads the model (about 3 GB), and starts ANI as a service of your user. From then
+on ANI starts by itself whenever the server restarts. It takes 5 to 15 minutes. When it ends it tells you where
+ANI's page is.
+
+**Logged in as root?** (Hetzner logs you in as root.) ANI runs as an ordinary user, never as root. Make one, give
+it your login key, then log in as that user and paste the line above:
+
+    adduser --disabled-password --gecos '' ani
+    echo 'ani ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ani
+    rsync --archive --chown=ani:ani ~/.ssh /home/ani
+
+Then `ssh ani@SERVER`. The second line lets the installer install Podman; when ANI is running you can take it away
+again with `sudo rm /etc/sudoers.d/ani`.
+
+## Nothing is open to the internet
+
+ANI does not open a port to the internet, and you should not open one for it in your cloud provider's firewall.
+Its page listens on the server itself only (`127.0.0.1:8790`), or on the server's Tailscale address when you use
+Tailscale (below). On top of that, every device must be paired with a 6-digit code before it can ask anything.
+
+## From a computer: an ssh tunnel
+
+Nothing more to install. On your own computer:
+
+    ssh -L 8790:127.0.0.1:8790 USER@SERVER
+
+Leave that window open, and open **http://localhost:8790/** in your browser.
+
+## From your phone: Tailscale
+
+[Tailscale](https://tailscale.com) is a free private network between your own devices. It works on Android and on
+iPhone. Your phone runs nothing but the Tailscale app and its browser; ANI itself runs on the server.
+
+1. On the server:
+
+       curl -fsSL https://tailscale.com/install.sh | sh
+       sudo tailscale up
+
+   Open the link it shows and sign in (this makes your Tailscale account if you have none).
+2. On the phone: install the Tailscale app and sign in with the same account.
+3. On the server: `systemctl --user restart ani`. ANI's page now listens on the server's Tailscale address. See it
+   with `tailscale ip -4`.
+4. On the phone, open `http://THAT-ADDRESS:8790/` in the browser.
+
+Only devices signed in to your own Tailscale can reach that address.
+
+## Pair a device
+
+The first time a device opens the page it asks for a code. On the server run:
+
+    ~/.local/bin/ani-pair
+
+Type the 6-digit code into the page within 5 minutes. The device stays paired. `ani-pair list` shows the paired
+devices and `ani-pair remove NAME` takes one away.
+
+## Good to know
+
+- **Speed.** The first answer after a start can take a minute or two. After that, a server with one Arm core
+  answers a short question in about 10 to 15 seconds. More cores are faster.
+- **Memory of your chats.** In this version, ANI remembers only chats in its own chat window on the computer it
+  runs on. Questions asked through the page are answered but not kept. To chat in a terminal on the server instead:
+  `systemctl --user stop ani`, then `~/.local/bin/ani-chat`, and afterwards `systemctl --user start ani`.
+- **What ANI may do.** `~/.local/bin/ani-permissions` shows it and changes it (for example
+  `ani-permissions revoke internet`). The service starts again by itself with the new settings.
+- **Is it running?** `systemctl --user status ani`. Its messages: `journalctl --user -u ani`.
+- **Stop it:** `systemctl --user stop ani`. **Start it:** `systemctl --user start ani`.
+- **A newer ANI:** paste the install line again. The model is not downloaded twice and ANI's memory is kept.
+- **Remove it:** `sh agentic-node-interface-main/ANI_Linux/Uninstall_ANI.sh`. It removes the service, the model,
+  ANI's memory and its key.
+- **Your key.** A server has no desktop keyring, so the key to ANI's memory is kept by Podman on the server, apart
+  from the memory files. Someone who can log in to the server as you could get it. Keep your server login safe.

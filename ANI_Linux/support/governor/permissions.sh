@@ -117,6 +117,10 @@ restart() {
   if podman container exists "$POD-governor" 2>/dev/null; then
     echo "ANI is open: restarting it with the new permissions."
     podman stop -t 3 "$POD-governor" >/dev/null 2>&1
+  elif [ "$(podman pod inspect --format '{{index .Labels "ani.server"}}' "$POD" 2>/dev/null)" = 1 ]; then
+    # Server mode (SERVER.md): no chat window; stopping the API makes run_pod.sh start ANI again the same way.
+    echo "ANI is running as a server: restarting it with the new permissions."
+    podman stop -t 3 "$POD-api" >/dev/null 2>&1
   fi
 }
 

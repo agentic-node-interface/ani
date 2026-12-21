@@ -46,6 +46,17 @@ Questions your computer may ask:
   You need [Homebrew](https://brew.sh) installed first.
 - **Linux**: choose **Run in Terminal**. It may ask for your password once.
 
+## On a server, used from your phone
+
+ANI also runs on a Linux server with no screen, such as a free cloud server (Oracle Cloud Always Free) or a cheap one
+(Hetzner, about 4 euros a month). You then use it from your phone or any of your computers, and it keeps working
+when your home computer is off. Log in to the server and paste one line:
+
+    curl -fsSL https://github.com/phillipabell/agentic-node-interface/archive/refs/heads/main.tar.gz | tar xz && sh agentic-node-interface-main/ANI_Linux/support/server.sh
+
+Nothing is opened to the internet, and every device is paired with a code first. The steps, the servers we suggest
+and how to connect a phone (Android or iPhone): [ANI_Linux/support/SERVER.md](ANI_Linux/support/SERVER.md).
+
 ## Requirements
 
 - **A working internet connection** during the install, to download the model. After that, none is needed.
