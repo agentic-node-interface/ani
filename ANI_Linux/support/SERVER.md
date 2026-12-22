@@ -71,7 +71,9 @@ iPhone. Your phone runs nothing but the Tailscale app and its browser; ANI itsel
    with `tailscale ip -4`.
 4. On the phone, open `http://THAT-ADDRESS:8790/` in the browser.
 
-Only devices signed in to your own Tailscale can reach that address.
+Only devices signed in to your own Tailscale can reach that address. If you already use Tailscale with access
+rules of your own, the phone also needs a rule that lets it reach the server on port 8790 (a new Tailscale account
+needs nothing).
 
 ## Pair a device
 
