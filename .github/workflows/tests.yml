@@ -58,6 +58,9 @@ jobs:
       - name: ANI's signature rule (scoped Podman policy merged, fails closed, uninstall restores the exact bytes)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_trust_setup.py
+      - name: Phone page (only one of the pair and ask boxes shows, fits the visible height)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_chat_page.py
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
         if: runner.os == 'Windows'
         shell: bash
