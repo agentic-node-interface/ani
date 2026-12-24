@@ -334,8 +334,9 @@ up_engine() { publish 9.9.9; sed -i.bak 's|^image=.*|image=ghcr.io/ggml-org/llam
 check "A version with a new chat engine: the engine image is pulled and used" up_engine
 # Signed releases (task 316a27b4, SIGNING-V1.md): pulled by digest, files checked against release.txt in the image.
 GREF="ghcr.io/agentic-node-interface/ani-governor@sha256:$(printf %064d 7)"
+FXS="$HERE/governor/tests/fixtures"   # stand-in bundles: a "certificate" holding only ANI's repository + owner ids
 spublish() {  # spublish <version> [image version] : a signed release; the stand-in image holds its release.txt + manifest
-  publish "$1"; echo "governor=$GREF" >> "$PUB/latest.txt"; echo '{"stand-in": "bundle"}' > "$PUB/latest.txt.sigstore.json"
+  publish "$1"; echo "governor=$GREF" >> "$PUB/latest.txt"; cp "$FXS/stand-in-ani-ids.sigstore.json" "$PUB/latest.txt.sigstore.json"
   rm -rf "$S/img"; mkdir -p "$S/img/governor"; sh "$PUB/governor/upgrade.sh" release > "$S/img/governor/release.txt"
   sed "s/\"version\": *\"[0-9.]*\"/\"version\": \"${2:-$1}\"/" "$PUB/governor/manifest.json" > "$S/img/governor/manifest.json"
   rm -f "$S/unsigned" "$S/badfile"
@@ -408,6 +409,21 @@ signer() {
   ! S="$S" PATH="$T/lbin:$PATH" sh "$HERE/governor/ani_verify.sh" blob "$T/none" "$T/none" 2>/dev/null
 }
 check "ani_verify.sh: the only signer accepted is ANI's release workflow on a version tag, run in ANI's repository by a tag push (no branch, fork, look-alike, other workflow or workflow_call)" signer
+# GitHub's numeric repository and owner ids are pinned too (a deleted account's name can be taken; its ids cannot).
+# The stand-in cosign accepts every bundle here, so only ani_verify.sh's own certificate check decides.
+ids_pin() { V="$HERE/governor/ani_verify.sh"; f="$T/ids-blob"; echo x > "$f"
+  [ "$(sh "$V" ids)" = "1491804007 371576362" ] &&
+  [ "$(gh_ids)" = "$(sh "$V" ids)" ] &&
+  for ok in stand-in-ani-ids stand-in-chain-ani-ids; do
+    S="$S" PATH="$T/lbin:$PATH" sh "$V" blob "$f" "$FXS/$ok.sigstore.json" 2>/dev/null || { echo "refused: $ok"; return 1; }; done &&
+  for bad in signed-by-gitsign-release-job stand-in-other-owner stand-in-longer-repo-id stand-in-two-certs; do
+    ! S="$S" PATH="$T/lbin:$PATH" sh "$V" blob "$f" "$FXS/$bad.sigstore.json" 2>/dev/null || { echo "accepted: $bad"; return 1; }; done &&
+  echo '{"stand-in": "bundle"}' > "$T/nocert.json" && ! S="$S" PATH="$T/lbin:$PATH" sh "$V" blob "$f" "$T/nocert.json" 2>/dev/null
+}
+# The ids in ani_verify.sh are the live repository's, when the GitHub API can be asked (offline: the fixed values only).
+gh_ids() { r=$(curl -fsS --max-time 10 https://api.github.com/repos/agentic-node-interface/ani 2>/dev/null) || { sh "$HERE/governor/ani_verify.sh" ids; return; }
+  printf '%s' "$r" | tr -d ' \n' | sed -n 's/^{"id":\([0-9]*\),.*"owner":{"login":"[^"]*","id":\([0-9]*\),.*/\1 \2/p'; }
+check "ani_verify.sh: a signed latest.txt is accepted only from ANI's own GitHub repository and owner ids (one certificate; another project's real release bundle, a look-alike owner id or a longer repository id refused)" ids_pin
 pod_ref() { G="$HERE/governor"
   grep -q 'GREF=$(cat "$HERE"/governor.ref' "$G/run_pod.sh" && grep -q 'ghcr.io/agentic-node-interface/ani-governor@sha256:\*) { podman pull -q "$GREF" && podman tag "$GREF" "$GOV_IMAGE"; }' "$G/run_pod.sh"; }
 check "run_pod.sh: a missing governor image of a signed install is pulled by its digest again, never built" pod_ref

@@ -4,7 +4,7 @@
 #
 #   sh ani_verify.sh image ghcr.io/agentic-node-interface/ani-governor@sha256:<digest>
 #   sh ani_verify.sh blob FILE BUNDLE        FILE is latest.txt, BUNDLE is latest.txt.sigstore.json
-#   sh ani_verify.sh identity | issuer       prints the pinned signer (the release job checks itself with these)
+#   sh ani_verify.sh identity | issuer | ids prints the pinned signer (the release job checks itself with these)
 #
 # Exit 0 only when the image digest or the file was signed by ANI's own release job: the GitHub Actions workflow
 # .github/workflows/sign-governor.yml in github.com/agentic-node-interface/ani, running on a version tag. Anything
@@ -31,10 +31,36 @@ REPO="agentic-node-interface/ani"
 TRIGGER="push"
 PINS="--certificate-github-workflow-repository=$REPO --certificate-github-workflow-trigger=$TRIGGER"   # no spaces: split on purpose
 
+# Names can be re-registered: if the agentic-node-interface account were deleted, someone could take the name, make
+# an "ani" repository with the same workflow, and every check above would pass. GitHub's numeric ids are never
+# reused, and Fulcio writes them into the certificate (extensions 1.3.6.1.4.1.57264.1.15 = repository id, .17 = owner
+# id). cosign has no flag for them, so ids_ok reads them from the certificate in latest.txt's bundle after cosign has
+# accepted it. The image check needs no id pin of its own: its digest is only ever taken from a latest.txt that
+# passed this check. Numbers from the GitHub API, 2026-12-24 (repos/agentic-node-interface/ani: id, owner.id).
+REPO_ID="1491804007"
+OWNER_ID="371576362"
+
 case "${1:-}" in
   identity) echo "$IDENTITY"; exit 0 ;;
   issuer) echo "$ISSUER"; exit 0 ;;
+  ids) echo "$REPO_ID $OWNER_ID"; exit 0 ;;
 esac
+
+# ext OIDLAST VALUE: the hex of one whole non-critical extension, SEQUENCE { OID 1.3.6.1.4.1.57264.1.<n>,
+# OCTET STRING { UTF8String VALUE } }, exactly as Fulcio writes it. Ids are short decimal strings, so every length is
+# one byte. A git ref or repository name cannot carry these bytes (control characters), so a match is the extension.
+ext() { n=${#2}; printf '30%02x060a2b0601040183bf3001%s04%02x0c%02x%s' $((n + 16)) "$1" $((n + 2)) "$n" \
+  "$(printf %s "$2" | od -An -v -tx1 | tr -d ' \n')"; }
+ids_ok() {  # ids_ok BUNDLE : the bundle holds exactly one certificate and it names ANI's repository and owner ids
+  j=$(tr -d ' \n\r\t' < "$1")
+  [ "$(printf %s "$j" | grep -o '"rawBytes"' | wc -l | tr -d ' ')" = 1 ] || return 1
+  c=$(printf %s "$j" | sed -n 's/.*"certificate":{"rawBytes":"\([A-Za-z0-9+/=]*\)".*/\1/p
+    s/.*"x509CertificateChain":{"certificates":\[{"rawBytes":"\([A-Za-z0-9+/=]*\)".*/\1/p' | head -n 1)
+  [ -n "$c" ] || return 1
+  h=$(printf %s "$c" | base64 -d 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
+  case "$h" in *"$(ext 0f "$REPO_ID")"*) ;; *) return 1 ;; esac
+  case "$h" in *"$(ext 11 "$OWNER_ID")"*) ;; *) return 1 ;; esac
+}
 
 pin() { sed -n 's/^ *"'"$1"'": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$HERE/manifest.json" | head -n 1; }
 COSIGN=$(pin cosign)
@@ -59,7 +85,8 @@ case "${1:-}" in
     # Read-only mounts; user 0 inside the box is the person's own user outside it (rootless), so it can read them.
     box --user 0 -v "$f:/in/blob:ro" -v "$b:/in/bundle:ro" "$COSIGN" verify-blob --bundle /in/bundle \
       --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
-      $PINS /in/blob >/dev/null
+      $PINS /in/blob >/dev/null || exit 1
+    ids_ok "$b" || { echo "ani_verify: signed, but not by ANI's own repository (GitHub repository or owner id differs)" >&2; exit 1; }
     ;;
-  *) echo "usage: sh ani_verify.sh image REF | blob FILE BUNDLE | identity | issuer" >&2; exit 2 ;;
+  *) echo "usage: sh ani_verify.sh image REF | blob FILE BUNDLE | identity | issuer | ids" >&2; exit 2 ;;
 esac

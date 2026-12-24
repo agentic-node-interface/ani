@@ -51,6 +51,8 @@ jobs:
           me="${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}"
           printf '%s\n' "$me" | grep -qE "$(sh "$VERIFY" identity)" \
             || { echo "::error::$me is not the signer ani_verify.sh accepts; no installed ANI would take this release"; exit 1; }
+          [ "${GITHUB_REPOSITORY_ID} ${GITHUB_REPOSITORY_OWNER_ID}" = "$(sh "$VERIFY" ids)" ] \
+            || { echo "::error::repository/owner ids ${GITHUB_REPOSITORY_ID} ${GITHUB_REPOSITORY_OWNER_ID} are not the ones ani_verify.sh pins"; exit 1; }
           c=$(python3 -c 'import json;print(json.load(open("ANI_Linux/support/governor/manifest.json"))["images"]["cosign"])')
           echo "VERSION=$v" >> "$GITHUB_ENV"
           echo "COSIGN_VERSION=$(printf '%s' "$c" | sed 's/.*:\(v[0-9.]*\)@sha256:.*/\1/')" >> "$GITHUB_ENV"
