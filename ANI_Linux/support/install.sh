@@ -21,20 +21,17 @@ IMAGE=$(pin model)     # official llama.cpp CLI image, amd64 + arm64
 HELPER=$(pin helper)   # only used to download + checksum the model into the volume
 GOV_IMAGE="localhost/ani-governor:latest"         # the governor: the signed release pulled by digest, else built here
 # Signed releases (SIGNING-V1.md, task 316a27b4). When latest.txt in this download carries
-# governor=ghcr.io/agentic-node-interface/ani-governor@sha256:<digest> (CI writes it after building and signing), the governor is
-# PULLED by that digest, never built, and Podman itself refuses it unless it carries ANI's signature: the installer
-# first puts ANI's scoped signature rule in place (governor/ani_trust_setup.py, for that one image path only). Every
+# governor=ghcr.io/agentic-node-interface/ani-governor@sha256:<digest> (the release job writes it after building and
+# signing), the governor is PULLED by that digest, never built, and only after governor/ani_verify.sh has checked that
+# both latest.txt (its signature is latest.txt.sigstore.json beside it) and that image digest were signed by ANI's own
+# release job on GitHub (keyless: nobody holds a key; the check is done by a pinned cosign, task 73ad8dae). Every
 # governor file and launch.sh in this download must then match release.txt INSIDE the signed image. Without governor=
-# (a development checkout) the governor is built here from governor/Containerfile, as before.
-SCOPE="ghcr.io/agentic-node-interface/ani-governor"         # the only image path ANI's signature rule covers
+# (a development checkout) the governor is built here from governor/Containerfile, as before. Podman's own settings
+# are never changed.
+SCOPE="ghcr.io/agentic-node-interface/ani-governor"         # the only image ANI's signature is accepted for
 GREF=$(sed -n 's/^governor=//p' "$HERE/latest.txt" 2>/dev/null | tr -d '\r' | head -n 1)
-# ANI's release PUBLIC key (cosign key pair, SIGNING-V1.md decision 1). It is not in the repository yet: Phil creates
-# the key pair where the fleet vault is, escrows the private key there and in the GitHub "release" environment
-# (COSIGN_PRIVATE_KEY, COSIGN_PASSWORD), and commits the public half as ANI_Linux/support/ani-release.pub. Until then
-# no latest.txt carries governor=, and a signed release without this file stops the install (fail closed).
-PUBKEY="$HERE/ani-release.pub"
-CFGDIR="$HOME/.config/containers"                 # the person's own Podman config; only ANI's entry is added (merged)
-PYBASE=$(pin base)     # runs ani_trust_setup.py when the host has no python3
+BUNDLE="$HERE/latest.txt.sigstore.json"           # the release job's signature over latest.txt
+COSIGN=$(pin cosign)   # checks ANI's signature (run by governor/ani_verify.sh), nothing else
 VOLUME="${ANI_TEST_VOLUME:-ani-models}"
 MEMORY="${ANI_TEST_MEMORY:-ani-memory}"          # ANI's memory of your chats, encrypted; mounted at /memory in the chat
 KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory, made by ANI at first start; kept in the
@@ -52,17 +49,6 @@ say() { printf '\n%s\n' "$*"; }
 version_of() { sed -n 's/.*"version": *"\([0-9][0-9.]*\)".*/\1/p' "$1" | head -n 1; }
 sha() { if command -v sha256sum >/dev/null 2>&1; then tr -d '\r' < "$1" | sha256sum | cut -d' ' -f1
   else tr -d '\r' < "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
-# ani_trust_setup.py on the host python3, or (none on the host) in the pinned governor base image, config mounted at
-# the same path so the key path written into policy.json is the host's.
-trust() {
-  if command -v python3 >/dev/null 2>&1; then python3 "$HERE/governor/ani_trust_setup.py" "$@" --config-dir "$CFGDIR"
-  else
-    mkdir -p "$CFGDIR"; SYSMNT=""; [ -d /etc/containers ] && SYSMNT="-v /etc/containers:/etc/containers:ro"
-    # shellcheck disable=SC2086
-    podman run --rm -i --network none --security-opt label=disable -v "$CFGDIR:$CFGDIR" -v "$HERE:$HERE:ro" $SYSMNT \
-      --entrypoint python3 "$PYBASE" - "$@" --config-dir "$CFGDIR" < "$HERE/governor/ani_trust_setup.py"
-  fi
-}
 SMALL=0
 for a in "$@"; do [ "$a" = "--small" ] && SMALL=1; done
 
@@ -130,8 +116,8 @@ if [ -n "$GREF" ]; then
   { [ "$d" != "$GREF" ] && [ ${#d} = 64 ] && case "$d" in *[!0-9a-f]*) false ;; esac; } ||
     stop "This download names an ANI governor that is not ANI's signed release ($GREF).
 Download ANI again from https://github.com/agentic-node-interface/ani"
-  [ -f "$PUBKEY" ] && grep -q 'BEGIN PUBLIC KEY' "$PUBKEY" ||
-    stop "This download is missing ANI's release key (support/ani-release.pub), so ANI's signature cannot be checked.
+  [ -s "$BUNDLE" ] && [ -f "$HERE/governor/ani_verify.sh" ] && [ -n "$COSIGN" ] ||
+    stop "This download is missing what is needed to check ANI's signature (support/latest.txt.sigstore.json).
 Download ANI again from https://github.com/agentic-node-interface/ani"
 fi
 [ "${ANI_PREFLIGHT_ONLY:-}" = 1 ] && { echo "Checks passed: $OS $ARCH, $MEM_GB GB memory, $NAME."; exit 0; }
@@ -147,7 +133,7 @@ record() { grep -qx "$1" "$CREATED" 2>/dev/null || echo "$1" >> "$CREATED"; }
 { echo; echo "==== ANI install $(date) : $OS $ARCH, $MEM_GB GB memory, $NAME"; } >> "$LOG"
 note() { echo "-- $*" >> "$LOG"; }
 fail() { printf '\n%s\nNothing is broken; you can simply try again.\nThe details are in: %s\n' "$*" "$LOG"; exit 1; }
-[ -n "$IMAGE" ] && [ -n "$HELPER" ] && [ -n "$PYBASE" ] || { note "no image pins in governor/manifest.json"
+[ -n "$IMAGE" ] && [ -n "$HELPER" ] && [ -n "$(pin base)" ] || { note "no image pins in governor/manifest.json"
   fail "This download of ANI is incomplete. Download ANI again from https://github.com/agentic-node-interface/ani"; }
 trap 'rc=$?; [ "$rc" = 0 ] || [ "$rc" = 1 ] || printf "\nThe install stopped unexpectedly. The details are in: %s\n" "$LOG"' EXIT
 
@@ -222,19 +208,20 @@ podman pull -q "$IMAGE" >> "$LOG" 2>&1 || fail "The chat engine could not be dow
 podman pull -q "$HELPER" >> "$LOG" 2>&1 || fail "A helper for the download could not be fetched. Is the internet working?"
 [ -n "$GOV_FILES" ] || fail "ANI's files could not be put in place."
 if [ -n "$GREF" ]; then
-  # Signed release: ANI's signature rule first, then the pull (Podman refuses an unsigned or wrong-key image), then
-  # every file of this download checked against release.txt inside the signed image, BEFORE anything is installed.
+  # Signed release: ANI's signature on latest.txt and on the governor's digest first (ani_verify.sh, pinned cosign),
+  # then the pull by that digest, then every file of this download checked against release.txt inside the signed
+  # image, BEFORE anything is installed.
   W="$LOGDIR/signed-check"; rm -rf "$W"; mkdir -p "$W"
-  if [ "$OS" = "Linux" ]; then
-    note "ANI's signature rule for $SCOPE into $CFGDIR"
-    trust install --pubkey "$PUBKEY" >> "$LOG" 2>&1 && trust check --pubkey "$PUBKEY" >> "$LOG" 2>&1 \
-      || fail "Podman could not be set up to check ANI's signature."
-  else
-    note "macOS: Podman runs in its VM and does not read the signature rule here; the governor is pinned by digest"
-  fi
+  note "pulling $COSIGN, which checks ANI's signature"
+  podman pull -q "$COSIGN" >> "$LOG" 2>&1 || fail "The signature checker could not be downloaded. Is the internet working?"
+  note "checking ANI's signature on latest.txt and on $GREF"
+  sh "$HERE/governor/ani_verify.sh" blob "$HERE/latest.txt" "$BUNDLE" >> "$LOG" 2>&1 &&
+    sh "$HERE/governor/ani_verify.sh" image "$GREF" >> "$LOG" 2>&1 \
+    || fail "This download does not carry ANI's signature, or it could not be checked. Is the internet working?
+Download ANI again from https://github.com/agentic-node-interface/ani"
   note "pulling the signed governor $GREF"
   podman pull -q "$GREF" >> "$LOG" 2>&1 \
-    || fail "ANI's governor could not be downloaded, or it does not carry ANI's signature. Is the internet working?"
+    || fail "ANI's governor could not be downloaded. Is the internet working?"
   podman run --rm --network none --entrypoint cat "$GREF" /governor/release.txt > "$W/release.txt" 2>> "$LOG" &&
     podman run --rm --network none --entrypoint cat "$GREF" /governor/manifest.json > "$W/manifest.json" 2>> "$LOG" &&
     grep '^file ' "$W/release.txt" | tr -d '\r' > "$W/files" && [ -s "$W/files" ] \

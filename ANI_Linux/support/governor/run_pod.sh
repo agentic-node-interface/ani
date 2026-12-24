@@ -65,7 +65,8 @@ if [ -n "${ANI_PRINT_BOX:-}" ]; then
   echo "net=$MODEL_NET ro=$ro caps=$caps nnp=$nnp user=$MUID"; exit 0
 fi
 # The governor image. A signed install (governor.ref, written by install.sh/upgrade.sh) pulls its signed digest again
-# if the image is gone (Podman checks ANI's signature), never builds; only a development install builds it here.
+# if the image is gone (the same digest whose signature was checked; a digest cannot be moved), never builds; only a
+# development install builds it here.
 GREF=$(cat "$HERE"/governor.ref 2>/dev/null)
 if ! podman image exists "$GOV_IMAGE"; then
   case "$GREF" in
