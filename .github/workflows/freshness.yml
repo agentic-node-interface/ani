@@ -1,0 +1,68 @@
+# Weekly "still current" signature for latest.txt: freeze protection (SIGNING-V1.md item 4, task 73ad8dae).
+#
+# Someone between a person's computer and GitHub could keep serving an OLD latest.txt that ANI's release job really
+# signed, so the person never hears of a newer ANI. The Update Framework's answer is a short-lived signed timestamp;
+# this is the Sigstore-native form. Every week this job signs ANI_Linux/support/fresh.txt, which says "the latest.txt
+# with this sha256 is still the current one", keyless, and commits it with its signature (fresh.txt.sigstore.json).
+# The time a person's computer trusts is the signing certificate's notBefore, which Sigstore writes when the job
+# signs. ani_verify.sh fresh keeps the newest such time; upgrade.sh tells the person once 30 days pass without one.
+#
+# This identity can NOT sign a release. ani_verify.sh accepts it only for fresh.txt, only as
+#   https://github.com/agentic-node-interface/ani/.github/workflows/freshness.yml@refs/heads/main
+# started by "schedule", and fresh.txt only ever names a latest.txt the release job signed (checked here and on every
+# computer). The worst a misuse of this job can do is vouch that an old signed release is still current: a freeze,
+# which is what it is here to catch, never an install. RENAMING THIS FILE breaks every installed ANI's check, as with
+# sign-governor.yml. Started by its schedule only (no manual start, no other trigger): ani_verify.sh pins the trigger.
+# The weekly commit also keeps the repository active, so GitHub does not switch scheduled workflows off after 60 days.
+name: fresh latest.txt
+on:
+  schedule:
+    - cron: "17 4 * * 1"   # Mondays 04:17 UTC
+permissions:
+  contents: write   # commits fresh.txt and its signature to main
+  id-token: write   # the job's own identity, which Sigstore certifies; no stored key
+concurrency:
+  group: freshness
+  cancel-in-progress: false
+jobs:
+  fresh:
+    runs-on: ubuntu-24.04
+    env:
+      VERIFY: ANI_Linux/support/governor/ani_verify.sh
+      SUP: ANI_Linux/support
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - name: This job is the fresh.txt signer ani_verify.sh names, in ANI's own repository
+        run: |
+          me="${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}"
+          printf '%s\n' "$me" | grep -qE "$(sh "$VERIFY" fresh-identity)" \
+            || { echo "::error::$me is not the fresh.txt signer ani_verify.sh accepts"; exit 1; }
+          [ "$GITHUB_EVENT_NAME" = schedule ] || { echo "::error::started by $GITHUB_EVENT_NAME, not schedule"; exit 1; }
+          [ "${GITHUB_REPOSITORY_ID} ${GITHUB_REPOSITORY_OWNER_ID}" = "$(sh "$VERIFY" ids)" ] \
+            || { echo "::error::repository/owner ids are not the ones ani_verify.sh pins"; exit 1; }
+          c=$(python3 -c 'import json;print(json.load(open("ANI_Linux/support/governor/manifest.json"))["images"]["cosign"])')
+          echo "COSIGN_VERSION=$(printf '%s' "$c" | sed 's/.*:\(v[0-9.]*\)@sha256:.*/\1/')" >> "$GITHUB_ENV"
+          [ -s "$SUP/latest.txt.sigstore.json" ] && grep -q '^governor=' "$SUP/latest.txt" \
+            && echo SIGNED=1 >> "$GITHUB_ENV" || echo "No signed latest.txt yet: nothing to vouch for." >> "$GITHUB_STEP_SUMMARY"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab   # v4.1.4
+        if: env.SIGNED == '1'
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: Vouch only for a latest.txt ANI's release job signed, then sign fresh.txt and check it as a computer will
+        if: env.SIGNED == '1'
+        run: |
+          iss=$(sh "$VERIFY" issuer); pins="--certificate-github-workflow-repository=agentic-node-interface/ani"
+          cosign verify-blob --bundle "$SUP/latest.txt.sigstore.json" --certificate-identity-regexp "$(sh "$VERIFY" identity)" \
+            --certificate-oidc-issuer "$iss" $pins --certificate-github-workflow-trigger=push "$SUP/latest.txt"
+          printf 'ani-fresh=1\nlatest_sha256=%s\n' "$(sha256sum < "$SUP/latest.txt" | cut -d' ' -f1)" > "$SUP/fresh.txt"
+          cosign sign-blob --yes --bundle "$SUP/fresh.txt.sigstore.json" "$SUP/fresh.txt"
+          cosign verify-blob --bundle "$SUP/fresh.txt.sigstore.json" --certificate-identity-regexp "$(sh "$VERIFY" fresh-identity)" \
+            --certificate-oidc-issuer "$iss" $pins --certificate-github-workflow-trigger=schedule "$SUP/fresh.txt"
+      - name: Commit fresh.txt and its signature to main
+        if: env.SIGNED == '1'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$SUP/fresh.txt" "$SUP/fresh.txt.sigstore.json"
+          git commit -m "fresh.txt: latest.txt still current ($(date -u +%Y-%m-%d))"
+          git push origin HEAD:main

@@ -259,7 +259,8 @@ out=""; url=""
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; -*) ;; *) url=$1 ;; esac; shift; done
 # upgrade.sh fetches the one fixed version-file URL (and its .sigstore.json beside it); here they are served from the
 # test's published copy.
-case "$url" in https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/latest.txt*)
+case "$url" in https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/latest.txt*|\
+    https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/fresh.txt*)
   url="file://$PUB/${url##*/}" ;; esac
 f=${url#file://}; [ -f "$f" ] || exit 22
 if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
@@ -433,6 +434,62 @@ ids_pin() { V="$HERE/governor/ani_verify.sh"; f="$T/ids-blob"; echo x > "$f"
 gh_ids() { r=$(curl -fsS --max-time 10 https://api.github.com/repos/agentic-node-interface/ani 2>/dev/null) || { sh "$HERE/governor/ani_verify.sh" ids; return; }
   printf '%s' "$r" | tr -d ' \n' | sed -n 's/^{"id":\([0-9]*\),.*"owner":{"login":"[^"]*","id":\([0-9]*\),.*/\1 \2/p'; }
 check "ani_verify.sh: a signed latest.txt is accepted only from ANI's own GitHub repository and owner ids (one certificate; another project's real release bundle, a look-alike owner id or a longer repository id refused)" ids_pin
+# Freeze protection (SIGNING-V1 item 4): ani_verify.sh fresh prints the newest trusted signing time (the certificate's
+# notBefore) of latest.txt, or of a fresh.txt naming latest.txt's sha256 signed by the weekly job (another identity).
+FRID=$(sh "$HERE/governor/ani_verify.sh" fresh-identity)
+sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1; else shasum -a 256 < "$1" | cut -d' ' -f1; fi; }
+fresh_time() { V="$HERE/governor/ani_verify.sh"; f="$T/fl"; echo latest > "$f"
+  L="$FXS/stand-in-ani-ids.sigstore.json"; FB="$FXS/stand-in-fresh-ani-ids.sigstore.json"
+  fr() { S="$S" PATH="$T/lbin:$PATH" sh "$V" fresh "$@" 2>/dev/null; }
+  rm -f "$S/calls" "$S/badfile"; echo "latest_sha256=$(sha_of "$f")" > "$T/fr"; echo "latest_sha256=$(printf %064d 1)" > "$T/frx"
+  [ "$(fr "$f" "$L")" = 1797768000 ] || { echo "latest.txt's own time"; return 1; }
+  [ "$(fr "$f" "$L" "$T/fr" "$FB")" = 1797999420 ] || { echo "fresh.txt's newer time"; return 1; }
+  grep -q -F -- " verify-blob --bundle /in/bundle --certificate-identity-regexp $FRID --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-repository=agentic-node-interface/ani --certificate-github-workflow-trigger=schedule /in/blob" "$S/calls" || { echo "fresh signer flags"; return 1; }
+  [ "$(fr "$f" "$L" "$T/frx" "$FB")" = 1797768000 ] || { echo "fresh.txt for another latest.txt trusted"; return 1; }
+  for bad in signed-by-gitsign-release-job stand-in-other-owner stand-in-two-certs; do
+    [ "$(fr "$f" "$L" "$T/fr" "$FXS/$bad.sigstore.json")" = 1797768000 ] || { echo "trusted fresh bundle: $bad"; return 1; }; done
+  [ "$(fr "$f" "$L" "$T/none" "$FB")" = 1797768000 ] &&
+  ! fr "$f" "$FXS/signed-by-gitsign-release-job.sigstore.json" "$T/fr" "$FB" &&
+  : > "$S/badfile" && ! fr "$f" "$L" "$T/fr" "$FB"; r=$?; rm -f "$S/badfile"; return $r
+}
+check "Freeze protection: ani_verify.sh fresh gives latest.txt's signing time, or a newer one from a fresh.txt that names latest.txt's sha256 and is signed by the weekly job (another latest.txt, another project or owner, two certificates: ignored; latest.txt refused: refused)" fresh_time
+fresh_signer() { W="https://github.com/agentic-node-interface/ani/.github/workflows/freshness.yml"; Y="$ROOT/.github/workflows/freshness.yml"
+  R="https://github.com/agentic-node-interface/ani/.github/workflows/sign-governor.yml"
+  [ -f "$Y" ] && ! grep -q 'workflow_call\|workflow_dispatch\|pull_request' "$Y" && grep -q '^  schedule:' "$Y" &&
+  grep -qx 'FRESH_TRIGGER="schedule"' "$HERE/governor/ani_verify.sh" && [ "$(grep -c ' \$FPINS ' "$HERE/governor/ani_verify.sh")" = 1 ] &&
+  printf '%s\n' "$W@refs/heads/main" | grep -qE "$FRID" &&
+  for bad in "$W@refs/heads/mainx" "$W@refs/heads/dev" "$W@refs/tags/v1.0" "$R@refs/heads/main" "x$W@refs/heads/main" \
+      "https://github.com/agentic-node-interface/ani-fork/.github/workflows/freshness.yml@refs/heads/main"; do
+    ! printf '%s\n' "$bad" | grep -qE "$FRID" || { echo "accepted: $bad"; return 1; }; done &&
+  # the weekly job can never pass for the release job
+  ! printf '%s\n' "$W@refs/heads/main" | grep -qE "$(sh "$HERE/governor/ani_verify.sh" identity)" &&
+  ! printf '%s\n' "$R@refs/tags/v1.0" | grep -qE "$FRID"
+}
+check "Freeze protection: the weekly fresh.txt signer is freshness.yml on main, started by its schedule only, and the two signers never stand in for each other" fresh_signer
+# A stand-in latest.txt bundle signed NOW (notBefore = this minute), so the upgrade cases do not depend on the date.
+now_bundle() { t=$(date -u +%y%m%d%H%M%S)Z
+  c=$({ printf '\060\036\027\015%s\027\015%s' "$t" "$t"; printf %s MAAwGgYKKwYBBAGDvzABDwQMDAoxNDkxODA0MDA3MBkGCisGAQQBg78wAREECwwJMzcxNTc2MzYy | base64 -d; } | base64 | tr -d '\n')
+  printf '{"verificationMaterial":{"certificate":{"rawBytes":"%s"}}}\n' "$c" > "$PUB/latest.txt.sigstore.json"; }
+seen_set() { n=$(date +%s); echo "$((n - $1 * 86400)) $((n - $2 * 86400))" > "$INST/gov/fresh.seen"; }
+seen_age() { set -- $(cat "$INST/gov/fresh.seen"); echo $(( ($(date +%s) - $1) / 86400 )); }
+s_fresh() { spublish "$CURV"; now_bundle; installed; echo "$GREF" > "$INST/gov/governor.ref"
+  # checked today, 40 days since anything vouched: no check (once a day), the notice
+  seen_set 40 0; upgrade - && grep -q "could not confirm for 40 days" "$S/out" && ! has "verify-blob" || { echo "notice"; return 1; }
+  # offline: the same notice, nothing recorded
+  seen_set 40 2; : > "$S/offline"; upgrade -; rm -f "$S/offline"
+  grep -q "could not confirm for 40 days" "$S/out" && [ "$(seen_age)" = 40 ] || { echo "offline"; return 1; }
+  # signature refused: nothing recorded, the notice
+  : > "$S/badfile"; upgrade -; rm -f "$S/badfile"
+  grep -q "could not confirm for 40 days" "$S/out" && [ "$(seen_age)" = 40 ] || { echo "refused"; return 1; }
+  # checked two days ago: the check runs with the installed checker, the version file signed now is recorded, no notice
+  upgrade - && has "verify-blob" && [ "$(seen_age)" = 0 ] && ! grep -q "could not confirm" "$S/out" || { echo "recorded"; return 1; }
+  # an older vouched time never replaces a newer one
+  n=$(date +%s); echo "$((n + 86400)) $((n - 2 * 86400))" > "$INST/gov/fresh.seen"; upgrade - &&
+  [ "$(cut -d' ' -f1 "$INST/gov/fresh.seen")" = "$((n + 86400))" ] || { echo "older replaced newer"; return 1; }
+  # a built install (no governor.ref) is never told this
+  rm -f "$INST/gov/governor.ref"; seen_set 40 0; upgrade - && ! grep -q "could not confirm" "$S/out"
+}
+check "Freeze protection: a signed install says so at every start once nothing has vouched for 40 days (offline or signature refused too), checks at most once a day, records the newest vouched time only" s_fresh
 pod_ref() { G="$HERE/governor"
   grep -q 'GREF=$(cat "$HERE"/governor.ref' "$G/run_pod.sh" && grep -q 'ghcr.io/agentic-node-interface/ani-governor@sha256:\*) { podman pull -q "$GREF" && podman tag "$GREF" "$GOV_IMAGE"; }' "$G/run_pod.sh"; }
 check "run_pod.sh: a missing governor image of a signed install is pulled by its digest again, never built" pod_ref

@@ -4,7 +4,7 @@
     "x509CertificateChain": {
       "certificates": [
         {
-          "rawBytes": "MAAwGgYKKwYBBAGDvzABDwQMDAoxNDkxODA0MDA3MBkGCisGAQQBg78wAREECwwJMzcxNTc2MzYy"
+          "rawBytes": "MB4XDTI2MTIyMDEyMDAwMFoXDTI2MTIyMDEyMTAwMFowADAaBgorBgEEAYO/MAEPBAwMCjE0OTE4MDQwMDcwGQYKKwYBBAGDvzABEQQLDAkzNzE1NzYzNjI="
         }
       ]
     }

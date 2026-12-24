@@ -1,0 +1,9 @@
+{
+  "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+  "verificationMaterial": {
+    "certificate": {
+      "rawBytes": "MB4XDTI2MTIyMzA0MTcwMFoXDTI2MTIyMzA0MjcwMFowADAaBgorBgEEAYO/MAEPBAwMCjE0OTE4MDQwMDcwGQYKKwYBBAGDvzABEQQLDAkzNzE1NzYzNjI="
+    }
+  },
+  "note": "STAND-IN for the install checks: not a real certificate, a validity (notBefore 2026-12-23 04:17:00Z) and ANI's two id extensions, as the weekly fresh.txt job's would"
+}

@@ -242,7 +242,10 @@ if [ -n "$GREF" ]; then
   note "pulling $COSIGN, which checks ANI's signature"
   podman pull -q "$COSIGN" >> "$LOG" 2>&1 || fail "The signature checker could not be downloaded. Is the internet working?"
   note "checking ANI's signature on latest.txt and on $GREF"
-  sh "$HERE/governor/ani_verify.sh" blob "$HERE/latest.txt" "$BUNDLE" >> "$LOG" 2>&1 &&
+  # fresh = the blob check plus the newest time ANI's signatures vouched this latest.txt was current (freeze
+  # protection, SIGNING-V1 item 4); upgrade.sh starts counting from it.
+  FRESH_T=$(sh "$HERE/governor/ani_verify.sh" fresh "$HERE/latest.txt" "$BUNDLE" "$HERE/fresh.txt" \
+      "$HERE/fresh.txt.sigstore.json" 2>> "$LOG") &&
     sh "$HERE/governor/ani_verify.sh" image "$GREF" >> "$LOG" 2>&1 \
     || fail "This download does not carry ANI's signature, or it could not be checked. Is the internet working?
 Download ANI again from https://github.com/agentic-node-interface/ani"
@@ -272,6 +275,7 @@ for f in $GOV_FILES; do mkdir -p "$GOVDIR/$(dirname "$f")" && tr -d '\r' < "$HER
 printf '%s\n' $GOV_FILES > "$GOVDIR/files.txt"   # for the uninstaller
 if [ -n "$GREF" ]; then
   cp "$W/release.txt" "$GOVDIR/release.txt" && echo "$GREF" > "$GOVDIR/governor.ref" && rm -rf "$W" &&
+    echo "$FRESH_T $(date +%s)" > "$GOVDIR/fresh.seen" &&
     podman tag "$GREF" "$GOV_IMAGE" >> "$LOG" 2>&1 || fail "ANI's governor could not be put in place."
 else
   # Development checkout (no signed release named): built fresh on every install, so a new version gets the new governor.

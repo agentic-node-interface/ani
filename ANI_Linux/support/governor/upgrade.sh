@@ -79,7 +79,21 @@ fetch() {  # fetch URL [OUT]: short timeout, quiet
   else return 1; fi
 }
 W=$(mktemp -d) || exit 0
-trap 'rm -rf "$W"' EXIT
+# Freeze protection (SIGNING-V1 item 4). fresh.seen = "<newest time ANI's signatures vouched the version file was
+# current> <when that was last checked>", seconds since 1970. Someone in between can serve an old, genuinely signed
+# version file forever, which looks exactly like being offline, so after 30 days without a newer vouched time ANI says
+# so at every start, whatever else happens here. Checked at most once a day (each check runs the pinned cosign).
+SEEN_FILE="$GOVDIR/fresh.seen"
+NOW=$(date +%s)
+seen() { w=${1:-}; set -- $(head -n 1 "$SEEN_FILE" 2>/dev/null | tr -d '\r'); s=${1:-0}; c=${2:-0}
+  case "$s$c" in *[!0-9]*) s=0; c=0 ;; esac; if [ "$w" = checked ]; then echo "$c"; else echo "$s"; fi; }
+stale() {
+  [ -f "$GOVDIR/governor.ref" ] && [ "$(seen)" -gt 0 ] && [ $((NOW - $(seen))) -gt 2592000 ] || return 0
+  printf '\nANI could not confirm for %s days that it is the newest version. If this computer is online, something\n' \
+    $(( (NOW - $(seen)) / 86400 ))
+  printf 'may be holding back ANI'"'"'s updates. See https://github.com/agentic-node-interface/ani for the newest version.\n'
+}
+trap 'stale; rm -rf "$W"' EXIT
 fetch "$URL" "$W/latest.txt" || exit 0
 val() { sed -n "s/^$1=//p" "$W/latest.txt" | head -n 1 | tr -d '\r'; }
 NEW=$(val version); BASE=$(val base); NIMAGE=$(val image)
@@ -99,9 +113,20 @@ if [ -n "$GREF" ]; then
 elif [ -f "$GOVDIR/governor.ref" ]; then exit 0
 fi
 [ -n "$CUR" ] || CUR=0
+# Signed install: once a day, have the installed checker vouch for this version file (its own signature, or the weekly
+# fresh.txt naming it) and keep the newest time. A failed check changes nothing and is tried again at the next start.
+LATEST_OK=
+if [ -n "$GREF" ] && [ -f "$GOVDIR/governor.ref" ] && [ $((NOW - $(seen checked))) -ge 86400 ] &&
+    fetch "$URL.sigstore.json" "$W/latest.txt.sigstore.json"; then
+  FURL=${URL%latest.txt}fresh.txt
+  fetch "$FURL" "$W/fresh.txt" && fetch "$FURL.sigstore.json" "$W/fresh.txt.sigstore.json" || rm -f "$W/fresh.txt"
+  t=$(sh "$VERIFY" fresh "$W/latest.txt" "$W/latest.txt.sigstore.json" "$W/fresh.txt" "$W/fresh.txt.sigstore.json" 2>/dev/null)
+  case "$t" in ""|*[!0-9]*) ;; *)
+    LATEST_OK=1; [ "$t" -gt "$(seen)" ] || t=$(seen); echo "$t $NOW" > "$SEEN_FILE" ;; esac
+fi
 [ "$NEW" != "$CUR" ] && [ "$(printf '%s\n%s\n' "$CUR" "$NEW" | sort -V | tail -n 1)" = "$NEW" ] || exit 0
 # A newer signed version is named: the version file must be signed by ANI's release job, or nothing is said at all.
-if [ -n "$GREF" ]; then
+if [ -n "$GREF" ] && [ -z "$LATEST_OK" ]; then
   fetch "$URL.sigstore.json" "$W/latest.txt.sigstore.json" || exit 0
   sh "$VERIFY" blob "$W/latest.txt" "$W/latest.txt.sigstore.json" >/dev/null 2>&1 || exit 0
 fi

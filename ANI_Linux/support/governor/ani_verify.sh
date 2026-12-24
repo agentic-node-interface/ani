@@ -40,11 +40,53 @@ PINS="--certificate-github-workflow-repository=$REPO --certificate-github-workfl
 REPO_ID="1491804007"
 OWNER_ID="371576362"
 
+# Freeze protection (SIGNING-V1 item 4, Phil 12-24 13:32). Someone between a computer and GitHub can keep serving an
+# OLD, genuinely signed latest.txt, so the person never hears of a newer ANI. TUF's answer is a short-lived signed
+# timestamp; this is the Sigstore-native form. The time is the notBefore of the signing certificate: Fulcio writes it
+# when the job signs, and nobody can get a certificate dated later than its real signing. A weekly job
+# (freshness.yml, on main, started by its schedule) signs fresh.txt = "latest.txt with this sha256 is still the
+# current one". It cannot sign a release: it is another identity, and fresh.txt only ever names a latest.txt that
+# the release job signed. The newest trusted time of the two is printed; upgrade.sh says so when it gets old.
+FRESH_IDENTITY='^https://github\.com/agentic-node-interface/ani/\.github/workflows/freshness\.yml@refs/heads/main$'
+FRESH_TRIGGER="schedule"
+FPINS="--certificate-github-workflow-repository=$REPO --certificate-github-workflow-trigger=$FRESH_TRIGGER"
+
 case "${1:-}" in
   identity) echo "$IDENTITY"; exit 0 ;;
   issuer) echo "$ISSUER"; exit 0 ;;
   ids) echo "$REPO_ID $OWNER_ID"; exit 0 ;;
+  fresh-identity) echo "$FRESH_IDENTITY"; exit 0 ;;
 esac
+
+# cert_hex BUNDLE: the bundle's one certificate as hex bytes, each with a space before it (" 30 82 ..."), or nothing.
+cert_hex() {
+  j=$(tr -d ' \n\r\t' < "$1")
+  [ "$(printf %s "$j" | grep -o '"rawBytes"' | wc -l | tr -d ' ')" = 1 ] || return 1
+  c=$(printf %s "$j" | sed -n 's/.*"certificate":{"rawBytes":"\([A-Za-z0-9+/=]*\)".*/\1/p
+    s/.*"x509CertificateChain":{"certificates":\[{"rawBytes":"\([A-Za-z0-9+/=]*\)".*/\1/p' | head -n 1)
+  [ -n "$c" ] || return 1
+  printf %s "$c" | base64 -d 2>/dev/null | od -An -v -tx1 | tr '\n' ' ' | tr -s ' '
+}
+# signed_at BUNDLE: the certificate's notBefore as seconds since 1970 (UTC). Validity is SEQUENCE { UTCTime notBefore,
+# UTCTime notAfter } = 30 1e 17 0d <13 bytes YYMMDDHHMMSSZ> 17 0d ..., matched byte by byte. Anything else: nothing.
+signed_at() {
+  h=$(cert_hex "$1") || return 1
+  t=$(printf ' %s ' "$h" | sed -n 's/.* 30 1e 17 0d \(\(3[0-9] \)\{12\}\)5a 17 0d .*/\1/p' | head -n 1)
+  [ -n "$t" ] || return 1
+  t=$(printf %s "$t" | sed 's/3\([0-9]\) */\1/g')   # the 12 ASCII digits
+  [ ${#t} = 12 ] || return 1
+  y=${t%??????????}; y=$(( 2000 + ${y#0} )); r=${t#??}
+  m=${r%????????}; r=${r#??}; d=${r%??????}; r=${r#??}; H=${r%????}; r=${r#??}; M=${r%??}; S=${r#??}
+  m=${m#0}; d=${d#0}; H=${H#0}; M=${M#0}; S=${S#0}
+  # days since 1970-01-01 (Howard Hinnant's days_from_civil): integers only, no date(1) differences between systems
+  [ "$m" -le 2 ] && y=$((y - 1))
+  yoe=$((y % 400)); era=$((y / 400))
+  if [ "$m" -gt 2 ]; then mp=$((m - 3)); else mp=$((m + 9)); fi
+  doy=$(( (153 * mp + 2) / 5 + d - 1 )); doe=$(( yoe * 365 + yoe / 4 - yoe / 100 + doy ))
+  echo $(( (era * 146097 + doe - 719468) * 86400 + H * 3600 + M * 60 + S ))
+}
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1
+  else shasum -a 256 < "$1" | cut -d' ' -f1; fi; }
 
 # ext OIDLAST VALUE: the hex of one whole non-critical extension, SEQUENCE { OID 1.3.6.1.4.1.57264.1.<n>,
 # OCTET STRING { UTF8String VALUE } }, exactly as Fulcio writes it. Ids are short decimal strings, so every length is
@@ -88,5 +130,22 @@ case "${1:-}" in
       $PINS /in/blob >/dev/null || exit 1
     ids_ok "$b" || { echo "ani_verify: signed, but not by ANI's own repository (GitHub repository or owner id differs)" >&2; exit 1; }
     ;;
-  *) echo "usage: sh ani_verify.sh image REF | blob FILE BUNDLE | identity | issuer | ids" >&2; exit 2 ;;
+  fresh)
+    # fresh LATEST BUNDLE [FRESH FRESH_BUNDLE]: LATEST must pass the blob check above (exit 1 otherwise); prints the
+    # newest trusted time anyone vouched that it is current: its own signing, or a fresh.txt naming its sha256 and
+    # signed by the weekly job. A missing, unsigned or mismatched fresh.txt is ignored, never trusted.
+    sh "$0" blob "${2:-}" "${3:-}" || exit 1
+    t=$(signed_at "$3") || { echo "ani_verify: no signing time in the bundle" >&2; exit 1; }
+    fr=${4:-}; fb=${5:-}
+    if [ -f "$fr" ] && [ -s "$fb" ] && [ "$(sed -n 's/^latest_sha256=//p' "$fr" | head -n 1 | tr -d '\r')" = "$(sha256 "$2")" ]; then
+      fr=$(cd "$(dirname "$fr")" && pwd)/$(basename "$fr"); fb=$(cd "$(dirname "$fb")" && pwd)/$(basename "$fb")
+      if box --user 0 -v "$fr:/in/blob:ro" -v "$fb:/in/bundle:ro" "$COSIGN" verify-blob --bundle /in/bundle \
+          --certificate-identity-regexp "$FRESH_IDENTITY" --certificate-oidc-issuer "$ISSUER" \
+          $FPINS /in/blob >/dev/null 2>&1 && ids_ok "$fb"; then
+        f=$(signed_at "$fb") && [ "$f" -gt "$t" ] && t=$f
+      fi
+    fi
+    echo "$t"
+    ;;
+  *) echo "usage: sh ani_verify.sh image REF | blob FILE BUNDLE | fresh LATEST BUNDLE [FRESH BUNDLE] | identity | issuer | ids | fresh-identity" >&2; exit 2 ;;
 esac

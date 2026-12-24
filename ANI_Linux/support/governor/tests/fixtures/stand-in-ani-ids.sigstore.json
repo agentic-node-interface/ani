@@ -2,8 +2,8 @@
   "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
   "verificationMaterial": {
     "certificate": {
-      "rawBytes": "MAAwGgYKKwYBBAGDvzABDwQMDAoxNDkxODA0MDA3MBkGCisGAQQBg78wAREECwwJMzcxNTc2MzYy"
+      "rawBytes": "MB4XDTI2MTIyMDEyMDAwMFoXDTI2MTIyMDEyMTAwMFowADAaBgorBgEEAYO/MAEPBAwMCjE0OTE4MDQwMDcwGQYKKwYBBAGDvzABEQQLDAkzNzE1NzYzNjI="
     }
   },
-  "note": "STAND-IN for the install checks: not a real certificate, only the two id extensions Fulcio writes"
+  "note": "STAND-IN for the install checks: not a real certificate, a validity (notBefore 2026-12-20 12:00:00Z) and the two id extensions Fulcio writes"
 }

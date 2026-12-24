@@ -108,7 +108,7 @@ rm -f "$HOME/.local/bin/ani-server" "$HOME/.local/bin/ani-chat" "$HOME/.local/bi
 # The installed files, listed by name in files.txt (install and upgrade write it; one folder level, e.g. tools/), plus
 # the fixed list older installs had before files.txt.
 for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh events.py event_check.sh \
-         ani_trust_setup.py ani_verify.sh governor.ref \
+         ani_trust_setup.py ani_verify.sh governor.ref fresh.seen \
          $(grep -x '[A-Za-z_][A-Za-z0-9_.]*\(/[A-Za-z_][A-Za-z0-9_.]*\)\{0,1\}' "$GOVDIR/files.txt" 2>/dev/null) files.txt; do
   rm -f "$GOVDIR/$f"
 done
