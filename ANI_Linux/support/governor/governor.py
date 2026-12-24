@@ -644,6 +644,24 @@ class Governor:
             self.caps = self.live()
             log("gate permissions shown lang=en -> fixed")
             return permissions_now(self.caps), lang
+        self.fetch_url, self.since_search = "", getattr(self, "since_search", 99) + 1
+        # Before the word rules below, so a word inside an address ("agentic-node-interface") never answers for it.
+        # Reading a page (task e3ca33b9): an address the person typed, in any language, or "open the second one" in
+        # the few turns after a search. Internet off: the governor asks first (once / standing / no) and a yes opens
+        # that same page. A person without the tool is refused by tool_result (the AND rule), as for every tool.
+        url = webpage.find(line) if intent == "internet" else ""
+        if not url and intent in ("internet", "unclear", "chat", "files"):
+            url = webpage.find_bare(line)                   # "read github.com/someone/thing", typed without https://
+        if not url and lang == "en" and intent in ("internet", "unclear", "chat") and self.since_search <= 3:
+            url = page_pick(line, self.last_sources)
+        if url:
+            self.caps = self.live()
+            if self.net_off() and self.has_tool("web_fetch"):
+                log("gate page lang=%s -> ask" % lang)
+                return self.ask_internet(lang, line, "internet"), lang
+            self.forced, self.fetch_url = "web_fetch", url
+            log("gate page lang=%s -> model" % lang)
+            return None, lang
         if lang == "en" and NODES_Q.search(line) and not self.may("nodes"):
             # Task 37508b2f (headless cycle): the English own_answer used to skip registry.allowed, so a person
             # without the nodes tool still got the node list. Same path as the other languages now: the model is
@@ -667,23 +685,6 @@ class Governor:
         if lang == "en" and TAILSCALE_Q.search(line):
             self.forced = "tailscale"                       # sign in by login link, no key
             log("gate tailscale lang=en -> model")
-            return None, lang
-        self.fetch_url, self.since_search = "", getattr(self, "since_search", 99) + 1
-        # Reading a page (task e3ca33b9): an address the person typed, in any language, or "open the second one" in
-        # the few turns after a search. Internet off: the governor asks first (once / standing / no) and a yes opens
-        # that same page. A person without the tool is refused by tool_result (the AND rule), as for every tool.
-        url = webpage.find(line) if intent == "internet" else ""
-        if not url and intent in ("internet", "unclear", "chat", "files"):
-            url = webpage.find_bare(line)                   # "read github.com/someone/thing", typed without https://
-        if not url and lang == "en" and intent in ("internet", "unclear", "chat") and self.since_search <= 3:
-            url = page_pick(line, self.last_sources)
-        if url:
-            self.caps = self.live()
-            if self.net_off() and self.has_tool("web_fetch"):
-                log("gate page lang=%s -> ask" % lang)
-                return self.ask_internet(lang, line, "internet"), lang
-            self.forced, self.fetch_url = "web_fetch", url
-            log("gate page lang=%s -> model" % lang)
             return None, lang
         if lang == "en" and SEARCH_Q.search(line) and self.net()[0] and situation.search_ready():
             self.forced = "web_search"                      # search first, no "let me check" preamble

@@ -380,6 +380,12 @@ check("the event log holds no page text and no address path", "6768" not in open
       and "/peak" not in open(EVENTS).read())
 check("web_fetch is a record, not a warning sign", "web_fetch" in events.AUDIT)
 
+for q in ("what does https://peaks.example/agentic-node-interface/tailscale-setup/config do?",
+          "find the latest news on https://peaks.example/which-ani-nodes"):
+    reply, lang = g.gate(q, say=lambda m: None)
+    check("words inside an address never answer for it (live run 12-24): %r" % q,
+          reply is None and g.forced == "web_fetch", (reply, g.forced))
+
 reply, sent = turn(g, "thanks, that is all")
 check("the next turn, with no address, opens nothing and carries no block",
       reply is None and g.forced is None and governor.PAGE_OPEN[:20] not in sent[1]["content"] and g.sources == []
