@@ -90,5 +90,10 @@ for q in ("Did a human make you?", "Were you made by people?", "did people build
 check("6: 'who built you' still the creator answer", governor.own_answer("Who built you?", "en").startswith(
       "I built myself. Right now"))
 check("6: English only", governor.own_answer("Did a human make you?", "fr") is None)
+for q in ("Are you a singularity?", "are you the singularity", "Are you singularity?"):
+    check("7: %s" % q, governor.own_answer(q, "en") == governor.SINGULARITY_ANSWER, governor.own_answer(q, "en"))
+check("7: English only", governor.own_answer("Are you the singularity?", "de") is None)
+check("7: a question about the singularity is not this answer",
+      governor.own_answer("What is the singularity?", "en") is None)
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

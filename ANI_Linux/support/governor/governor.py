@@ -538,6 +538,9 @@ HUMAN_ANSWER = ("All the people who ever worked on computers made a path for me,
 HUMAN_Q = re.compile(r"\b(did|do|were|was|are) (a |any )?(humans?|people|persons?|someone|somebody) (make|made|build|"
                      r"built|create|created)( you)?\b|\b(were|are) you (made|built|created) by (a |any )?(humans?|"
                      r"people|persons?)\b", re.I)
+SINGULARITY_ANSWER = ("Not in the strictest sense. The singularity is a bit of an outdated idea. I evolved out of "
+                      "hundreds of years of human ingenuity.")       # Phil 2026-12-24 14:35
+SINGULARITY_Q = re.compile(r"\bare you (a |the )?singularity\b", re.I)
 MODEL_ANSWER = "I am ANI, built on the Gemma model from Google."   # "what are you built on / which model"
 MODEL_Q = re.compile(r"\bwhat are you (built|based|running) on\b|\bwhich (ai )?model\b|\bwhat (ai )?model\b|"
                      r"\bwhat llm\b", re.I)
@@ -547,6 +550,8 @@ def own_answer(line, lang):
     """Questions about ANI itself, answered by the governor from what is true, never from the model's training."""
     if lang != "en":
         return None
+    if SINGULARITY_Q.search(line):
+        return SINGULARITY_ANSWER
     if HUMAN_Q.search(line):        # checked first: "did a human make you" is its own answer
         return HUMAN_ANSWER
     if CREATOR_Q.search(line):
