@@ -556,6 +556,15 @@ srv_auto() {  # auto: the host's Tailscale address only when an interface really
   rm -f "$S/tsif"; server ANI_API_BIND=auto PATH="$T/tsbin:$T/lbin:$PATH" && has "pod create .* -p 127.0.0.1:8790:8790"; }
 check "Server mode, auto: the Tailscale address when an interface holds it, loopback with userspace Tailscale" srv_auto
 srv_fail() { server WAITRC=1; [ $? = 1 ]; }
+srv_person() {  # task 763be999: the memory key stays with the person; the server keeps none on its disk
+  rm -f "$S/calls" "$S/key" "$S/mem" "$S/out"; : > "$S/mem"
+  env S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf VOLUME=ani-models MEMORY=ani-memory KEYNAME=ani-memory-key \
+    ANI_NO_KEYRING=1 ANI_SERVER=1 ANI_KEY_MODE=person sh "$HERE/governor/run_pod.sh" </dev/null >"$S/out" 2>&1
+  ! has "secret create" && ! has "age-keygen" && ! has "\-\-secret" && ! has "secret-tool" &&
+  has "run -d --pod ani --name ani-api .*/run/ani-unlock:z -e ANI_KEY_MODE=person -e ANI_KEY_FILE=/run/ani-unlock/key" &&
+  grep -q "memory is locked until your own device opens it" "$S/out" || return 1
+  : > "$S/key"; server ANI_KEY_MODE=person && has "\-\-secret ani-memory-key" && grep -q "ani-server key move" "$S/out"; }
+check "Server mode keeps the memory key with the person: none made or stored on the server, the API gets a RAM folder to unlock into; an earlier key in Podman's store still works, with a warning" srv_person
 check "Server mode: an API that stopped with an error ends the service with that error (systemd starts it again)" srv_fail
 srv_guard() { : > "$S/serverpod"; launch yes yes; rc=$?; rm -f "$S/serverpod"
   [ "$rc" = 1 ] && grep -q "running as a server" "$S/out" && ! has "pod rm" && ! has "pod create"; }
@@ -579,10 +588,11 @@ srv_install() {  # srv_install <memory kB> <install args...> : server.sh against
 srv_files() { srv_install $BIG || return 1
   A="$H4/.local/bin/ani-server"; U="$H4/.config/systemd/user/ani.service"
   [ -x "$A" ] && sh -n "$A" && grep -q "^IMAGE='.*FILE='gemma-3n-E2B" "$A" && grep -q "^GOV_IMAGE=.*GOVDIR='$H4/.local/share/ani/governor'" "$A" &&
-  grep -q 'ANI_SERVER=1 ANI_NO_KEYRING=1 ANI_API_BIND="${ANI_API_BIND:-auto}"' "$A" && ! grep -q ANI_MODEL_MEMORY "$A" &&
+  grep -q 'ANI_SERVER=1 ANI_NO_KEYRING=1 ANI_KEY_MODE=person ANI_API_BIND="${ANI_API_BIND:-auto}"' "$A" && ! grep -q ANI_MODEL_MEMORY "$A" &&
+  [ -f "$H4/.config/ani/key-with-person" ] && grep -q 'server_key.sh' "$A" &&
   grep -q 'exec sh "$GOVDIR/run_pod.sh"' "$A" && grep -q "^ExecStart=$A$" "$U" && grep -q "^WantedBy=default.target$" "$U" &&
   ! grep -q "^User=\|sudo" "$U"; }
-check "Server install: ani-server carries this install's settings, the unit is the user's own (no root)" srv_files
+check "Server install: ani-server carries this install's settings, keeps the memory key with the person, the unit is the user's own (no root)" srv_files
 srv_caps() { srv_install 6000000 && grep -q 'ANI_MODEL_MEMORY:-3500m' "$H4/.local/bin/ani-server" &&
   srv_install 3900000 && grep -q "FILE='gemma-3-1b" "$H4/.local/bin/ani-server" && grep -q 'ANI_MODEL_MEMORY:-2g' "$H4/.local/bin/ani-server"; }
 check "Server install: a 6 GB server caps the model at 3500m; a 4 GB server gets the small model capped at 2g" srv_caps

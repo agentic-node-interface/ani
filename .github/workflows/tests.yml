@@ -82,6 +82,9 @@ jobs:
       - name: Phone and API questions are remembered (handed to the one writer, tagged for the person, never dropped)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_api_remembers.py
+      - name: Server mode keeps the memory key with the person (unlock from the owner's device, RAM only)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_server_key.py
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
         if: runner.os == 'Windows'
         shell: bash

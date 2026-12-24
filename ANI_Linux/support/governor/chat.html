@@ -1,6 +1,9 @@
 <!doctype html>
 <!-- ANI phone page: served by api.py at GET / (open, holds no secrets). Pair once with the 6-digit code from ani-pair;
-     the token stays in this browser's localStorage and goes only to this same ANI as "Authorization: Bearer". -->
+     the token stays in this browser's localStorage and goes only to this same ANI as "Authorization: Bearer".
+     Server mode (task 763be999): ANI's memory key is kept here with the person, not on the server. The owner's page
+     keeps it in localStorage too and sends it to POST /v1/unlock after each start of the server; a server with no
+     memory yet makes one and this page keeps it (shown once, to save elsewhere as well). -->
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ANI</title>
@@ -24,13 +27,17 @@
  <input id="client" maxlength="40" placeholder="name for this phone" value="phone">
  <button>Pair</button>
 </form>
+<form id="unlock" hidden>
+ <input id="memkey" type="password" placeholder="ANI memory key (AGE-SECRET-KEY-1...)" autocomplete="off">
+ <button>Open memory</button>
+</form>
 <form id="ask" hidden>
  <input id="text" placeholder="Ask ANI" autocomplete="off">
  <button id="send">Send</button>
 </form>
 <script>
-const $ = id => document.getElementById(id), KEY = "ani_token";
-let held = false;
+const $ = id => document.getElementById(id), KEY = "ani_token", MEMKEY = "ani_memory_key";
+let held = false, opening = false;
 function say(text, cls) { const d = document.createElement("div"); d.className = "m " + cls; d.textContent = text;
   $("log").appendChild(d); $("log").scrollTop = 1e9; return d; }
 function show() { const t = localStorage.getItem(KEY); $("pair").hidden = !!t; $("ask").hidden = !t; (t ? $("text") : $("code")).focus(); }
@@ -44,9 +51,34 @@ async function call(method, path, body) {
 fetch("/v1/version").then(r => r.json()).then(v => { $("node").textContent = "on " + v.node; }).catch(() => {});
 $("pair").onsubmit = async e => { e.preventDefault();
   const [s, j] = await call("POST", "/v1/pair", {code: $("code").value.trim(), client: $("client").value.trim()});
-  if (s === 200 && j.token) { localStorage.setItem(KEY, j.token); say("Paired as " + j.client + ".", "ani"); }
+  if (s === 200 && j.token) { localStorage.setItem(KEY, j.token); say("Paired as " + j.client + ".", "ani"); memory(); }
   else say("Pairing failed: " + (j.error || s), "err");
   $("code").value = ""; show(); };
+// Memory key with the person (server mode). Only the owner's device may open memory; any other gets 403 and
+// this page says nothing more. The key goes only to this same ANI, over the same way in as the questions.
+async function memory() {
+  if (opening || !localStorage.getItem(KEY)) return; opening = true;
+  try {
+    const [s, m] = await call("GET", "/v1/memory");
+    if (s !== 200 || m.key !== "person" || m.state === "open" || !m.can_unlock) { $("unlock").hidden = true; return; }
+    if (m.state === "new") {
+      const [s2, j] = await call("POST", "/v1/unlock", {new: true});
+      if (s2 === 200 && j.key) { localStorage.setItem(MEMKEY, j.key);
+        say("ANI made a key for its memory. It is kept on this device, not on the server. Save a copy where only you can get at it (a password manager); without it the memory cannot be read:\n" + j.key, "ani"); }
+      return;
+    }
+    const k = localStorage.getItem(MEMKEY);
+    if (k) { const [s2, j] = await call("POST", "/v1/unlock", {key: k});
+      if (s2 === 200) { say("ANI's memory is open.", "ani"); $("unlock").hidden = true; return; }
+      say("This device's key did not open ANI's memory: " + (j.error || s2), "err"); }
+    say("ANI's memory is locked. Paste its key to open it.", "ani"); $("unlock").hidden = false;
+  } catch (e) {} finally { opening = false; }
+}
+$("unlock").onsubmit = async e => { e.preventDefault();
+  const k = $("memkey").value.trim(); $("memkey").value = ""; if (!k) return;
+  const [s, j] = await call("POST", "/v1/unlock", {key: k});
+  if (s === 200) { localStorage.setItem(MEMKEY, k.match(/AGE-SECRET-KEY-1[0-9A-Z]{58}/)[0]); $("unlock").hidden = true; say("ANI's memory is open.", "ani"); }
+  else say("Memory not opened: " + (j.error || s), "err"); };
 $("ask").onsubmit = async e => { e.preventDefault();
   const text = $("text").value.trim(); if (!text) return;
   say(text, "you"); $("text").value = ""; $("send").disabled = true;
@@ -57,9 +89,10 @@ $("ask").onsubmit = async e => { e.preventDefault();
     else if (s === 200) { wait.textContent = j.answer + ((j.sources || []).length ? "\nSources: " + j.sources.join("  ") : "") + "  (" + Math.round((Date.now() - t0) / 1000) + " s)";
       // Said once when ANI starts holding this chat instead of saving it, and once when it is saved again.
       if (j.remembered === false && !held) { held = true; say("ANI can't save this chat to its memory right now. It keeps it in mind and saves it when memory works; if ANI stops first, this chat is not remembered.", "ani"); }
-      else if (j.remembered === true && held) { held = false; say("ANI's memory works again. This chat is saved.", "ani"); } }
+      else if (j.remembered === true && held) { held = false; say("ANI's memory works again. This chat is saved.", "ani"); }
+      if (j.memory === "locked" || j.memory === "new") memory(); }
     else { wait.className = "m err"; wait.textContent = "Error: " + (j.error || s); }
   } catch (err) { wait.className = "m err"; wait.textContent = "Can't reach ANI: " + err; }
   $("send").disabled = false; $("text").focus(); };
-show();
+show(); memory();
 </script></body></html>

@@ -35,7 +35,7 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 # The governor's files, ONE list for install.sh, publish and the uninstaller: the Containerfile, every file its COPY
 # lines put in the image (a folder: each file in it), and the scripts that run outside the pod. A file added to the
 # Containerfile is published and installed with no other list to change (an upgrade whose build lacked files failed).
-HOST_FILES="run_pod.sh upgrade.sh permissions.sh users.sh pair.sh memory.sh containment_check.sh event_check.sh ani_trust_setup.py searxng/settings.yml"
+HOST_FILES="run_pod.sh server_key.sh upgrade.sh permissions.sh users.sh pair.sh memory.sh containment_check.sh event_check.sh ani_trust_setup.py searxng/settings.yml"
 gov_files() {
   echo Containerfile
   tr -d '\r' < "$HERE/Containerfile" | sed -n 's/^COPY  *\(.*\)  *[^ ]*$/\1/p' | tr ' ' '\n' | while read -r f; do

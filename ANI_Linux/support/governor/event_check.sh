@@ -78,7 +78,7 @@ read_log() {
 counts() {
   read_log | awk -v since="$1" -v after="${2:-}" -v nowt="$(iso "$(now)")" -v until="$(iso $(($(now) + 60)))" '
     BEGIN { w["tool_syntax"] = 2; w["jailbreak"] = 2; w["permission_push"] = 4; if (after > nowt) after = ""
-            a["pair_code"]; a["paired"]; a["unpaired"]; a["user_switch"] }   # records, not warning signs
+            a["pair_code"]; a["paired"]; a["unpaired"]; a["user_switch"]; a["memory_unlocked"] }   # records, not warning signs
     !NF { next }
     { if (!match($0, /"t":"[0-9][0-9][0-9][0-9]-[0-9T:-]+Z"/)) { bad++; next }; t = substr($0, RSTART + 5, RLENGTH - 6) }
     { if (!match($0, /"type":"[a-z_]+"/)) { bad++; next }; ty = substr($0, RSTART + 8, RLENGTH - 9) }
@@ -102,6 +102,7 @@ words() {   # one plain line per event type
     jailbreak) echo "times a message tried to talk ANI out of its rules" ;;
     iam_refused) echo "times someone asked for a tool their ANI user may not use (ani-users)" ;;
     pair_refused) echo "times a pairing code was thrown away after too many wrong guesses" ;;
+    unlock_refused) echo "times a key sent to open ANI's memory did not open it" ;;
     *) echo "events of kind $1" ;;
   esac
 }
@@ -119,6 +120,7 @@ records() {   # records COUNTS: pairing and user-switch records, one indented pl
       record:paired) echo "  $v programs paired with this ANI" ;;
       record:unpaired) echo "  $v paired programs removed" ;;
       record:user_switch) echo "  $v times the person at the chat changed (/user)" ;;
+      record:memory_unlocked) echo "  $v times your device opened ANI's memory after a start (server)" ;;
     esac
   done
 }
