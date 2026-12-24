@@ -125,6 +125,7 @@ else
   NAME="Gemma 3n E2B"; SIZE=3026881888; ABOUT="about 3 GB"
 fi
 URL="https://huggingface.co/$REPO/resolve/$REV/$FILE"
+MORE=""   # the other parts of a split model, four words each (see get_model.sh); none for these files
 if [ -n "$GREF" ]; then
   d=${GREF#"$SCOPE"@sha256:}
   { [ "$d" != "$GREF" ] && [ ${#d} = 64 ] && case "$d" in *[!0-9a-f]*) false ;; esac; } ||
@@ -210,7 +211,8 @@ fi
 # created; Arch-based distros (Manjaro) do not, and Podman then fails with "no subuid ranges found".
 if [ "$OS" = "Linux" ] && ! grep -q "^$(id -un):" /etc/subuid 2>/dev/null; then
   note "adding a subordinate UID/GID range for $(id -un)"
-  START=$(awk -F: 'BEGIN{m=100000} {e=$2+$3; if (e>m) m=e} END{print m}' /etc/subuid /etc/subgid 2>/dev/null)
+  # cat, not awk, opens the files: a missing /etc/subuid (some Arch installs) must not stop the install under set -e.
+  START=$(cat /etc/subuid /etc/subgid 2>/dev/null | awk -F: 'BEGIN{m=100000} {e=$2+$3; if (e>m) m=e} END{print m}')
   sudo usermod --add-subuids "$START-$((START + 65535))" --add-subgids "$START-$((START + 65535))" "$(id -un)" >> "$LOG" 2>&1
   podman system migrate >> "$LOG" 2>&1
 fi
@@ -309,7 +311,7 @@ podman run --rm -v "$VOLUME:/models" -e VER="$AGE_VER" -e SHA_AMD64="$AGE_SHA_AM
 podman volume create "$MEMORY" >/dev/null 2>&1 || true
 OLD=$(old_volume); [ -n "$OLD" ] && OLD="-v $OLD:/old:ro"
 # shellcheck disable=SC2086
-podman run --rm $OLD -v "$VOLUME:/models" -e FILE="$FILE" -e URL="$URL" -e SHA="$SHA" -e SIZE="$SIZE" \
+podman run --rm $OLD -v "$VOLUME:/models" -e FILE="$FILE" -e URL="$URL" -e SHA="$SHA" -e SIZE="$SIZE" -e MORE="$MORE" \
   "$HELPER" sh /models/get_model.sh 2>> "$LOG" \
   || fail "The AI model could not be downloaded. Start ANI again and it carries on from where it stopped."
 

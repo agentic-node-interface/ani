@@ -8,7 +8,7 @@ HERE="$ROOT/ANI_Linux/support"
 PASS=0; FAIL=0
 # The 18+ question (2026-12-24) is answered yes for every case; the cases for the question itself set their own.
 export ANI_CONFIRM_ADULT=yes
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/home"
 # Fake tools: any call means the installer went past its checks.
 for tool in podman sudo brew apt-get dnf pacman usermod secret-tool; do
@@ -56,6 +56,9 @@ ANI_PREFLIGHT_ONLY=1 ANI_TEST_UNAME_S=Darwin ANI_TEST_UNAME_M=arm64 ANI_TEST_MEM
 
 CASE="This machine, real values: the checks print no error line"
 ANI_PREFLIGHT_ONLY=1 ANI_TEST_MEM_KB=$BIG ANI_TEST_DISK_KB=$DISK run 0 "Checks passed"
+# "VAR=x run ..." with run a shell function: dash drops VAR afterwards, but bash as sh (macOS /bin/sh) keeps it, so
+# ANI_PREFLIGHT_ONLY=1 would stop every later install right after its checks. Clear them all here.
+unset ANI_PREFLIGHT_ONLY ANI_TEST_BOARD ANI_TEST_UNAME_S ANI_TEST_UNAME_M ANI_TEST_MEM_KB ANI_TEST_DISK_KB
 
 # Layout and naming rules for the download ------------------------------------------------------------------------
 check() {  # check <name> <command...> : passes when the command succeeds
@@ -117,6 +120,9 @@ check "Desktop launcher runs ani-chat, which starts governor/run_pod.sh; install
 # A stand-in podman that remembers whether a key exists (file key), whether memory files exist (file mem), and what
 # the chat should exit with (file rcs, one code per line).
 S="$T/state"; mkdir -p "$S" "$T/lbin"
+# run_pod.sh keeps the key handover on tmpfs: $XDG_RUNTIME_DIR, else /dev/shm. Linux always has /dev/shm; a Mac
+# running these checks does not, so give it a private stand-in (Linux CI still tests the real default).
+[ -d /dev/shm ] || [ -n "${XDG_RUNTIME_DIR:-}" ] || { mkdir -m 700 "$T/run"; export XDG_RUNTIME_DIR="$T/run"; }
 export ANI_PERMISSIONS_FILE="$S/perms"   # the person's permissions (ani-permissions); never the real one here
 cat > "$T/lbin/podman" <<'EOF'
 #!/bin/sh
@@ -306,6 +312,23 @@ up_model() { publish 9.9.9; echo "model model.gguf new-model.gguf https://exampl
   installed; upgrade yes && has "get_model.sh" && has "FILE=new-model.gguf" && grep -q "FILE='new-model.gguf'" "$INST/ani-chat" &&
   has "run -d --name ani-model .* serve -m .*/models/.* new-model.gguf -c 4096$" && memory_kept; }   # boxed model: file passed as \$1 (6a19751), then its settings
 check "A version with a new model: only then is the model fetched, and the launcher uses it" up_model
+Z64=$(printf %064d 0); P1=ani-Q4_K_M-00001-of-00002.gguf; P2=ani-Q4_K_M-00002-of-00002.gguf
+R=https://github.com/agentic-node-interface/ani/releases/download/v9.9.9
+up_model2() { publish 9.9.9
+  echo "model model.gguf old-style.gguf https://example.invalid/old-style.gguf $Z64 1" >> "$PUB/latest.txt"
+  echo "model2 model.gguf $P1 $R/$P1 $Z64 123 $P2 $R/$P2 $Z64 456" >> "$PUB/latest.txt"
+  installed; upgrade yes && has "FILE=$P1 -e URL=$R/$P1 -e SHA=$Z64 -e SIZE=123 -e MORE=$P2 $R/$P2 $Z64 456" &&
+  ! has "old-style.gguf" && grep -q "FILE='$P1'" "$INST/ani-chat" &&
+  has "run -d --name ani-model .* serve -m .*/models/.* $P1 -c 4096$" && memory_kept; }
+check "A split model (model2 line, parts under GitHub's 2 GiB limit): every part fetched, the launcher uses part 1" up_model2
+up_model2_bad() { for extra in "$P2 $R/$P2 $Z64" "../$P2 $R/$P2 $Z64 456" "$P2 $R/$P2 nothex! 456"; do publish 9.9.9
+    echo "model2 model.gguf $P1 $R/$P1 $Z64 123 $extra" >> "$PUB/latest.txt"
+    installed; upgrade yes; ! has "get_model.sh" && grep -q "FILE='model.gguf'" "$INST/ani-chat" && [ "$(ver)" = "$CURV" ] || return 1; done; }
+check "A malformed model2 line (missing word, a path, a bad checksum): nothing changes, the current version starts" up_model2_bad
+gm_parts() { for d in ANI_Mac ANI_Windows; do cmp -s "$HERE/get_model.sh" "$ROOT/$d/support/get_model.sh" || return 1; done
+  grep -q -- '-e MORE="$MORE"' "$HERE/install.sh" && grep -q -- '-e MORE="$MORE"' "$ROOT/ANI_Mac/support/install.sh" &&
+  grep -q -- '-e "MORE=$More"' "$ROOT/ANI_Windows/support/install.ps1"; }
+check "Split models: one get_model.sh for Linux, Mac and Windows, and every installer passes MORE to it" gm_parts
 up_engine() { publish 9.9.9; sed -i.bak 's|^image=.*|image=ghcr.io/ggml-org/llama.cpp:light-b99999|' "$PUB/latest.txt"; installed; upgrade yes &&
   has "pull -q ghcr.io/ggml-org/llama.cpp:light-b99999" && grep -q "IMAGE='ghcr.io/ggml-org/llama.cpp:light-b99999'" "$INST/ani-chat"; }
 check "A version with a new chat engine: the engine image is pulled and used" up_engine

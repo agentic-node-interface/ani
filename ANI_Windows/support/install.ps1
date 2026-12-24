@@ -26,6 +26,7 @@ if ($Small) {
   $Name = "Gemma 3n E2B"; $Size = "3026881888"; $About = "about 3 GB"
 }
 $Url = "https://huggingface.co/$Repo/resolve/$Rev/$File"
+$More = ""   # the other parts of a split model, four words each (see get_model.sh); none for these files
 function Say($m) { Write-Host "`n$m" -ForegroundColor Cyan }
 
 # 0. Friendly checks before changing anything ---------------------------------------------------------------------
@@ -148,7 +149,7 @@ podman volume create $Memory *> $null
 $old = @(podman volume ls -q 2>$null | Where-Object { $_ -match '^ani-[a-z]+-models$' }) | Select-Object -First 1
 $oldArgs = @(); if ($old) { $oldArgs = @("-v", "${old}:/old:ro") }
 # No redirection on this one: the percent line is drawn by the helper itself.
-podman run --rm @oldArgs -v "${Volume}:/models" -e "FILE=$File" -e "URL=$Url" -e "SHA=$Sha" -e "SIZE=$Size" $Helper sh /models/get_model.sh
+podman run --rm @oldArgs -v "${Volume}:/models" -e "FILE=$File" -e "URL=$Url" -e "SHA=$Sha" -e "SIZE=$Size" -e "MORE=$More" $Helper sh /models/get_model.sh
 Check "The AI model could not be downloaded. Start ANI again and it carries on from where it stopped."
 
 # 4. Launcher + desktop shortcut ----------------------------------------------------------------------------------
