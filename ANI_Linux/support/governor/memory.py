@@ -27,6 +27,12 @@ MAX_FACTS = 30          # facts kept
 RECENT_ENTRIES = 12     # lines of the most recent day given to the model
 ENTRY_CHARS = 220       # each of those lines is cut to this length
 
+# Wake-up rule (Phil, DECISIONS 2026-12-23 18:57, task f836944a): capture first, attribute after. What ANI hears
+# before it knows who spoke is saved AT ONCE under this tag, in /memory/unresolved/ (no person's folder), and moved
+# into the right person's memory by Memory.attach once the speaker is known. Phil's own term for the tag.
+UNRESOLVED = "speaker unresolved"
+UNRESOLVED_DIR = "unresolved"
+
 LOCKED = "I have memories from before, but I can't open them right now. I can still chat, and I won't touch them."
 
 
@@ -72,7 +78,7 @@ def chat_text(line):
     """One line of a day's chat as /memory DAY shows it, in local time: "13 Dec 2026 10:00  You: hello"."""
     ts, who, text = parse(line)
     text = safetext.clean(text)
-    return "%s  %s: %s" % (local(ts), "You" if who == "YOU" else "ANI", text)
+    return "%s  %s: %s" % (local(ts), {"YOU": "You", UNRESOLVED: "Someone (speaker unresolved)"}.get(who, "ANI"), text)
 
 
 # --- encryption: age does all of it ----------------------------------------------------------------------------
@@ -363,6 +369,10 @@ class Memory:
         self.days[day] = lines
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
         encrypt_to(self.path(day + ".log"), "\n".join(lines) + "\n")
+        self._learn(you, t)
+
+    def _learn(self, you, t):
+        """New facts in what the person said (find_facts) join facts.age. Shared by save_turn and attach."""
         new = find_facts(you)
         if new:
             for kind, text in new:
@@ -377,6 +387,37 @@ class Memory:
             notes = [l for l in self.facts if parse(l)[1] != "name"][-(MAX_FACTS - 1):]
             self.facts = names + notes
             encrypt_to(self.path("facts"), "\n".join(self.facts) + "\n")
+
+    def attach(self, lines, pending=None):
+        """Wake-up rule, second half (DECISIONS 2026-12-23 18:57, task f836944a): the speaker of these "speaker
+        unresolved" lines is now known to be this person. Each line moves into this person's day file for the day
+        it was heard, with its own time, as YOU (ANI's lines stay ANI), in time order; facts in it are learned as if
+        just said. The person's file is written FIRST and the lines leave the unresolved store only after, so a
+        failure in between can leave a line in both places, never in neither. Lines not in the store are skipped.
+        Returns how many were attached. Raises OSError when this memory cannot be written; then nothing moved."""
+        pending = pending or Pending()
+        if self.state == "locked" or not self.can_save:
+            raise OSError("memory cannot be changed now")
+        have = set(pending.lines())
+        take = [l for l in dict.fromkeys(lines) if l in have]
+        by_day = {}
+        for l in take:
+            by_day.setdefault(parse(l)[0][:10], []).append(l)
+        os.makedirs(self.dir, mode=0o700, exist_ok=True)
+        for day, ls in sorted(by_day.items()):
+            moved = []
+            for l in ls:
+                ts, who, text = parse(l)
+                moved.append("%s | %s | %s" % (ts, "ANI" if who == "ANI" else "YOU", text))
+            merged = sorted(self.read_day(day) + moved, key=lambda x: parse(x)[0])   # stable: same-second order kept
+            self.days[day] = merged
+            encrypt_to(self.path(day + ".log"), "\n".join(merged) + "\n")
+        for l in take:
+            ts, who, text = parse(l)
+            if who != "ANI":
+                self._learn(text, datetime.datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ"))
+        pending.remove(take)
+        return len(take)
 
     @staticmethod
     def shown(line):
@@ -445,3 +486,53 @@ class Memory:
             return ""
         return ("\n\n" + "\n".join(out) + "\n\nUse what you remember only when it helps the answer. "
                 "Do not recite it. If you know the person's name, you may use it.")
+
+
+class Pending:
+    """The "speaker unresolved" store: /memory/unresolved/<day>.log.age, the same line format and encryption as a
+    person's day files, with UNRESOLVED (or ANI) as the speaker. It belongs to no person: no person's Memory, /memory
+    or for_model ever reads it, so a stranger's words never reach the owner's chat, or the reverse, before attach.
+      add(text)        save what was just heard NOW, before anyone knows who said it. Returns the line saved.
+      lines()          every line still waiting, oldest first.
+      remove(lines)    drop exactly these lines (Memory.attach calls it after the person's file is written).
+    Nothing waits on identity and nothing is dropped for lack of it. A write that cannot happen (no key) raises
+    OSError so the caller can say so; it is never silent."""
+
+    def __init__(self, dir=None):
+        self.dir = dir or os.path.join(MEM, UNRESOLVED_DIR)
+
+    def _days(self):
+        return sorted(os.path.basename(f)[:-8] for f in glob.glob(os.path.join(self.dir, "*.log.age"))
+                      if DAY_FILE_RE.fullmatch(os.path.basename(f)))
+
+    def _read(self, day):
+        p = os.path.join(self.dir, day + ".log.age")
+        return [l for l in decrypt(p).splitlines() if parse(l)] if os.path.exists(p) else []
+
+    def _write(self, day, lines):
+        p = os.path.join(self.dir, day + ".log.age")
+        if lines:
+            encrypt_to(p, "\n".join(lines) + "\n")
+        elif os.path.exists(p):
+            os.remove(p)
+
+    def add(self, text, who=UNRESOLVED, t=None):
+        if not (os.path.isdir(MEM) and os.path.isfile(KEY) and os.path.exists(AGE)):
+            raise OSError("memory cannot be written now")
+        t = t or now_utc()
+        line = entry(who if who == "ANI" else UNRESOLVED, text, t)
+        day = t.strftime("%Y-%m-%d")
+        os.makedirs(self.dir, mode=0o700, exist_ok=True)
+        self._write(day, self._read(day) + [line])
+        return line
+
+    def lines(self):
+        return [l for d in self._days() for l in self._read(d)]
+
+    def remove(self, lines):
+        drop = set(lines)
+        for d in self._days():
+            have = self._read(d)
+            kept = [l for l in have if l not in drop]
+            if len(kept) != len(have):
+                self._write(d, kept)
