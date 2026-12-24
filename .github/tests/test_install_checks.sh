@@ -453,6 +453,28 @@ uninstall_memory() {
     grep -q "podman rmi localhost/ani-governor:latest" "$T/calls" && grep -q "secret-tool clear app ani key ani-memory-key" "$T/calls"
 }
 check "Uninstall removes the memory volume, the key (keyring and Podman), any leftover pod and the governor image" uninstall_memory
+# Uninstall removes only what the installer recorded in its "created" file (Mac: Podman VM; --purge: Podman).
+mac_uninstall() {  # mac_uninstall <created lines or ""> <uninstall args...> ; output in $out, calls in $T/calls
+  made=$1; shift
+  rm -rf "$T/calls" "$T/home3"; mkdir -p "$T/home3/Library/Logs/ANI"
+  [ -n "$made" ] && printf '%s\n' $made > "$T/home3/Library/Logs/ANI/created"
+  out=$(ANI_TEST_UNAME_S=Darwin HOME="$T/home3" PATH="$T/bin:$PATH" sh "$HERE/uninstall.sh" "$@" 2>&1)
+  return 0   # the fake podman says every part is still there, so the exit code is 1 here
+}
+vm_made() { mac_uninstall vm && grep -q "podman machine rm -f" "$T/calls" && ! grep -q "brew" "$T/calls" &&
+  [ ! -e "$T/home3/Library/Logs/ANI/created" ]; }
+check "Mac uninstall removes the Podman VM the installer created, and keeps Podman" vm_made
+vm_before() { mac_uninstall "" && ! grep -q "podman machine rm" "$T/calls" && grep -q "podman machine stop" "$T/calls"; }
+check "Mac uninstall leaves a Podman VM that was there before ANI (stopped again, not removed)" vm_before
+purge_keeps() { mac_uninstall "" --purge && ! grep -q "brew uninstall" "$T/calls" &&
+  ! grep -q "podman machine rm" "$T/calls" && printf '%s' "$out" | grep -q "so it stays"; }
+check "Mac --purge keeps a Podman that was there before ANI" purge_keeps
+purge_made() { mac_uninstall "podman vm" --purge && grep -q "brew uninstall podman" "$T/calls" &&
+  grep -q "podman machine rm -f" "$T/calls"; }
+check "Mac --purge removes Podman and its VM when the installer installed them" purge_made
+records() { grep -q '^  record podman$' "$HERE/install.sh" && grep -q '^    record vm$' "$HERE/install.sh" &&
+  grep -q 'mkdir -p "$DEST/Desktop"' "$HERE/install.sh"; }
+check "Installer records Podman and the VM when it creates them, and makes the Mac Desktop folder" records
 installer_memory() {
   grep -q 'get_age.sh' "$HERE/install.sh" && grep -q 'AGE_SHA_AMD64="[0-9a-f]\{64\}"' "$HERE/install.sh" &&
   grep -q 'get_age.sh' "$ROOT/ANI_Windows/support/install.ps1" && grep -q 'launch.ps1' "$ROOT/ANI_Windows/support/install.ps1" &&

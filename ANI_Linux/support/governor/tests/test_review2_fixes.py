@@ -498,11 +498,13 @@ apilog = next(l for l in sh.splitlines() if l.strip().startswith("APILOG="))
 check("run_pod.sh: the API has a folder it can write, and its events and log go there",
       "$APILOG" in sh[sh.index('--name "$POD-api"'):sh.index("/governor/api.py")]
       and "ANI_EVENTS_FILE=/apilog/events.jsonl" in apilog and "ANI_LOG=/apilog/" in apilog and ":ro" not in apilog, apilog)
-check("run_pod.sh: the API's memory mount stays read-only", '-v "$MEMORY:/memory:ro" $UNRES $APILOG' in sh)
+check("run_pod.sh: the API's memory mount stays read-only",
+      '-v "$MEMORY:/memory:ro" ${UNRES:+-v "$UNRES:/memory/unresolved:z"} $APILOG' in sh)
 unres = [l for l in sh.splitlines() if "UNRES=" in l]
 check("run_pod.sh: the one folder of memory the API may write is /memory/unresolved, nothing wider",
-      len(unres) == 2 and unres[0].strip() == 'UNRES=""'
-      and 'UNRES="-v $MP/unresolved:/memory/unresolved:z"' in unres[1], unres)
+      len(unres) == 2 and unres[0].strip().startswith('UNRES=""')
+      and 'UNRES="$MP/unresolved"' in unres[1]
+      and sh.count(":/memory/unresolved:z") == 1, unres)
 
 CHECK = os.path.join(GOV, "event_check.sh")
 

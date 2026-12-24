@@ -3,8 +3,11 @@
 # Normally started by Uninstall_ANI in the folder above. By hand:
 #
 #   sh uninstall.sh           # removes the chat launcher, desktop icon, AI model, ANI's memory and its key,
-#                             # the install log and the container images
-#   sh uninstall.sh --purge   # also removes Podman itself (and, on macOS, its VM)
+#                             # the install log, the container images and, on macOS, the Podman VM if the
+#                             # installer created it
+#   sh uninstall.sh --purge   # also removes Podman itself, but only if the installer installed it
+#
+# A Podman or Podman VM that was on the computer before ANI is never removed; a VM that was stopped is left stopped.
 #
 # Safe to run more than once.
 set -u
@@ -15,11 +18,19 @@ VOLUME="ani-models"
 MEMORY="ani-memory"
 KEYNAME="ani-memory-key"
 PURGE=0; [ "${1:-}" = "--purge" ] && PURGE=1
-OS=$(uname -s)
+OS=${ANI_TEST_UNAME_S:-$(uname -s)}
 say() { printf '\n%s\n' "$*"; }
+# The installer lists what it added beyond ANI's own files (Podman, the Podman VM) in a "created" file next to its log.
+LOGDIRS="$HOME/Library/Logs/ANI ${XDG_STATE_HOME:-$HOME/.local/state}/ani"
+MADE=$(for d in $LOGDIRS; do cat "$d/created" 2>/dev/null; done)
+made() { printf '%s\n' "$MADE" | grep -qx "$1"; }
+VM_WAS=""
 
 if command -v podman >/dev/null 2>&1; then
-  [ "$OS" = "Darwin" ] && podman machine start >/dev/null 2>&1
+  if [ "$OS" = "Darwin" ]; then
+    VM_WAS=$(podman machine inspect --format '{{.State}}' 2>/dev/null)
+    podman machine start >/dev/null 2>&1
+  fi
   say "Stopping any running chat"
   ids=$(podman ps -aq --filter "ancestor=$IMAGE" 2>/dev/null)
   [ -n "$ids" ] && podman rm -f $ids >/dev/null 2>&1
@@ -34,12 +45,18 @@ if command -v podman >/dev/null 2>&1; then
   say "Removing the container images"
   podman rmi "$IMAGE" >/dev/null 2>&1 || true
   podman rmi "$HELPER" >/dev/null 2>&1 || true   # left alone if another container still uses it
+  if [ "$OS" = "Darwin" ]; then
+    if made vm || { [ "$PURGE" = 1 ] && made podman; }; then
+      say "Removing the Podman virtual machine the installer created"
+      podman machine stop >/dev/null 2>&1; podman machine rm -f >/dev/null 2>&1
+    fi
+  fi
 else
   echo "Podman is not installed; nothing to remove inside it."
 fi
 
 say "Removing the launcher, icons and install log"
-rm -f "$HOME/Library/Logs/ANI/install.log" "${XDG_STATE_HOME:-$HOME/.local/state}/ani/install.log"
+for d in $LOGDIRS; do rm -f "$d/install.log" "$d/created"; done
 rmdir "$HOME/Library/Logs/ANI" "${XDG_STATE_HOME:-$HOME/.local/state}/ani" 2>/dev/null
 rm -f "$HOME/.local/bin/ani-chat" \
       "$HOME/.local/share/applications/ani-chat.desktop" \
@@ -47,10 +64,11 @@ rm -f "$HOME/.local/bin/ani-chat" \
       "$HOME/Desktop/ANI_Chat.command" \
       "$HOME/Desktop/ANI Chat.command"   # name used by earlier versions
 
-if [ "$PURGE" = 1 ] && command -v podman >/dev/null 2>&1; then
+if [ "$PURGE" = 1 ] && command -v podman >/dev/null 2>&1 && ! made podman; then
+  say "Podman was on this computer before ANI (or ANI did not record installing it), so it stays."
+elif [ "$PURGE" = 1 ] && command -v podman >/dev/null 2>&1; then
   say "Removing Podman (--purge)"
   if [ "$OS" = "Darwin" ]; then
-    podman machine stop >/dev/null 2>&1; podman machine rm -f >/dev/null 2>&1
     brew uninstall podman
   elif command -v apt-get >/dev/null 2>&1; then sudo apt-get remove -y podman
   elif command -v dnf >/dev/null 2>&1; then sudo dnf remove -y podman
@@ -67,6 +85,11 @@ if command -v podman >/dev/null 2>&1; then
   podman volume exists "$MEMORY" 2>/dev/null && left="$left memory"
   podman secret inspect "$KEYNAME" >/dev/null 2>&1 && left="$left key"
   podman image exists "$IMAGE" 2>/dev/null && left="$left image"
+  [ "$OS" = "Darwin" ] && made vm && podman machine inspect >/dev/null 2>&1 && left="$left virtual-machine"
+fi
+# A VM that was there before ANI and was stopped is left stopped (this script started it above).
+if [ "$OS" = "Darwin" ] && [ "$VM_WAS" != "running" ] && command -v podman >/dev/null 2>&1 && podman machine inspect >/dev/null 2>&1; then
+  podman machine stop >/dev/null 2>&1
 fi
 if [ -z "$left" ]; then say "Done. ANI is removed."
 else say "Some parts could not be removed:$left"; exit 1

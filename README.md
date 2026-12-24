@@ -31,10 +31,11 @@ It is one small download for every kind of computer. Inside is one folder per sy
 4. **Double-click `Start_ANI`**. The first time it installs everything (about 4 GB, so it can take a while) and
    then the chat opens. After that, the same double-click just opens the chat.
 5. **Chat**: type a question and press Enter. To quit, type `/exit`.
-   Next time you can also use the **ANI** icon on your desktop.
+   Next time you can also use the **ANI** icon on your desktop (on a Mac it is called `ANI_Chat`).
 
 To remove it again, double-click `Uninstall_ANI` in the same folder. It removes everything the installer added,
-including ANI's memory of your chats.
+including ANI's memory of your chats and, on a Mac, the Podman virtual machine if the installer made it. A Podman
+(or Podman virtual machine) that was on your computer before ANI is left as it was.
 
 By the way, if you only want to install it and not open the chat yet, run `Start_ANI` with `--install-only`
 from a terminal. And once it is installed, the **ANI** icon on your desktop only opens the chat.

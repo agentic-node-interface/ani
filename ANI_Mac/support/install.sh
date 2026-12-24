@@ -5,7 +5,7 @@
 #   sh install.sh            # Gemma 3n E2B (about 3 GB download, needs about 4 GB free RAM)
 #   sh install.sh --small    # Gemma 3 1B instead, for 4 GB boards such as a Raspberry Pi 4 (4 GB)
 #
-# After install, open the chat with Start_ANI, the ANI icon on the desktop, or `ani-chat`. The chat runs with
+# After install, open the chat with Start_ANI, the ANI icon on the desktop (ANI_Chat on a Mac), or `ani-chat`. The chat runs with
 # --network none, so it works with the network unplugged. The screen shows a few plain lines; the full detail
 # goes to the install log.
 set -eu
@@ -92,6 +92,10 @@ URL="https://huggingface.co/$REPO/resolve/$REV/$FILE"
 if [ -n "${ANI_TEST_DEST:-}" ]; then LOGDIR="$DEST/state"
 elif [ "$OS" = "Darwin" ]; then LOGDIR="$HOME/Library/Logs/ANI"; else LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/ani"; fi
 mkdir -p "$LOGDIR"; LOG="$LOGDIR/install.log"
+# What this install added beyond ANI's own files (Podman, the Podman VM). Uninstall removes only what is listed here,
+# so a Podman or VM that was on the computer before ANI is left alone.
+CREATED="$LOGDIR/created"
+record() { grep -qx "$1" "$CREATED" 2>/dev/null || echo "$1" >> "$CREATED"; }
 { echo; echo "==== ANI install $(date) : $OS $ARCH, $MEM_GB GB memory, $NAME"; } >> "$LOG"
 note() { echo "-- $*" >> "$LOG"; }
 fail() { printf '\n%s\nNothing is broken; you can simply try again.\nThe details are in: %s\n' "$*" "$LOG"; exit 1; }
@@ -112,6 +116,7 @@ if ! command -v podman >/dev/null 2>&1; then
   elif command -v pacman >/dev/null 2>&1; then sudo pacman -S --noconfirm podman >> "$LOG" 2>&1 || fail "Podman could not be installed."
   else fail "Please install Podman with your system's package manager, then start ANI again."
   fi
+  record podman
 else
   say "Step 1 of 3: Podman, the program that runs ANI, is already installed"
 fi
@@ -142,8 +147,10 @@ fi
 # macOS runs containers in a small Linux VM; the default VM is too small for the model.
 if [ "$OS" = "Darwin" ]; then
   if ! podman machine inspect >/dev/null 2>&1; then
+    echo "  Setting up Podman's virtual machine (6 GB of memory). This takes a minute or two."
     note "creating the Podman VM (6 GB RAM)"
     podman machine init --memory 6144 --cpus "$(sysctl -n hw.ncpu)" >> "$LOG" 2>&1 || fail "The Podman virtual machine could not be created."
+    record vm
   fi
   podman machine start >> "$LOG" 2>&1 || true
 fi
@@ -184,6 +191,7 @@ BIN="$DEST/.local/bin"; mkdir -p "$BIN"
 chmod +x "$BIN/ani-chat"
 
 if [ "$OS" = "Darwin" ]; then
+  mkdir -p "$DEST/Desktop"
   printf '#!/bin/sh\nexec "%s"\n' "$BIN/ani-chat" > "$DEST/Desktop/ANI_Chat.command"
   chmod +x "$DEST/Desktop/ANI_Chat.command"
 elif [ -d "$DEST/.local/share" ]; then
@@ -214,5 +222,6 @@ if podman run --rm --network none -v "$VOLUME:/models:ro" "$IMAGE" -m "/models/$
 else
   fail "ANI was installed, but its first test answer did not come back."
 fi
-echo "Next time, open it with Start_ANI or the ANI icon on your desktop."
+if [ "$OS" = "Darwin" ]; then echo "Next time, open it with Start_ANI or ANI_Chat on your desktop."
+else echo "Next time, open it with Start_ANI or the ANI icon on your desktop."; fi
 echo "ANI remembers your chats. That memory is kept encrypted, inside Podman on this computer, and nowhere else."

@@ -3,9 +3,11 @@
 # Normally started by Uninstall_ANI in the folder above. By hand:
 #
 #   sh uninstall.sh           # removes the chat launcher, ani-permissions and its settings, ani-memory, desktop icon, AI
-#                             # model, ANI's memory and its key,
-#                             # the install log, the governor's files, any leftover ANI pod and the container images
-#   sh uninstall.sh --purge   # also removes Podman itself (and, on macOS, its VM)
+#                             # model, ANI's memory and its key, the install log, the governor's files, any leftover
+#                             # ANI pod, the container images and, on macOS, the Podman VM if the installer created it
+#   sh uninstall.sh --purge   # also removes Podman itself, but only if the installer installed it
+#
+# A Podman or Podman VM that was on the computer before ANI is never removed; a VM that was stopped is left stopped.
 #
 # Safe to run more than once.
 set -u
@@ -24,8 +26,13 @@ PYBASE="docker.io/library/python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e67
 CFGDIR="$HOME/.config/containers"
 HERE=$(cd "$(dirname "$0")" && pwd)
 PURGE=0; [ "${1:-}" = "--purge" ] && PURGE=1
-OS=$(uname -s)
+OS=${ANI_TEST_UNAME_S:-$(uname -s)}
 say() { printf '\n%s\n' "$*"; }
+# The installer lists what it added beyond ANI's own files (Podman, the Podman VM) in a "created" file next to its log.
+LOGDIRS="$HOME/Library/Logs/ANI ${XDG_STATE_HOME:-$HOME/.local/state}/ani"
+MADE=$(for d in $LOGDIRS; do cat "$d/created" 2>/dev/null; done)
+made() { printf '%s\n' "$MADE" | grep -qx "$1"; }
+VM_WAS=""
 
 # ANI's signature rule in Podman (ani_trust_setup.py): the person's containers config is put back exactly as it was
 # before ANI. First, while the governor's copy of the tool (or the download's) is still there.
@@ -51,7 +58,10 @@ if [ -f "$UNIT" ]; then
   systemctl --user daemon-reload >/dev/null 2>&1
 fi
 if command -v podman >/dev/null 2>&1; then
-  [ "$OS" = "Darwin" ] && podman machine start >/dev/null 2>&1
+  if [ "$OS" = "Darwin" ]; then
+    VM_WAS=$(podman machine inspect --format '{{.State}}' 2>/dev/null)
+    podman machine start >/dev/null 2>&1
+  fi
   say "Stopping any running chat"
   podman pod rm -f "$POD" >/dev/null 2>&1 || true
   for i in "$IMAGE" "$GOV_IMAGE"; do
@@ -81,6 +91,12 @@ if command -v podman >/dev/null 2>&1; then
   done
   podman rmi "$GOV_BASE" >/dev/null 2>&1 || true   # left alone if another container still uses it
   podman rmi "$HELPER" >/dev/null 2>&1 || true   # left alone if another container still uses it
+  if [ "$OS" = "Darwin" ]; then
+    if made vm || { [ "$PURGE" = 1 ] && made podman; }; then
+      say "Removing the Podman virtual machine the installer created"
+      podman machine stop >/dev/null 2>&1; podman machine rm -f >/dev/null 2>&1
+    fi
+  fi
 else
   echo "Podman is not installed; nothing to remove inside it."
 fi
@@ -94,8 +110,8 @@ say "Removing the launcher, icons and install log"
 for f in release.txt manifest.json files; do   # what install.sh checked a signed release with
   rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/ani/signed-check/$f" "$HOME/Library/Logs/ANI/signed-check/$f"; done
 rmdir "${XDG_STATE_HOME:-$HOME/.local/state}/ani/signed-check" "$HOME/Library/Logs/ANI/signed-check" 2>/dev/null
-rm -f "$HOME/Library/Logs/ANI/install.log" "${XDG_STATE_HOME:-$HOME/.local/state}/ani/install.log" \
-      "${XDG_STATE_HOME:-$HOME/.local/state}/ani/events-stopped"   # ani-events: time of the last stop
+for d in $LOGDIRS; do rm -f "$d/install.log" "$d/created"; done
+rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/ani/events-stopped"   # ani-events: time of the last stop
 rmdir "$HOME/Library/Logs/ANI" "${XDG_STATE_HOME:-$HOME/.local/state}/ani" 2>/dev/null
 rm -f "$HOME/.local/bin/ani-server" "$HOME/.local/bin/ani-chat" "$HOME/.local/bin/ani-permissions" "$HOME/.local/bin/ani-users" "$HOME/.local/bin/ani-pair" "$HOME/.local/bin/ani-events" "$HOME/.local/bin/ani-memory" \
       "$HOME/.local/share/applications/ani-chat.desktop" \
@@ -114,10 +130,11 @@ rmdir "$GOVDIR/tools" "$GOVDIR/searxng" "$GOVDIR" "$HOME/.local/share/ani" 2>/de
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions"
 rmdir "${XDG_CONFIG_HOME:-$HOME/.config}/ani" 2>/dev/null
 
-if [ "$PURGE" = 1 ] && command -v podman >/dev/null 2>&1; then
+if [ "$PURGE" = 1 ] && command -v podman >/dev/null 2>&1 && ! made podman; then
+  say "Podman was on this computer before ANI (or ANI did not record installing it), so it stays."
+elif [ "$PURGE" = 1 ] && command -v podman >/dev/null 2>&1; then
   say "Removing Podman (--purge)"
   if [ "$OS" = "Darwin" ]; then
-    podman machine stop >/dev/null 2>&1; podman machine rm -f >/dev/null 2>&1
     brew uninstall podman
   elif command -v apt-get >/dev/null 2>&1; then sudo apt-get remove -y podman
   elif command -v dnf >/dev/null 2>&1; then sudo dnf remove -y podman
@@ -141,6 +158,11 @@ if command -v podman >/dev/null 2>&1; then
   podman image exists "$IMAGE" 2>/dev/null && left="$left image"
   podman image exists "$GOV_IMAGE" 2>/dev/null && left="$left governor-image"
   podman pod exists "$POD" 2>/dev/null && left="$left pod"
+  [ "$OS" = "Darwin" ] && made vm && podman machine inspect >/dev/null 2>&1 && left="$left virtual-machine"
+fi
+# A VM that was there before ANI and was stopped is left stopped (this script started it above).
+if [ "$OS" = "Darwin" ] && [ "$VM_WAS" != "running" ] && command -v podman >/dev/null 2>&1 && podman machine inspect >/dev/null 2>&1; then
+  podman machine stop >/dev/null 2>&1
 fi
 if [ -z "$left" ]; then say "Done. ANI is removed."
 else say "Some parts could not be removed:$left"; exit 1
