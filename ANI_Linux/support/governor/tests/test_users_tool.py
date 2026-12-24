@@ -143,6 +143,39 @@ rc, _, err = run("remove", "nobody")
 check("removing someone not here is refused", rc != 0 and "no one called" in err, err)
 check("the owner's memory root was never touched", os.path.isdir(MEM) and os.path.isfile(USERS))
 
+# waiting lines (task e2fa821d): what a removed person asked over the API and the start-up pass never moved
+import memory  # noqa: E402
+P = memory.Pending()
+
+
+def person(name):
+    return next(u for u in registry.users(USERS) if u.id == name)
+
+
+run("add", "Ray")
+ray = person("ray")
+P.add_turn(ray.id, ray.created, "remember that my bike is blue", "Noted, your bike is blue.")
+other = P.add("someone else said this")
+rc, out, _ = run("remove", "ray", "--keep")
+check("remove --keep moves their waiting lines into the kept memory", rc == 0 and not P.for_person(ray.id, ray.created)
+      and "Moved 2 lines" in out, out)
+kept = memory.Memory(memory.folder(ray))
+check("the kept memory has what they asked", any("my bike is blue" in l for d in kept.day_names()
+                                                 for l in kept.read_day(d)), kept.day_names())
+check("other waiting lines are not touched", other in P.lines(), P.lines())
+run("add", "Ash")
+ash = person("ash")
+P.add_turn(ash.id, ash.created, "remember that I am allergic to nuts", "Noted.")
+rc, out, _ = run("remove", "ash", "--delete")
+check("remove --delete drops their waiting lines", rc == 0 and not P.for_person(ash.id, ash.created)
+      and "Deleted 2 waiting lines" in out and not any("allergic" in l for l in P.lines()), out)
+check("delete leaves the other waiting lines", other in P.lines(), P.lines())
+rc, out, _ = run("add", "Ray")
+check("someone new called Ray does not get the old Ray's lines",
+      not P.for_person(person("ray").id, person("ray").created), P.lines())
+P.remove([other])
+run("remove", "ray", "--delete")
+
 # usage
 check("no arguments: usage, exit 2", run()[0] == 2)
 check("unknown command: usage, exit 2", run("grant", "sam")[0] == 2)

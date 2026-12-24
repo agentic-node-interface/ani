@@ -64,6 +64,9 @@ jobs:
       - name: Wake-up rule (heard before the speaker is known is saved at once, attached to the person after)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_unresolved.py
+      - name: Waiting phone lines (ani-memory show counts them, export writes waiting.txt; ani-users remove moves or deletes them)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_memory_waiting.py
       - name: A turn is never dropped silently (held when memory cannot be written, written when it can)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_save_turn_held.py

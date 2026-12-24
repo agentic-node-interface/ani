@@ -8,6 +8,9 @@ private tmpfs file, or Podman's secret store). It reuses memory.py, so it reads 
     python3 memory_export.py show [PERSON]                 print facts, then the days with their line counts
     python3 memory_export.py export FOLDER [PERSON|--all]  write facts.txt and one YYYY-MM-DD.txt per day into FOLDER
 
+Lines a person asked over the API that ANI has not moved into their days yet (/memory/unresolved, tagged for them)
+are counted by show and written to waiting.txt by export (task e2fa821d).
+
 PERSON is an id or name from users.json (ani-users list), default the owner. --all exports everyone, one subfolder per
 person id. FOLDER must exist and be empty; it is made 0700 and every file 0600. Everything is decrypted first and
 nothing is written unless all of it opened, so a missing or wrong key writes nothing. The memory is never changed.
@@ -75,6 +78,19 @@ def read(u):
         raise Locked()
 
 
+def waiting(u):
+    """What this person asked over the API that the start-up pass has not moved into their days yet (task e2fa821d):
+    the lines in /memory/unresolved tagged for exactly them. Raises Locked when the store cannot be opened."""
+    try:
+        return memory.Pending().for_person(u.id, u.created)
+    except OSError:
+        raise Locked()
+
+
+def count(n, what):
+    return "%d %s%s" % (n, what, "" if n == 1 else "s")
+
+
 def facts_text(facts):
     return "\n".join(memory.fact_text(l) for l in facts) + "\n" if facts else "Nothing yet.\n"
 
@@ -86,11 +102,14 @@ def show(name=None):
         return 4
     try:
         got = read(u)
+        wait = waiting(u)
     except Locked:
         print(LOCKED)
         return 3
+    note = ("Waiting: %s asked over the API, moved into these days when ANI next starts." % count(len(wait), "line")
+            if wait else "")
     if got is None:
-        print("ANI has no memory of %s yet." % who(u))
+        print("ANI has no memory of %s yet." % who(u) + ("\n" + note if note else ""))
         return 0
     facts, days = got
     print("What ANI remembers about %s:" % who(u))
@@ -98,15 +117,19 @@ def show(name=None):
     print("Days of chats:" if days else "Days of chats: none yet")
     for d in sorted(days):
         print("  %s  %d line%s" % (d, len(days[d]), "" if len(days[d]) == 1 else "s"))
-    if days:
+    if note:
+        print(note)
+    if days or wait:
         print("To read the chats in full, take a copy: ani-memory export FOLDER")
     return 0
 
 
-def files_of(facts, days, sub=""):
+def files_of(facts, days, sub="", wait=()):
     out = {os.path.join(sub, "facts.txt"): facts_text(facts)}
     for d, lines in days.items():
         out[os.path.join(sub, d + ".txt")] = "".join(memory.chat_text(l) + "\n" for l in lines)
+    if wait:                 # asked over the API, not moved into the days yet (task e2fa821d)
+        out[os.path.join(sub, "waiting.txt")] = "".join(memory.chat_text(l) + "\n" for l in wait)
     return out
 
 
@@ -152,15 +175,18 @@ def export(dest, name=None, everyone=False):
             print("No one called %s uses ANI here. ani-users list shows who does. Nothing was written." % name)
             return 4
         chosen = [u]
-    files, n_people, n_days = {}, 0, 0
+    files, n_people, n_days, n_wait = {}, 0, 0, 0
     try:
         for u in chosen:                     # all of it decrypted before anything is written
             got = read(u)
-            if got is None:
+            wait = waiting(u)
+            if got is None and not wait:
                 continue
-            files.update(files_of(got[0], got[1], u.id if everyone else ""))
+            facts, days = got or ([], {})
+            files.update(files_of(facts, days, u.id if everyone else "", wait))
             n_people += 1
-            n_days += len(got[1])
+            n_days += len(days)
+            n_wait += len(wait)
     except Locked:
         print(LOCKED)
         return 3
@@ -170,7 +196,8 @@ def export(dest, name=None, everyone=False):
     if not write(dest, files):
         print("The export could not be written. Nothing was kept.")
         return 7
-    days = "%d day file%s" % (n_days, "" if n_days == 1 else "s")
+    days = count(n_days, "day file") + (", and waiting.txt with %s asked over the API not moved yet"
+                                        % count(n_wait, "line") if n_wait else "")
     if everyone:
         print("Exported the memory of %d %s, one folder each: facts.txt and %s." % (
             n_people, "person" if n_people == 1 else "people", days))

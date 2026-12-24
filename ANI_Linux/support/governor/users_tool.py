@@ -14,7 +14,9 @@ Rules (plan review, sandcrawler 3 and threepio 3):
   and tailscale need internet on (ani-permissions allow internet first).
 - users.json is written whole to a temporary file and renamed into place (0600), so a running ANI never reads half a
   file. Memory folders are only ever inside the memory volume (memory.folder checks it).
-- Remove keeps the memory folder unless "delete" is typed (or --delete given): anything else keeps it.
+- Remove keeps the memory folder unless "delete" is typed (or --delete given): anything else keeps it. What they
+  asked over the API and is still waiting in /memory/unresolved goes the same way: moved into the kept folder, or
+  deleted with it (task e2fa821d).
 """
 import json
 import os
@@ -136,6 +138,7 @@ def cmd_remove(path, name, choice=None, ask=input):
         print("Note: the programs paired as %s could not be removed here; they are refused anyway." % (u.name or u.id))
     if gone:
         print("%d paired program%s can no longer use ANI as %s." % (gone, "" if gone == 1 else "s", u.name or u.id))
+    waiting(u, folder, delete)
     if delete and folder and os.path.isdir(folder):
         shutil.rmtree(folder)
         print("Removed %s and deleted their memory." % (u.name or u.id))
@@ -143,6 +146,35 @@ def cmd_remove(path, name, choice=None, ask=input):
         print("Removed %s. Their memory is kept%s." % (u.name or u.id, " in " + os.path.relpath(folder, memory.MEM)
                                                           if folder and os.path.isdir(folder) else ""))
     return 0
+
+
+def waiting(u, folder, delete):
+    """What this person asked over the API that the start-up pass has not moved yet (task e2fa821d): lines in
+    /memory/unresolved tagged 'person <id> <created>'. Once they are removed no pass will ever move them, so they are
+    dealt with now: delete drops them with the rest of the memory; keep moves them into the kept folder first. If
+    that cannot be written here they stay in the store, and the person is told how many."""
+    pending = memory.Pending()
+    try:
+        mine = pending.for_person(u.id, u.created)
+    except OSError:
+        mine = None
+    if not mine:
+        return
+    n = len(mine)
+    lines = "%d waiting line%s" % (n, "" if n == 1 else "s")
+    if delete:
+        pending.remove(mine)
+        print("Deleted %s %s asked over the API." % (lines, u.name or u.id))
+        return
+    try:
+        if not folder:
+            raise OSError("no memory folder")
+        moved = memory.Memory(folder).attach_own(u.id, u.created, pending)
+        print("Moved %d line%s %s asked over the API into their kept memory." % (moved, "" if moved == 1 else "s",
+                                                                                 u.name or u.id))
+    except (OSError, ValueError):
+        print("Note: %s from %s stay in the unresolved store (memory cannot be written here)." % (lines,
+                                                                                                  u.name or u.id))
 
 
 USAGE = "usage: ani-users list | add NAME [--tools time,memory] | remove NAME [--keep|--delete]"
