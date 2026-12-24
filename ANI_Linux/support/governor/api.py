@@ -4,8 +4,11 @@ Plain HTTP and JSON. Documented in API.md. Standard library only.
 
 Runs as its own container in the ANI pod (same image as the governor). It listens on port 8790 inside the pod; the
 launcher publishes that port on this computer's loopback only (127.0.0.1), and the pod's Tailscale container can
-serve it to the person's own tailnet once they turn that on. Memory is mounted read-only here: in version 1 the
-API answers questions but does not add to the memory (the chat window is the one writer). Its events and its log
+serve it to the person's own tailnet once they turn that on. Memory is mounted read-only here: the API never
+writes a person's memory files (the chat window is the one writer). What a paired person asks is still remembered
+(task 91321124): the API saves each turn at once in the "speaker unresolved" store (/memory/unresolved, the one
+folder it may write), tagged with the person it belongs to, and the chat window or the start-up pass moves it into
+that person's day file. Until then the API answers with those turns in mind. Its events and its log
 go to a small folder of its own (ANI_EVENTS_FILE, ANI_LOG; run_pod.sh), which ani-events reads too.
 
 Every token belongs to one person (pairing.py, plan item 8): a question asked with it is answered from that person's
@@ -64,10 +67,18 @@ class _Gov:
             return gov
         person = registry.user(gov.user.id) or gov.user
         folder = memory.folder(person)
-        sig = _signature(folder)
+        # The turns this person asked over the API that are not in their files yet (in the store, or held here)
+        # are part of what the API knows: the signature covers the store and the held list too.
+        sig = (_signature(folder), _signature(memory.Pending().dir), _Held.count(person.id, person.created))
         with cls.lock:
             if getattr(gov, "_mem_sig", None) != sig or gov.mem.dir != folder:
-                gov.user, gov.mem, gov._mem_sig = person, memory.Memory(folder), sig
+                mem = memory.Memory(folder)
+                try:
+                    mem.overlay(memory.Pending().for_person(person.id, person.created)
+                                + _Held.lines(person.id, person.created))
+                except (OSError, ValueError):
+                    pass                        # the store cannot be read now: the person's own files still answer
+                gov.user, gov.mem, gov._mem_sig = person, mem, sig
         return gov
 
     @classmethod
@@ -82,6 +93,61 @@ def _signature(folder):
                             if e.name.endswith(".age")))
     except OSError:
         return ()
+
+
+class _Held:
+    """Turns the store would not take (no key, the folder read-only, a failed write): kept in this process with
+    their own time and written, oldest first, the next time a turn can be saved. Never dropped silently (DECISIONS
+    2026-12-23, "never leave a memory on the table"); readable text stays in RAM only, so they are lost if the API
+    stops first, and /v1/ask says so with "remembered": false."""
+    turns = []                  # (uid, created, you, ani, time)
+    lock = threading.Lock()
+    said = False
+
+    @classmethod
+    def count(cls, uid, created):
+        return sum(1 for t in cls.turns if t[:2] == (uid, created))
+
+    @classmethod
+    def lines(cls, uid, created):
+        out = []
+        for u, c, you, ani, t in list(cls.turns):
+            if (u, c) == (uid, created):
+                who = memory.tag(u, c)
+                out += [memory.entry(memory.PERSON + who, you, t), memory.entry(memory.ANI_TO + who, ani, t)]
+        return out
+
+    @classmethod
+    def save(cls, uid, created, you, ani):
+        """True when this turn and every held one are in the store now."""
+        with cls.lock:
+            cls.turns.append((uid, created, you, ani, memory.now_utc()))
+            try:
+                pending = memory.Pending()
+                while cls.turns:
+                    u, c, y, a, t = cls.turns[0]
+                    pending.add_turn(u, c, y, a, t)
+                    cls.turns.pop(0)        # only after the store has it: a retry never doubles a turn
+            except (OSError, ValueError) as exc:
+                if not cls.said:            # once, in podman logs; never the text
+                    cls.said = True
+                    sys.stderr.write("ANI API: questions cannot be saved to memory right now (%s); they are held "
+                                     "and written when memory works\n" % type(exc).__name__)
+                    sys.stderr.flush()
+                return False
+            cls.said = False
+            return True
+
+
+def remember(uid, text, answer):
+    """Hands one turn to the one writer through the store. Returns whether it is saved. Never raises."""
+    try:
+        person = registry.user(uid)
+        if person is None:
+            return False
+        return _Held.save(person.id, person.created or "", text, answer)
+    except Exception:
+        return False
 
 
 def visible(uid):
@@ -142,8 +208,9 @@ _REQ = threading.local()
 def ask(text, uid=None):
     """One question from the person `uid` (bound to the token) through the same gate and tools as the chat window.
     Returns (answer, tool used or None). The source addresses of a web search, the governor's own list, are left in
-    _REQ.sources for this request's thread."""
-    _REQ.sources = []
+    _REQ.sources for this request's thread, and what memory should keep as ANI's side of the turn in _REQ.keep
+    (None: the turn is not kept, as in the chat window, where naming ANI or asking its name is not saved)."""
+    _REQ.sources, _REQ.keep = [], None
     gov = _Gov.fresh(uid)
     # ANI's own name, as in the chat window: asked -> the record's name, fixed, never the model. Naming ANI happens
     # only in the chat window (the person's typed turn, the one writer; memory is read-only here).
@@ -154,6 +221,7 @@ def ask(text, uid=None):
                 % gov.ani_name()), None
     reply, lang = gov.gate(text, say=lambda _msg: None)
     if reply is not None:
+        _REQ.keep = reply
         return reply, None
     extra = gov.tool_result(text)
     block, sources = getattr(gov, "web_block", ""), list(getattr(gov, "sources", []))    # this request's, read at once
@@ -167,6 +235,8 @@ def ask(text, uid=None):
     governor.capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0], tool[1],
                          answer, False, situation.NODE, governor.LAST_PICK["messages"], governor.LAST_PICK["pick"])
     _REQ.sources = [u for u in sources if u] if block else []
+    # An answer made from website text is not saved (task 5cfc1051), as in the chat window. The question is kept.
+    _REQ.keep = governor.WEB_SAVED if block else answer
     return answer, getattr(gov, "forced", None)
 
 
@@ -298,9 +368,15 @@ class Handler(BaseHTTPRequestHandler):
             text = str(b.get("text", "")).strip()
             if not text:
                 return self.send(400, {"error": "missing text"})
-            _REQ.sources = []
+            _REQ.sources, _REQ.keep = [], None
             answer, tool = ask(text, self.user_id)      # authorized() has checked the person is still here
-            return self.send(200, {"answer": answer, "tool": tool, "sources": getattr(_REQ, "sources", [])})
+            keep = getattr(_REQ, "keep", None)
+            # Only a question that came over HTTP with a paired person's token is remembered (never the server's
+            # own warm-up question). "remembered": is this turn in ANI's memory now, or only held until it can be.
+            # null: a turn that is never kept (naming ANI, asking its name).
+            kept = remember(self.user_id, text, keep) if keep is not None else None
+            return self.send(200, {"answer": answer, "tool": tool, "sources": getattr(_REQ, "sources", []),
+                                   "remembered": kept})
         except (ValueError, AttributeError):
             return self.send(400, {"error": "body must be a JSON object up to %d bytes" % MAX_BODY})
         except Exception as exc:

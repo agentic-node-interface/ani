@@ -665,7 +665,22 @@ def save_note(mem, saved):
     return ""
 
 
+def take_api_turns(gov, reopen=False):
+    """The one writer's half of the API hand-off (task 91321124): what this person asked from a paired program
+    (their phone) waits in the unresolved store, tagged for them; it moves into their day files here. With reopen
+    (at the start of a chat, before anything is said) the memory is opened again so this chat knows those turns.
+    A memory that cannot be written leaves them in the store for the next try. Returns how many lines moved."""
+    try:
+        n = gov.mem.attach_own(gov.user.id, gov.user.created or "")
+        if n and reopen and not gov.mem.held:
+            gov.mem = memory.Memory(memory.folder(gov.user))
+        return n
+    except (OSError, ValueError):
+        return 0
+
+
 def chat(gov):
+    take_api_turns(gov, reopen=True)
     mem, history, waiting = gov.mem, [], []
     if mem.can_save:                        # ANI's own record (plan item 6): made once, by the chat window only
         try:
@@ -743,6 +758,7 @@ def chat(gov):
             if gov.user is not before:          # a new person: their own memory, and none of the last person's chat
                 if mem.held and not mem.flush():        # the last person's unsaved turns are kept and tried again
                     waiting.append(mem)
+                take_api_turns(gov, reopen=True)        # what this person asked from their phone since
                 mem, history = gov.mem, []
                 if mem.state == "known" and mem.name():
                     print("Hi %s, good to see you again." % mem.name())
@@ -823,6 +839,8 @@ def chat(gov):
         note = save_note(mem, saved)
         if note:
             print("\n" + note)
+        if saved:
+            take_api_turns(gov)                 # asked from the phone while this chat is open: into the day file
         for other in [m for m in waiting if m is not mem]:      # someone who spoke earlier: theirs is written too
             if other.flush():
                 waiting.remove(other)

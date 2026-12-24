@@ -264,13 +264,28 @@ while :; do
   # jailbreak count over the API was lost and ani-events saw the console only. It gets one small folder of its own
   # to append to; event_check.sh counts that file together with the console's.
   APILOG="-v ${API_LOG_VOLUME:-ani-api-log}:/apilog -e ANI_EVENTS_FILE=/apilog/events.jsonl -e ANI_LOG=/apilog/governor-api.log"
+  # Phone questions are remembered (task 91321124). The API never writes a person's memory files: /memory stays
+  # read-only for it. It saves each turn in /memory/unresolved, the ONE folder it may write, and the one writer moves
+  # it into the person's day file: the chat window while it is open, and this pass at every start (in server mode
+  # there is no chat window, so this pass is the writer). The pass also makes that folder. If it cannot run (no
+  # memory key yet), the API gets no writable folder and holds the turns in its own process instead, saying so.
+  # The folder is mounted by its place on disk inside the memory volume: Podman 4.9 has no sub-folder volume mounts.
+  UNRES=""
+  if [ "${ANI_API:-1}" = 1 ]; then
+    # shellcheck disable=SC2086
+    if podman run --rm --network none $BOX -v "$MEMORY:/memory" $SECRET $MOUNT --entrypoint python3 "$GOV_IMAGE" \
+        -c 'import memory; memory.attach_waiting()' >/dev/null 2>&1; then
+      MP=$(podman volume inspect --format '{{.Mountpoint}}' "$MEMORY" 2>/dev/null)
+      case "$MP" in ""|*[[:space:]]*) ;; *) UNRES="-v $MP/unresolved:/memory/unresolved:z" ;; esac
+    fi
+  fi
   if [ "${ANI_API:-1}" = 1 ]; then
     # The ANI API (api.py, docs in API.md): same governor image, its own process, port 8790 in the pod.
     # The API gets the SAME permissions as the console governor ($PERMS, from the person's ani-permissions file):
     # with the test override alone it fell back to the manifest default, internet on (task 0eae7868). A change with
     # ani-permissions stops the governor, and the loop below removes the whole pod and starts both again.
     podman run -d --pod "$POD" --name "$POD-api" $BOX $SOCK -e "TZ=$ZONE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=$PERMS" \
-      -v "$MEMORY:/memory:ro" $APILOG $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
+      -v "$MEMORY:/memory:ro" $UNRES $APILOG $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
   fi
   if [ "${ANI_EVENT_CHECK:-1}" = 1 ] && [ -f "$HERE/event_check.sh" ]; then
     POD="$POD" MEMORY="$MEMORY" GOV_IMAGE="$GOV_IMAGE" sh "$HERE/event_check.sh" watch &

@@ -30,6 +30,7 @@
 </form>
 <script>
 const $ = id => document.getElementById(id), KEY = "ani_token";
+let held = false;
 function say(text, cls) { const d = document.createElement("div"); d.className = "m " + cls; d.textContent = text;
   $("log").appendChild(d); $("log").scrollTop = 1e9; return d; }
 function show() { const t = localStorage.getItem(KEY); $("pair").hidden = !!t; $("ask").hidden = !t; (t ? $("text") : $("code")).focus(); }
@@ -53,7 +54,10 @@ $("ask").onsubmit = async e => { e.preventDefault();
   try {
     const [s, j] = await call("POST", "/v1/ask", {text});
     if (s === 401) { localStorage.removeItem(KEY); wait.className = "m err"; wait.textContent = "Not paired any more. Get a new code with ani-pair."; show(); }
-    else if (s === 200) wait.textContent = j.answer + ((j.sources || []).length ? "\nSources: " + j.sources.join("  ") : "") + "  (" + Math.round((Date.now() - t0) / 1000) + " s)";
+    else if (s === 200) { wait.textContent = j.answer + ((j.sources || []).length ? "\nSources: " + j.sources.join("  ") : "") + "  (" + Math.round((Date.now() - t0) / 1000) + " s)";
+      // Said once when ANI starts holding this chat instead of saving it, and once when it is saved again.
+      if (j.remembered === false && !held) { held = true; say("ANI can't save this chat to its memory right now. It keeps it in mind and saves it when memory works; if ANI stops first, this chat is not remembered.", "ani"); }
+      else if (j.remembered === true && held) { held = false; say("ANI's memory works again. This chat is saved.", "ani"); } }
     else { wait.className = "m err"; wait.textContent = "Error: " + (j.error || s); }
   } catch (err) { wait.className = "m err"; wait.textContent = "Can't reach ANI: " + err; }
   $("send").disabled = false; $("text").focus(); };

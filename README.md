@@ -81,9 +81,9 @@ If your computer can't run it, the installer says so and changes nothing.
 
 ## Your memory
 
-ANI remembers your chats, so next time it knows your name and where you left off. In this version only chats in
-ANI's own chat window are remembered: a program paired with ANI (see below) can ask what ANI knows about you, but
-nothing said through it is kept.
+ANI remembers your chats, so next time it knows your name and where you left off. That covers ANI's own chat
+window and what you ask from a program or phone paired with ANI (see below): each person's questions go into that
+person's memory and nobody else's.
 
 **Who owns it?** You do. Your memory is kept only on this computer, in locked files that only your copy of ANI can
 open, with a key kept on this computer. Nothing goes to us, the makers of ANI: we never receive or keep any of it.

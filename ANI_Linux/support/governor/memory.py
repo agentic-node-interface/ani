@@ -11,6 +11,7 @@ other person has the same two kinds of file in a folder of their own, /memory/us
 
 Each file is encrypted with age using ANI's own key (a Podman secret). Readable text exists only in memory.
 """
+import contextlib
 import datetime
 import glob
 import os
@@ -18,6 +19,11 @@ import re
 import subprocess
 
 import safetext
+
+try:
+    import fcntl
+except ImportError:         # not on Windows; the governor runs in a Linux container
+    fcntl = None
 
 MEM = os.environ.get("ANI_MEMORY_DIR", "/memory")
 KEY = os.environ.get("ANI_KEY_FILE", "/run/secrets/ani-memory-key")
@@ -32,6 +38,31 @@ ENTRY_CHARS = 220       # each of those lines is cut to this length
 # into the right person's memory by Memory.attach once the speaker is known. Phil's own term for the tag.
 UNRESOLVED = "speaker unresolved"
 UNRESOLVED_DIR = "unresolved"
+# The same store is how the API hands a paired person's turns to the one writer (task 91321124): the API cannot
+# write a person's memory (mounted read-only there), so it saves the turn here, tagged with WHO asked, and the chat
+# window or the start-up pass moves it into that person's day file. The tag names the person's id and their record's
+# `created` stamp, so a later person added under the same id never gets the first person's lines.
+PERSON = "person "          # "person <id>" or "person <id> <created>": what that person asked
+ANI_TO = "ANI to "          # "ANI to <id>" or "ANI to <id> <created>": ANI's answer to it
+
+
+def tag(uid, created=""):
+    """The part of a store line's speaker field that names one person: "<id>" or "<id> <created>"."""
+    if not USER_ID_RE.fullmatch(uid or "") or not re.fullmatch(r"[0-9A-Za-z:.+-]*", created or ""):
+        raise ValueError("bad person tag")
+    return uid + (" " + created if created else "")
+
+
+def is_ani(who):
+    return who == "ANI" or who.startswith(ANI_TO)
+
+
+def owner_of(who):
+    """The person tag of a store line's speaker field, or None for a line that names no one."""
+    for lead in (PERSON, ANI_TO):
+        if who.startswith(lead):
+            return who[len(lead):]
+    return None
 
 LOCKED = "I have memories from before, but I can't open them right now. I can still chat, and I won't touch them."
 
@@ -429,18 +460,56 @@ class Memory:
             encrypt_to(self.path("facts"), "\n".join(self.facts) + "\n")
         return self.facts != before
 
-    def attach(self, lines, pending=None):
+    def overlay(self, lines):
+        """The API's view (task 91321124): these lines from the unresolved store belong to this person and are not
+        in their files yet. They join what this Memory knows IN RAM ONLY, so the next question over the API is
+        answered with them: the lines join their days (a line already there is not doubled), the latest day
+        becomes the most recent chat, facts in them are known. Nothing is written. A locked memory takes nothing."""
+        if self.state == "locked" or not lines:
+            return 0
+        by_day = {}
+        for l in dict.fromkeys(lines):
+            ts, who, text = parse(l)
+            by_day.setdefault(ts[:10], []).append("%s | %s | %s" % (ts, "ANI" if is_ani(who) else "YOU", text))
+        n = 0
+        try:
+            for day, moved in sorted(by_day.items()):
+                have = self.read_day(day)
+                new = [l for l in moved if l not in have]
+                self.days[day] = sorted(have + new, key=lambda x: parse(x)[0])
+                n += len(new)
+                for l in new:
+                    ts, who, text = parse(l)
+                    if who == "YOU":
+                        self._learn(text, datetime.datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ"), write=False)
+        except OSError:
+            return n
+        last = max(by_day)
+        if self.recent_day is None or last >= self.recent_day:
+            self.recent_day, self.recent = last, list(self.days[last])
+        return n
+
+    def attach_own(self, uid, created="", pending=None):
+        """Moves every line the API saved for this person (tagged with their id and `created` stamp) into this
+        memory. Returns how many. Raises OSError when this memory cannot be written; then nothing moved."""
+        pending = pending or Pending()
+        mine = pending.for_person(uid, created)
+        return self.attach(mine, pending, person=tag(uid, created)) if mine else 0
+
+    def attach(self, lines, pending=None, person=None):
         """Wake-up rule, second half (DECISIONS 2026-12-23 18:57, task f836944a): the speaker of these "speaker
         unresolved" lines is now known to be this person. Each line moves into this person's day file for the day
         it was heard, with its own time, as YOU (ANI's lines stay ANI), in time order; facts in it are learned as if
         just said. The person's file is written FIRST and the lines leave the unresolved store only after, so a
         failure in between can leave a line in both places, never in neither. Lines not in the store are skipped.
+        A line the API tagged for a person (task 91321124) is taken only when `person` is that same tag: one
+        person's phone questions never land in another's memory, whatever lines the caller names.
         Returns how many were attached. Raises OSError when this memory cannot be written; then nothing moved."""
         pending = pending or Pending()
         if self.state == "locked" or not self.can_save:
             raise OSError("memory cannot be changed now")
         have = set(pending.lines())
-        take = [l for l in dict.fromkeys(lines) if l in have]
+        take = [l for l in dict.fromkeys(lines) if l in have and owner_of(parse(l)[1]) in (None, person)]
         by_day = {}
         for l in take:
             by_day.setdefault(parse(l)[0][:10], []).append(l)
@@ -449,13 +518,14 @@ class Memory:
             moved = []
             for l in ls:
                 ts, who, text = parse(l)
-                moved.append("%s | %s | %s" % (ts, "ANI" if who == "ANI" else "YOU", text))
-            merged = sorted(self.read_day(day) + moved, key=lambda x: parse(x)[0])   # stable: same-second order kept
+                moved.append("%s | %s | %s" % (ts, "ANI" if is_ani(who) else "YOU", text))
+            have_day = self.read_day(day)       # a line already there (a move that stopped half way) is not doubled
+            merged = sorted(have_day + [l for l in moved if l not in have_day], key=lambda x: parse(x)[0])   # stable
             self.days[day] = merged
             encrypt_to(self.path(day + ".log"), "\n".join(merged) + "\n")
         for l in take:
             ts, who, text = parse(l)
-            if who != "ANI":
+            if not is_ani(who):
                 self._learn(text, datetime.datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ"))
         pending.remove(take)
         return len(take)
@@ -536,6 +606,10 @@ class Pending:
       add(text)        save what was just heard NOW, before anyone knows who said it. Returns the line saved.
       lines()          every line still waiting, oldest first.
       remove(lines)    drop exactly these lines (Memory.attach calls it after the person's file is written).
+      add_turn(uid, created, you, ani)   the API's hand-off: one question and its answer, tagged for that person.
+      for_person(uid, created)           the lines tagged for exactly that person, oldest first.
+    Two processes use the store at once (the API adds, the chat window removes), so every change is made under a
+    file lock: a line added while another is being removed is never lost.
     Nothing waits on identity and nothing is dropped for lack of it. A write that cannot happen (no key) raises
     OSError so the caller can say so; it is never silent."""
 
@@ -557,23 +631,74 @@ class Pending:
         elif os.path.exists(p):
             os.remove(p)
 
-    def add(self, text, who=UNRESOLVED, t=None):
+    @contextlib.contextmanager
+    def _locked(self):
+        """One writer at a time, across processes and containers (flock on a file in the store's own folder)."""
+        if fcntl is None:
+            yield
+            return
+        fd = os.open(os.path.join(self.dir, ".lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+
+    def _append(self, pairs, t):
         if not (os.path.isdir(MEM) and os.path.isfile(KEY) and os.path.exists(AGE)):
             raise OSError("memory cannot be written now")
         t = t or now_utc()
-        line = entry(who if who == "ANI" else UNRESOLVED, text, t)
+        new = [entry(who, text, t) for who, text in pairs]
         day = t.strftime("%Y-%m-%d")
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
-        self._write(day, self._read(day) + [line])
-        return line
+        with self._locked():
+            self._write(day, self._read(day) + new)
+        return new
+
+    def add(self, text, who=UNRESOLVED, t=None):
+        return self._append([(who if who == "ANI" else UNRESOLVED, text)], t)[0]
+
+    def add_turn(self, uid, created, you, ani, t=None):
+        """What a paired person asked over the API and what ANI answered, saved at once and tagged for that person.
+        Both lines go in one write, so a question is never kept without its answer. Returns the two lines."""
+        who = tag(uid, created)
+        return self._append([(PERSON + who, you), (ANI_TO + who, ani)], t)
 
     def lines(self):
         return [l for d in self._days() for l in self._read(d)]
 
+    def for_person(self, uid, created=""):
+        who = tag(uid, created)
+        return [l for l in self.lines() if owner_of(parse(l)[1]) == who]
+
     def remove(self, lines):
         drop = set(lines)
-        for d in self._days():
-            have = self._read(d)
-            kept = [l for l in have if l not in drop]
-            if len(kept) != len(have):
-                self._write(d, kept)
+        if not drop or not os.path.isdir(self.dir):
+            return
+        with self._locked():
+            for d in self._days():
+                have = self._read(d)
+                kept = [l for l in have if l not in drop]
+                if len(kept) != len(have):
+                    self._write(d, kept)
+
+
+def attach_waiting(log=None):
+    """The start-up pass (run_pod.sh, before the API starts; task 91321124): makes the unresolved store's folder,
+    then moves every line the API saved for a person still on this ANI into that person's memory. In server mode
+    there is no chat window, so this pass is what puts phone questions into the day files. A person whose memory
+    cannot be written now keeps their lines in the store; nothing is dropped. Returns how many lines moved."""
+    import registry
+    say = log or (lambda msg: None)
+    if not (os.path.isdir(MEM) and os.path.isfile(KEY) and os.path.exists(AGE)):
+        raise OSError("memory cannot be written now")
+    pending = Pending()
+    os.makedirs(pending.dir, mode=0o700, exist_ok=True)
+    moved = 0
+    for u in registry.users():
+        try:
+            if pending.for_person(u.id, u.created):
+                moved += Memory(folder(u)).attach_own(u.id, u.created, pending)
+        except (OSError, ValueError):
+            say("attach: the lines waiting for %s stay in the store (memory cannot be written now)" % u.id)
+    return moved

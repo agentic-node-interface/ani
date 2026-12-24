@@ -358,9 +358,10 @@ del SENT[:]
 call("POST", "/v1/ask", {"text": "what do you know about me"}, OWNER_TOK)
 check("after /forget at the console, the API no longer gives the model that fact (no API restart)",
       SENT and "Their name is Robin" not in SENT[-1][0]["content"], SENT[-1][0]["content"][-300:] if SENT else None)
-gov_before = api._Gov.get("owner").mem
-call("POST", "/v1/ask", {"text": "and again"}, OWNER_TOK)
-check("memory is not opened again when nothing changed", api._Gov.get("owner").mem is gov_before)
+# A question over the API is itself remembered now (task 91321124), so asking changes what the API knows; with
+# nothing asked and nothing changed, the memory is not opened again.
+gov_before = api._Gov.fresh("owner").mem
+check("memory is not opened again when nothing changed", api._Gov.fresh("owner").mem is gov_before)
 
 # --- 8. pairing: one writer at a time, no silent takeover, a rate limit (task f1018f95) --------------------------
 def guesses(n, good=None):
@@ -497,7 +498,11 @@ apilog = next(l for l in sh.splitlines() if l.strip().startswith("APILOG="))
 check("run_pod.sh: the API has a folder it can write, and its events and log go there",
       "$APILOG" in sh[sh.index('--name "$POD-api"'):sh.index("/governor/api.py")]
       and "ANI_EVENTS_FILE=/apilog/events.jsonl" in apilog and "ANI_LOG=/apilog/" in apilog and ":ro" not in apilog, apilog)
-check("run_pod.sh: the API's memory mount stays read-only", '-v "$MEMORY:/memory:ro" $APILOG' in sh)
+check("run_pod.sh: the API's memory mount stays read-only", '-v "$MEMORY:/memory:ro" $UNRES $APILOG' in sh)
+unres = [l for l in sh.splitlines() if "UNRES=" in l]
+check("run_pod.sh: the one folder of memory the API may write is /memory/unresolved, nothing wider",
+      len(unres) == 2 and unres[0].strip() == 'UNRES=""'
+      and 'UNRES="-v $MP/unresolved:/memory/unresolved:z"' in unres[1], unres)
 
 CHECK = os.path.join(GOV, "event_check.sh")
 
@@ -609,7 +614,13 @@ check("the sources come from the governor's own list: http(s) only, cleaned",
       got.get("sources") == ["https://good.example/huascaran", "https://ok.example/peaks"], got.get("sources"))
 check("an address the model wrote that is not a source is removed; a real source is kept",
       "evil.example" not in got["answer"] and "https://good.example/huascaran" in got["answer"], got["answer"])
+waiting = [memory.parse(l)[2] for l in memory.Pending().for_person("owner")]
+check("the web-search question asked over the API is handed to memory the same way: the question and a fixed "
+      "line, no website text (task 91321124)",
+      got.get("remembered") is True and waiting[-2:] == [QUESTION, governor.WEB_SAVED]
+      and not [x for x in waiting if "Huascaran" in x or "evil" in x], waiting)
 governor.pick_tool = lambda line: "none"
+WEB_ANSWER, ANSWER[0] = ANSWER[0], "You are welcome."   # turns with no search are remembered now (task 91321124)
 code, got2 = call("POST", "/v1/ask", {"text": "thanks"}, OWNER_TOK)
 check("the next question, with no search, carries no block and no sources",
       governor.WEB_OPEN not in SENT[-1][-1]["content"] and got2.get("sources") == [], (SENT[-1][-1], got2))
@@ -623,6 +634,7 @@ check("a search that finds nothing: the governor's own sentence, no block, no so
 
 # the chat window: sources printed by the governor, the answer not saved for later chats
 FOUND[0] = RESULTS
+ANSWER[0] = WEB_ANSWER
 typed = iter([QUESTION])
 
 

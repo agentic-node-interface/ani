@@ -334,8 +334,10 @@ readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
 check("README has a 'Your memory' section with the same promise",
       "## Your memory" in readme and "You do. Your memory is kept only on this computer" in readme
       and "Nothing goes to us, the makers of ANI" in readme)
-check("README: only the chat window remembers in v1, paired programs add nothing (sandcrawler review item 7)",
-      "only chats in\nANI's own chat window are remembered" in readme and "nothing said through it is kept" in readme)
+check("README says what is remembered: the chat window and paired programs, each person's own (sandcrawler review "
+      "item 7, then task 91321124: the old line said paired programs add nothing)",
+      "what you ask from a program or phone paired with ANI" in readme and "that\nperson's memory and nobody else's" in readme
+      and "nothing said through it is kept" not in readme)
 check("README: the owner can open everyone's memory, and the computer's account is the lock",
       "The owner of this computer can open everyone's" in readme
       and "anyone who can use this computer's account can switch person in ANI" in readme)

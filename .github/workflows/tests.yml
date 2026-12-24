@@ -67,6 +67,9 @@ jobs:
       - name: A turn is never dropped silently (held when memory cannot be written, written when it can)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_save_turn_held.py
+      - name: Phone and API questions are remembered (handed to the one writer, tagged for the person, never dropped)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_api_remembers.py
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
         if: runner.os == 'Windows'
         shell: bash
