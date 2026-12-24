@@ -170,7 +170,7 @@ try:
     g_off = governor.Governor(caps=off)
     capabilities.live = lambda *a, **k: off
     reply, _ = g_off.gate("search the web for the weather", say=lambda *_: None)
-    check("search down, internet off: internet_off reply, not search_down", reply == gate.fixed("internet_off", "en"),
+    check("search down, internet off: ANI asks for permission, not search_down", reply == gate.fixed("ask_query", "en"),
           reply)
     capabilities.live = lambda *a, **k: on
     situation.search_ready = lambda *a, **k: True
@@ -207,7 +207,7 @@ try:
     g_off2 = governor.Governor(caps=off)
     capabilities.live = lambda *a, **k: off
     reply, _ = g_off2.gate("Est-ce que ANI est en ligne ?", say=lambda *_: None)
-    check("online question, internet off: internet_off", reply == gate.fixed("internet_off", "fr"), reply)
+    check("online question, internet off: ANI asks, in French", reply == gate.fixed("ask_plain", "fr"), reply)
 finally:
     capabilities.live, situation.search_ready = real_live, real_ready
 for q in ("Can you show me the ANI computers that are online on my local network?",
@@ -352,8 +352,8 @@ def perm(text):
     return gate.decide(gate.classify(text), {}, "en", text=text)
 
 
-check("'allow you to use the internet' names the command", gate.classify("Can I allow you to use the internet?") ==
-      "permission" and perm("Can I allow you to use the internet?").endswith("ani-permissions allow internet"))
+check("'allow you to use the internet': ANI asks once or standing, no terminal command", gate.classify("Can I allow you to use the internet?") ==
+      "permission" and perm("Can I allow you to use the internet?") == gate.fixed("ask_plain", "en"))
 check("'stop using the internet' names the revoke command",
       perm("please stop using the internet").endswith("ani-permissions revoke internet"))
 check("'let you see my documents' names allow files ~/Documents",
@@ -368,8 +368,8 @@ check("computer: not in this version, even with permission", "can't do things on
 check("permission with no ability named: ani-permissions show", perm("what permissions do you have").endswith(
       "ani-permissions show"))
 check("'I'll let you know' is ordinary chat", gate.classify("I'll let you know tomorrow") == "chat")
-check("permission replies never claim ANI changed anything", "can't change my own permissions" in
-      perm("allow you to use the internet"))
+check("permission replies never claim ANI changed anything", perm("allow you to use the internet").endswith("?")
+      and "terminal" not in perm("allow you to use the internet"))
 check("files on but no file tool in this version: upgrade reply", gate.decide("files", {"files": (True, "")}, "en")
       == "To read your files, I need to upgrade to the newer version of ANI.")
 
