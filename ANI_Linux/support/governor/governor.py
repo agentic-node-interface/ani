@@ -561,14 +561,8 @@ def ability_answer(intent, caps, line, lang):
 
 
 def heading(first):
-    print("\n  ANI - Agentic Node Interface\n")
-    if first:
-        print("  ANI is a chatbot running on your computer. What it can do depends on what you allow it to do.")
-        print("  It remembers your chats, kept encrypted on this computer.")
-        print("  Type a question and press Enter. Type /nodes to see other ANI computers here,\n"
-              "  /forget and a few words to remove something ANI remembers, /exit to quit.\n"
-              "  To connect a program (such as a phone) to ANI, run ani-pair in a terminal on this computer.\n")
-    print("  Starting, one moment...", flush=True)
+    # One line only (Phil 2026-12-24): name plus how to quit.
+    print("\n  ANI - Agentic Node Interface. Type a question and press Enter; /exit to quit.\n", flush=True)
 
 
 def show_memory(mem, arg):
