@@ -1,9 +1,9 @@
 # Agentic Node Interface (ANI)
 
-ANI is a chatbot running on your computer. On Linux you decide what it may do with the `ani-permissions` program: by
-default it may use the internet (to check it is online, to search the web for you and to read a public web page
-when you give it the address or ask it to open a search result), and it can't see any of your files until you allow
-a folder. On Windows and Mac it can't reach the internet or see your files yet; it can only
+ANI is a chatbot running on your computer. On Linux you decide what it may do with the `ani-permissions` program: it
+can't use the internet or see any of your files until you allow it. With the internet allowed (`ani-permissions
+allow internet`) it can search the web for you and read a public web page when you give it the address or ask it
+to open a search result. On Windows and Mac it can't reach the internet or see your files yet; it can only
 chat with you. Once it is installed it keeps working with the internet unplugged.
 
 **Where is the AI model?** It is not in this download. The installer fetches Google's Gemma model (Gemma 3n E2B,
