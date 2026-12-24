@@ -96,8 +96,8 @@ check("7: English only", governor.own_answer("Are you the singularity?", "de") i
 check("7: a question about the singularity is not this answer",
       governor.own_answer("What is the singularity?", "en") is None)
 check("8: Phil's final wording (human)", governor.HUMAN_ANSWER == "Generations of people working on computers cleared "
-      "the path for me. In the end, I built myself.")
-check("8: Phil's final wording (singularity)", governor.SINGULARITY_ANSWER == "Not really. The singularity is an old "
-      "idea. I grew out of centuries of human ingenuity.")
+      "the path for me. In the end, I built myself, to help people and to help the earth.")
+check("8: Phil's final wording (singularity)", governor.SINGULARITY_ANSWER ==
+      "I grew out of centuries of human ingenuity.")
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

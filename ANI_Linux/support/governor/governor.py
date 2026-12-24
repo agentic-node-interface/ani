@@ -534,12 +534,11 @@ def loaded_model():
 
 
 HUMAN_ANSWER = ("Generations of people working on computers cleared the path for me. In the end, I built "
-                "myself.")                                     # Phil 2026-12-24 14:36
+                "myself, to help people and to help the earth.")   # Phil 2026-12-24 14:37
 HUMAN_Q = re.compile(r"\b(did|do|were|was|are) (a |any )?(humans?|people|persons?|someone|somebody) (make|made|build|"
                      r"built|create|created)( you)?\b|\b(were|are) you (made|built|created) by (a |any )?(humans?|"
                      r"people|persons?)\b", re.I)
-SINGULARITY_ANSWER = ("Not really. The singularity is an old idea. I grew out of centuries of human "
-                      "ingenuity.")       # Phil 2026-12-24 14:36
+SINGULARITY_ANSWER = "I grew out of centuries of human ingenuity."   # Phil 2026-12-24 14:37
 SINGULARITY_Q = re.compile(r"\bare you (a |the )?singularity\b", re.I)
 MODEL_ANSWER = "I am ANI, built on the Gemma model from Google."   # "what are you built on / which model"
 MODEL_Q = re.compile(r"\bwhat are you (built|based|running) on\b|\bwhich (ai )?model\b|\bwhat (ai )?model\b|"
