@@ -93,6 +93,13 @@ no_network() {
   [ "$(ANI_PRINT_BOX=1 sh $P)" = "net=none ro=1 caps=0 nnp=1 user=65534" ]
 }
 check "Pod: on the network on purpose; the model is outside it, no network, boxed, on a Unix socket only" no_network
+unres_quoted() {  # phone questions still get their folder when the memory volume's path has a space in it
+  P=ANI_Linux/support/governor/run_pod.sh
+  grep -q '${UNRES:+-v "$UNRES:/memory/unresolved:z"}' $P && ! grep -q 'UNRES="-v ' $P &&
+  [ "$(UNRES="/v o l/unresolved"; set -- ${UNRES:+-v "$UNRES:/memory/unresolved:z"}; echo "$#|$2")" = "2|/v o l/unresolved:/memory/unresolved:z" ] &&
+  [ "$(UNRES=""; set -- ${UNRES:+-v "$UNRES:/memory/unresolved:z"}; echo "$#")" = 0 ]
+}
+check "Pod: the API's waiting-questions folder is passed as one quoted mount, so a path with a space works" unres_quoted
 starts_pod() {
   grep -q 'exec sh "$GOVDIR/run_pod.sh"' "$HERE/launch.sh" && ! grep -q "ani_chat" "$HERE/launch.sh" &&
   grep -q "GOVDIR='\$GOVDIR'" "$HERE/install.sh" && grep -q 'tr -d .* < "$HERE/launch.sh"' "$HERE/install.sh" &&

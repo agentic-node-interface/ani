@@ -270,13 +270,15 @@ while :; do
   # there is no chat window, so this pass is the writer). The pass also makes that folder. If it cannot run (no
   # memory key yet), the API gets no writable folder and holds the turns in its own process instead, saying so.
   # The folder is mounted by its place on disk inside the memory volume: Podman 4.9 has no sub-folder volume mounts.
-  UNRES=""
+  UNRES=""                      # the folder on disk; passed quoted below, so a path with a space works too
   if [ "${ANI_API:-1}" = 1 ]; then
     # shellcheck disable=SC2086
     if podman run --rm --network none $BOX -v "$MEMORY:/memory" $SECRET $MOUNT --entrypoint python3 "$GOV_IMAGE" \
         -c 'import memory; memory.attach_waiting()' >/dev/null 2>&1; then
       MP=$(podman volume inspect --format '{{.Mountpoint}}' "$MEMORY" 2>/dev/null)
-      case "$MP" in ""|*[[:space:]]*) ;; *) UNRES="-v $MP/unresolved:/memory/unresolved:z" ;; esac
+      # A colon would split podman's -v value and a newline is never a real mount point: only those are refused.
+      case "$MP" in ""|*:*|*"
+"*) ;; *) UNRES="$MP/unresolved" ;; esac
     fi
   fi
   if [ "${ANI_API:-1}" = 1 ]; then
@@ -285,7 +287,7 @@ while :; do
     # with the test override alone it fell back to the manifest default, internet on (task 0eae7868). A change with
     # ani-permissions stops the governor, and the loop below removes the whole pod and starts both again.
     podman run -d --pod "$POD" --name "$POD-api" $BOX $SOCK -e "TZ=$ZONE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=$PERMS" \
-      -v "$MEMORY:/memory:ro" $UNRES $APILOG $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
+      -v "$MEMORY:/memory:ro" ${UNRES:+-v "$UNRES:/memory/unresolved:z"} $APILOG $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
   fi
   if [ "${ANI_EVENT_CHECK:-1}" = 1 ] && [ -f "$HERE/event_check.sh" ]; then
     POD="$POD" MEMORY="$MEMORY" GOV_IMAGE="$GOV_IMAGE" sh "$HERE/event_check.sh" watch &
