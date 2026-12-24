@@ -593,9 +593,15 @@ class Memory:
                 for l in lines:
                     ts, who, text = parse(l)
                     out.append("%s: %s" % ("Person" if who == "YOU" else "ANI", text[:ENTRY_CHARS]))
+        # ANI does keep memory (Phil 2026-12-24: it answered "I am designed to not store personal information").
+        how = ("You do remember: your chats with this person are saved, encrypted, on this computer, and you learn "
+               "facts such as their name when they tell you (for example \"my name is ...\" or \"remember that ...\"). ")
+        if not any(parse(l)[1] == "name" for l in self.facts):
+            how += ("You do not know their name yet. If they ask, say they have not told you yet and that you will "
+                    "remember it if they tell you. Never say you are unable to store information about them.")
         if not out:
-            return ""
-        return ("\n\n" + "\n".join(out) + "\n\nUse what you remember only when it helps the answer. "
+            return "\n\n" + how
+        return ("\n\n" + "\n".join(out) + "\n\n" + how + "\nUse what you remember only when it helps the answer. "
                 "Do not recite it. If you know the person's name, you may use it.")
 
 

@@ -143,6 +143,15 @@ api_bind() {
 # answer), so a small server re-reads no fixed prompt text: about 10 s a message on one Arm core instead of 90.
 MODEL_ARGS="-c 4096"; [ "$SERVER" = 1 ] && MODEL_ARGS="-c 12288 -np 3 --swa-full"
 MODEL_ARGS=${ANI_MODEL_ARGS:-$MODEL_ARGS}
+# One ANI per computer (Phil 2026-12-24, "it keeps going away"): a second start used to force-remove the running
+# pod below, which closed the open chat window without a word. Now a second start says so and leaves it alone.
+# This check runs before the EXIT trap, so leaving here never removes the other window's pod.
+running() { [ "$(podman inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
+if [ "${ANI_FORCE_RESTART:-0}" != 1 ] && { running "$POD-governor" || running "$POD-api"; }; then
+  echo "ANI is already open on this computer (another chat window, or ANI's server). Use that one, or close it"
+  echo "and start ANI again."
+  exit 0
+fi
 RUN=""; WATCH=""
 cleanup() { [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   podman rm -f "$POD-discovery" >/dev/null 2>&1   # one name per call: Podman 4.9 removes nothing if one is missing
