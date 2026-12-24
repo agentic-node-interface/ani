@@ -18,13 +18,13 @@
 # be verified, so nothing changes.
 #
 # check exits 0 = nothing changed (start the current version), 10 = upgraded (the launcher starts again, new version).
-# The version file (ANI_UPDATE_URL) is plain "key=value" lines and "file <path> <sha256>" lines, never run as code.
+# The version file (URL below, fixed: no setting can point an install elsewhere) is plain "key=value" lines and "file <path> <sha256>" lines, never run as code.
 # Offline, slow or broken source: nothing is said, the current version starts. Any failure before the switch leaves
 # the current version exactly as it was. ANI's memory volume and its key are never touched here: the new pod starts
 # on the same ones. (The new run_pod.sh moves a key from Podman's secret store into the keyring at its first start.)
 # Needs, from the launcher: IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR (GOV_IMAGE optional).
 HERE=$(cd "$(dirname "$0")" && pwd)
-URL=${ANI_UPDATE_URL:-https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/latest.txt}
+URL=https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/latest.txt   # no override (SIGNING-V1 item 6)
 pin() { sed -n 's/^ *"'"$1"'": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$HERE/manifest.json" | head -n 1; }
 HELPER=$(pin helper)   # manifest.json images.helper: the one list, as in run_pod.sh
 GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}

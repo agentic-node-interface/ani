@@ -243,6 +243,11 @@ one_list() {
   grep -q 'files.txt' "$HERE/install.sh" && grep -q "files.txt" "$HERE/uninstall.sh"
 }
 check "One file list: every Containerfile COPY entry and run_pod.sh file is installed, published and uninstalled" one_list
+# SIGNING-V1 item 6 (Phil 12-24 13:31): the version-file URL is fixed; no environment setting can point an install
+# at another source.
+fixed_url() { ! grep -q 'ANI_UPDATE_URL' "$HERE/governor/upgrade.sh" &&
+  grep -q '^URL=https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/latest.txt ' "$HERE/governor/upgrade.sh"; }
+check "The upgrade's version-file URL is fixed: upgrade.sh reads no ANI_UPDATE_URL override" fixed_url
 
 # In-place upgrade (task b0da54ee): the launcher looks for a newer ANI, offers it with one yes, and on yes builds the
 # new governor and starts the new pod on the same memory volume and key. A stand-in curl serves file:// URLs.
@@ -252,6 +257,10 @@ echo "curl $*" >> "$S/calls"
 [ -e "$S/offline" ] && exit 7
 out=""; url=""
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; -*) ;; *) url=$1 ;; esac; shift; done
+# upgrade.sh fetches the one fixed version-file URL (and its .sigstore.json beside it); here they are served from the
+# test's published copy.
+case "$url" in https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/latest.txt*)
+  url="file://$PUB/${url##*/}" ;; esac
 f=${url#file://}; [ -f "$f" ] || exit 22
 if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
 EOF
@@ -276,7 +285,7 @@ upgrade() {  # upgrade <answer|-> [tty] : runs the installed launcher; key and m
   rm -f "$S/calls" "$S/rcs"; : > "$S/key"; : > "$S/mem"
   if [ "$1" = - ]; then in=/dev/null; else printf '%s\n' "$1" > "$S/in"; in="$S/in"; fi
   # ANI_EVENT_CHECK=0: no background watcher, which outlived the run and printed into the next case's output on CI.
-  S="$S" PATH="$T/lbin:$PATH" ANI_UPDATE_URL="file://$PUB/latest.txt" ANI_TEST_TTY=${2-1} ANI_EVENT_CHECK=0 \
+  S="$S" PUB="$PUB" PATH="$T/lbin:$PATH" ANI_TEST_TTY=${2-1} ANI_EVENT_CHECK=0 \
     sh "$INST/ani-chat" < "$in" > "$S/out" 2>&1
 }
 ver() { sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' "$INST/gov/manifest.json"; }
