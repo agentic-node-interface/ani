@@ -115,6 +115,9 @@ done
 rmdir "$GOVDIR/tools" "$GOVDIR/searxng" "$GOVDIR" "$HOME/.local/share/ani" 2>/dev/null
 # The permissions the person set with ani-permissions.
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions"
+# Server mode's marker (the memory key is kept with the person, task 763be999). The key itself is with the person,
+# on their own device: nothing of it is on this computer to remove. With the memory gone it opens nothing.
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/ani/key-with-person"
 rmdir "${XDG_CONFIG_HOME:-$HOME/.config}/ani" 2>/dev/null
 
 if [ "$PURGE" = 1 ] && command -v podman >/dev/null 2>&1 && ! made podman; then

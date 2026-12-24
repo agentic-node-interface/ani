@@ -37,7 +37,7 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 # The governor's files, ONE list for install.sh, publish and the uninstaller: the Containerfile, every file its COPY
 # lines put in the image (a folder: each file in it), and the scripts that run outside the pod. A file added to the
 # Containerfile is published and installed with no other list to change (an upgrade whose build lacked files failed).
-HOST_FILES="run_pod.sh upgrade.sh permissions.sh users.sh pair.sh memory.sh containment_check.sh event_check.sh ani_verify.sh searxng/settings.yml"
+HOST_FILES="run_pod.sh server_key.sh upgrade.sh permissions.sh users.sh pair.sh memory.sh containment_check.sh event_check.sh ani_verify.sh searxng/settings.yml"
 gov_files() {
   echo Containerfile
   tr -d '\r' < "$HERE/Containerfile" | sed -n 's/^COPY  *\(.*\)  *[^ ]*$/\1/p' | tr ' ' '\n' | while read -r f; do
@@ -64,7 +64,8 @@ if [ "${1:-}" = publish ]; then
   echo "image=$(pin model)"                    # manifest.json images.model, the pin install.sh uses too
   # The signed governor, once CI has built, pushed and signed it (ANI_GOVERNOR_REF=<SCOPE>@sha256:...).
   [ -n "${ANI_GOVERNOR_REF:-}" ] && echo "governor=$ANI_GOVERNOR_REF"
-  # A model change, when there is one: "model <old file> <new file> <url> <sha256> <bytes>". None in this version.
+  # A model change, when there is one: "model <old file> <new file> <url> <sha256> <bytes>", or for a split model
+  # "model2 <old file> <first part> <url> <sha256> <bytes> [<part> <url> <sha256> <bytes>]...". None in this version.
   gov_files | while read -r f; do echo "file governor/$f $(sha "$HERE/$f")"; done
   echo "file launch.sh $(sha "$S/launch.sh")"
   exit 0
@@ -148,15 +149,21 @@ fi
 [ "$NIMAGE" = "$IMAGE" ] || podman pull -q "$NIMAGE" >/dev/null 2>&1 || no
 # 3. The model: fetched only if this version names a new one for the model this computer has.
 NFILE=$FILE
-m=$(grep "^model $FILE " "$W/latest.txt" | head -n 1 | tr -d '\r')
+# A split model (parts over GitHub's 2 GiB file limit) is a "model2" line: the first part as in "model", then four
+# words per further part. Versions before model2 look only for "model ", so they skip it and keep their model
+# rather than fetch half of one.
+m=$(grep "^model2 $FILE " "$W/latest.txt" | head -n 1 | tr -d '\r')
+[ -n "$m" ] || m=$(grep "^model $FILE " "$W/latest.txt" | head -n 1 | tr -d '\r')
 if [ -n "$m" ]; then
   set -- $m
-  case "$3$5$6" in *[!A-Za-z0-9._-]*) no ;; esac
+  [ $(( ($# - 6) % 4 )) = 0 ] || no
+  NFILE=$3; NURL=$4; NSHA=$5; NSIZE=$6; shift 6; MORE="$*"; chk="$NFILE$NSHA$NSIZE"
+  while [ $# -ge 4 ]; do chk="$chk$1$3$4"; shift 4; done
+  case "$chk" in *[!A-Za-z0-9._-]*) no ;; esac
   [ -n "$HELPER" ] || no                                 # no helper pin in manifest.json: never pull an unpinned image
   echo "Getting the new AI model (the long part)."
-  podman run --rm -v "$VOLUME:/models" -e FILE="$3" -e URL="$4" -e SHA="$5" -e SIZE="$6" \
+  podman run --rm -v "$VOLUME:/models" -e FILE="$NFILE" -e URL="$NURL" -e SHA="$NSHA" -e SIZE="$NSIZE" -e MORE="$MORE" \
     "$HELPER" sh /models/get_model.sh || no
-  NFILE=$3
 fi
 # 4. The switch: stop the old pod, put the new files in place, rewrite the launcher. Memory and key stay as they are.
 podman pod rm -f "$POD" >/dev/null 2>&1

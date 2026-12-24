@@ -15,8 +15,9 @@
 #   ANI_SERVER=1                     server mode (SERVER.md): no chat window. The model, the API and its page run
 #                                    until stopped; the `ani-server` program and its systemd user unit start it so.
 #   ANI_API_BIND=ADDRESS             the address the API is published on (default 127.0.0.1). "auto" (server mode):
-#                                    this computer's own Tailscale address when it has one, else 127.0.0.1. Never a
-#                                    public address unless the person names one.
+#                                    this computer's own Tailscale address when it has one, else 127.0.0.1. Only
+#                                    loopback or this computer's own Tailscale address is accepted: never the home
+#                                    network, never a public address (plain HTTP; see api_bind below).
 # The governor and API containers run with a read-only root, no capabilities and no-new-privileges. They stay the
 # container's root user, which rootless Podman maps to the person's own unprivileged account with zero capabilities
 # here: that keeps their existing memory volume readable without changing its owner (decision, task 839e2355).
@@ -28,6 +29,15 @@
 # No keyring (secret-tool missing, or no Secret Service, as over ssh): the key stays in, or is made in, Podman's
 # secret store as before, so the memory keeps working; it moves to the keyring at the next start that has one.
 # A key is made only when there is no memory yet. Nothing here ever deletes memory.
+#
+# Key with the person (server mode; Phil 2026-12-24 14:25, task 763be999): on a server the key is never kept on
+# the server's disk; the server holds only the encrypted memory. server.sh writes ~/.config/ani/key-with-person
+# (or ANI_KEY_MODE=person). Then no key is read from or put in any store here. ani-server starts with memory
+# locked and an empty RAM-only folder ($RUN/unlock, tmpfs) mounted into the API; the owner's own paired device
+# sends the key (POST /v1/unlock, unlock.py), the API keeps it in that folder until ANI stops, and the start-up
+# pass then runs with it. A chat in a terminal on that server asks for the key (not shown) and keeps it the same
+# way. A key an earlier version left in Podman's store on such a server still works, with a warning at every
+# start, until the person moves it to their device with `ani-server key move` (server_key.sh).
 #
 # Rogue-AI hook (SECURITY-LAYER-V1.md part 4): while the chat is open, event_check.sh (next to this file) counts the
 # governor's warning signs in the memory volume once a minute and stops the model container above the limit
@@ -114,6 +124,9 @@ EOF
   [ -n "$FMOUNT" ] && FMOUNT="--security-opt label=disable$FMOUNT"   # SELinux: read the folder without relabelling it
 }
 SERVER=0; [ "${ANI_SERVER:-0}" = 1 ] && SERVER=1
+KEYMODE=${ANI_KEY_MODE:-}
+[ -z "$KEYMODE" ] && [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/ani/key-with-person" ] && KEYMODE=person
+[ "$KEYMODE" = person ] || KEYMODE=computer
 # A chat started while ANI runs here as a server would remove the server's pod. Say so instead, change nothing.
 if [ "$SERVER" = 0 ] && [ "$(podman pod inspect --format '{{index .Labels "ani.server"}}' "$POD" 2>/dev/null)" = 1 ]; then
   echo "ANI is running as a server on this computer. Use its page (run ani-pair for a code to connect a device)."
@@ -123,9 +136,20 @@ fi
 # The address the API is published on. auto: the host's own Tailscale address, waited for at boot (tailscaled may
 # come up after this). With userspace Tailscale no interface holds that address and Tailscale hands inbound tailnet
 # connections to 127.0.0.1 itself, so loopback is right there too. No Tailscale, or not signed in: loopback.
+#
+# Only two kinds of address are ever published (Phil 2026-12-24, task 9735f868: a person on another computer must
+# never get at ANI's memory; the person's own paired devices may): this computer's loopback, and this computer's
+# own Tailscale address. The API is plain HTTP, so on any other address (the home network, a public one) every
+# question, every answer made from memory and the paired program's token would cross the network readable by
+# other computers on it. Tailscale and an ssh tunnel encrypt the way in. ANI_API_LAN=1 (plain HTTP on the home
+# network, earlier versions) is therefore gone, and an ANI_API_BIND that is neither kind is refused, loudly.
+ts_own() { command -v tailscale >/dev/null 2>&1 && tailscale ip 2>/dev/null | grep -qxF "$1"; }
 api_bind() {
   b=${ANI_API_BIND:-127.0.0.1}
-  [ "${ANI_API_LAN:-0}" = 1 ] && [ -z "${ANI_API_BIND:-}" ] && b=""
+  [ "${ANI_API_LAN:-0}" = 1 ] && {
+    echo "ANI: ANI_API_LAN is no longer used. A home network is not encrypted, so another computer on it could read" >&2
+    echo "     your chats with ANI. ANI's page stays on this computer. To reach it from your own phone or computer," >&2
+    echo "     use Tailscale or an ssh tunnel (SERVER.md)." >&2; }
   if [ "$b" = auto ]; then
     b=127.0.0.1
     if command -v tailscale >/dev/null 2>&1; then
@@ -134,26 +158,71 @@ api_bind() {
         ts=$(tailscale ip -4 2>/dev/null | head -n 1); [ -n "$ts" ] && break
         i=$((i+1)); sleep 5
       done
-      [ -n "$ts" ] && ip -4 addr 2>/dev/null | grep -q "inet $ts/" && b=$ts
+      [ -n "$ts" ] && ip -4 addr 2>/dev/null | grep -q "inet $ts/" && { b=$ts; printf '%s' "$b"; return; }
     fi
   fi
-  case "$b" in *[!0-9a-fA-F.:]*) echo "ANI: '$b' is not an address (ANI_API_BIND); using 127.0.0.1." >&2; b=127.0.0.1 ;; esac
+  case "$b" in *[!0-9a-fA-F.:]*|"") echo "ANI: '$b' is not an address (ANI_API_BIND); using 127.0.0.1." >&2; b=127.0.0.1 ;; esac
+  case "$b" in
+  127.*|::1) ;;
+  *) ts_own "$b" || {
+       echo "ANI: $b is not this computer's own Tailscale address (ANI_API_BIND), so ANI's page is not opened there:" >&2
+       echo "     other computers on that network could read your chats. Using 127.0.0.1." >&2; b=127.0.0.1; } ;;
+  esac
   printf '%s' "$b"
 }
 # Server mode: three cached slots, one per kind of model call the governor makes for a message (tool pick, intent,
 # answer), so a small server re-reads no fixed prompt text: about 10 s a message on one Arm core instead of 90.
 MODEL_ARGS="-c 4096"; [ "$SERVER" = 1 ] && MODEL_ARGS="-c 12288 -np 3 --swa-full"
 MODEL_ARGS=${ANI_MODEL_ARGS:-$MODEL_ARGS}
-RUN=""; WATCH=""
-cleanup() { [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
+# One ANI per computer (Phil 2026-12-24, "it keeps going away"): a second start used to force-remove the running
+# pod below, which closed the open chat window without a word. Now a second start says so and leaves it alone.
+# This check runs before the EXIT trap, so leaving here never removes the other window's pod.
+running() { [ "$(podman inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
+if [ "${ANI_FORCE_RESTART:-0}" != 1 ] && { running "$POD-governor" || running "$POD-api"; }; then
+  echo "ANI is already open on this computer (another chat window, or ANI's server). Use that one, or close it"
+  echo "and start ANI again."
+  exit 0
+fi
+RUN=""; WATCH=""; AW=""; UNLOCK=""
+cleanup() { [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; [ -n "$AW" ] && kill "$AW" 2>/dev/null
+  podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   podman rm -f "$POD-discovery" >/dev/null 2>&1   # one name per call: Podman 4.9 removes nothing if one is missing
-  [ -n "$RUN" ] && { podman unshare rm -rf "$RUN/model" 2>/dev/null; rm -f "$RUN/key" "$RUN/searxng.yml" "$RUN/api.rc"; rmdir "$RUN" 2>/dev/null; }; }
+  [ -n "$RUN" ] && { podman unshare rm -rf "$RUN/model" 2>/dev/null; rm -f "$RUN/key" "$RUN/searxng.yml" "$RUN/api.rc"
+    rm -f "$RUN/unlock/key" "$RUN/unlock/key.try"; rmdir "$RUN/unlock" "$RUN" 2>/dev/null; }; }
+mkrun() { [ -z "$RUN" ] && { RUN=$(mktemp -d "${XDG_RUNTIME_DIR:-/dev/shm}/ani.XXXXXX") || exit 1; chmod 700 "$RUN"; }; return 0; }
+# Key with the person, a chat in this terminal: ask for the key (not shown), or make one for new memory and show it
+# ONCE for the person to keep. Sets KEY; empty = chat without memory (memory says it is locked, nothing is changed).
+ask_key() {
+  if memory_files; then
+    [ -t 0 ] || return 0
+    printf '%s\n' "ANI keeps its memory key with you, not on this server. Paste it and press Enter (it is not shown)," \
+      "or just press Enter to chat without memory."
+    stty -echo 2>/dev/null; IFS= read -r KEY || KEY=""; stty echo 2>/dev/null; echo
+    KEY=$(printf '%s' "$KEY" | grep -o 'AGE-SECRET-KEY-1[0-9A-Z]\{58\}' | head -n 1)
+  else
+    KEY=$(podman run --rm --network none --entrypoint age-keygen "$GOV_IMAGE" 2>/dev/null | grep -o 'AGE-SECRET-KEY-1[0-9A-Z]\{58\}')
+    [ -n "$KEY" ] || return 0
+    printf '%s\n' "ANI made a key for its memory. It is NOT kept on this server: save it now where only you can get" \
+      "at it (a password manager), and give it to ANI's page on your own device. Without it the memory cannot be read." "" "  $KEY" ""
+  fi
+}
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 while :; do
   KEY=""; SECRET=""; MOUNT=""
-  if keyring; then
+  if [ "$KEYMODE" = person ]; then
+    if in_podman; then
+      echo "Warning: an earlier ANI kept your memory key on this server's disk (Podman's store). Anyone who can get at" >&2
+      echo "         this server could read your memory. Move it to your own device:  ani-server key move" >&2
+    elif [ "$SERVER" = 1 ]; then
+      # RAM only, empty at every start of the service; kept across the permission-change restarts below.
+      mkrun; UNLOCK="$RUN/unlock"; mkdir -p "$UNLOCK" && chmod 700 "$UNLOCK" || exit 1
+      MOUNT="-v $UNLOCK:/run/ani-unlock:z -e ANI_KEY_MODE=person -e ANI_KEY_FILE=/run/ani-unlock/key"
+    elif [ -z "$RUN" ] || [ ! -f "$RUN/key" ]; then
+      ask_key
+    fi
+  elif keyring; then
     KEY=$(kr_get)
     if [ -n "$KEY" ]; then case "$(kr_raw)" in b64:*) ;; *)
       # Older raw (multi-line) value: rewrite it one-line, keep using it whatever the rewrite's outcome.
@@ -173,7 +242,7 @@ while :; do
       NEWKEY=""
     fi
   fi
-  if [ -z "$KEY" ] && ! in_podman && ! memory_files; then
+  if [ "$KEYMODE" = computer ] && [ -z "$KEY" ] && ! in_podman && ! memory_files; then
     # No keyring here: the key goes to Podman's secret store, as in earlier versions (moved at a later start).
     echo "Note: this computer has no keyring open, so ANI keeps its memory key in Podman's store for now."
     podman run --rm --network none --entrypoint age-keygen "$GOV_IMAGE" 2>/dev/null \
@@ -181,9 +250,11 @@ while :; do
   fi
   if [ -n "$KEY" ]; then
     # This run only: a private tmpfs file, read-only in the governor, deleted when the chat closes.
-    [ -z "$RUN" ] && { RUN=$(mktemp -d "${XDG_RUNTIME_DIR:-/dev/shm}/ani.XXXXXX") || exit 1; chmod 700 "$RUN"; }
+    mkrun
     (umask 077; printf '%s\n' "$KEY" > "$RUN/key") || exit 1
     MOUNT="-v $RUN/key:/run/secrets/ani-memory-key:ro,z"
+  elif [ "$KEYMODE" = person ] && [ -n "$RUN" ] && [ -f "$RUN/key" ]; then
+    MOUNT="-v $RUN/key:/run/secrets/ani-memory-key:ro,z"      # the key typed at an earlier start of this chat
   elif in_podman; then
     # --read-only (part 1) leaves runc nowhere to create /run/secrets/<name>, even when the image has the file: the
     # start failed with "make mountpoint ... read-only file system" (gonk, podman 4.9, 2026-12-18). A small private
@@ -193,8 +264,8 @@ while :; do
   KEY=""; OLD=""
   podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   # shellcheck disable=SC2086
-  # The API is on this computer's loopback only, unless ANI_API_LAN=1 opens it to the home network (every call but
-  # /v1/version and /v1/pair still needs a paired client's token, see PAIRING.md).
+  # The API is on this computer's loopback, or on its own Tailscale address (api_bind above); every call but
+  # /v1/version and /v1/pair still needs a paired client's token, see PAIRING.md.
   API_BIND=$(api_bind); [ -n "$API_BIND" ] && API_BIND="$API_BIND:"
   API_PORT=""; [ "${ANI_API:-1}" = 1 ] && [ -z "$NET" ] && API_PORT="-p ${API_BIND}${ANI_API_PORT:-8790}:8790"
   LABEL=""; RESTART=""
@@ -273,9 +344,13 @@ while :; do
   # The folder is mounted by its place on disk inside the memory volume: Podman 4.9 has no sub-folder volume mounts.
   UNRES=""                      # the folder on disk; passed quoted below, so a path with a space works too
   if [ "${ANI_API:-1}" = 1 ]; then
+    # Key with the person, still locked: the pass cannot run, but the folder is made all the same (it needs no
+    # key), so the API can save each turn there, encrypted, the moment the person's device unlocks memory.
     # shellcheck disable=SC2086
     if podman run --rm --network none $BOX -v "$MEMORY:/memory" $SECRET $MOUNT --entrypoint python3 "$GOV_IMAGE" \
-        -c 'import memory; memory.attach_waiting()' >/dev/null 2>&1; then
+        -c 'import memory; memory.attach_waiting()' >/dev/null 2>&1 ||
+       { [ -n "$UNLOCK" ] && podman run --rm --network none $BOX -v "$MEMORY:/memory" --entrypoint sh "$GOV_IMAGE" \
+        -c 'mkdir -p /memory/unresolved && chmod 700 /memory/unresolved' >/dev/null 2>&1; }; then
       MP=$(podman volume inspect --format '{{.Mountpoint}}' "$MEMORY" 2>/dev/null)
       # A colon would split podman's -v value and a newline is never a real mount point: only those are refused.
       case "$MP" in ""|*:*|*"
@@ -300,6 +375,16 @@ while :; do
     # because a shell acts on a stop signal only between commands: `wait` is interruptible, a running podman is not.
     [ "${ANI_API:-1}" = 1 ] || { echo "ANI server: the API is switched off (ANI_API=0), so there is nothing to serve."; exit 1; }
     echo "ANI server: page and API on ${API_BIND}${ANI_API_PORT:-8790}"
+    if [ -n "$UNLOCK" ] && [ ! -f "$UNLOCK/key" ]; then
+      echo "ANI server: memory is locked until your own device opens it (its key is with you, not on this server)."
+      # Once the device has sent the key, the start-up pass runs with it: the turns waiting for a person move into
+      # their day files, as at any start. The key stays in the RAM folder; nothing here copies it anywhere.
+      # shellcheck disable=SC2086
+      ( until [ -f "$UNLOCK/key" ]; do running "$POD-api" || exit 0; sleep 5; done
+        podman run --rm --network none $BOX -v "$MEMORY:/memory" $MOUNT --entrypoint python3 "$GOV_IMAGE" \
+          -c 'import memory; memory.attach_waiting()' >/dev/null 2>&1 ) &
+      AW=$!
+    fi
     ( i=0; until podman exec "$POD-api" test -S /sock/model.sock 2>/dev/null; do i=$((i+1)); [ $i -gt 60 ] && exit 0; sleep 5; done
       podman exec "$POD-api" python3 -c 'import api; api.ask("Hello, are you there?")' >/dev/null 2>&1 ) &
     podman wait "$POD-api" > "$RUN/api.rc" 2>/dev/null &
@@ -311,6 +396,7 @@ while :; do
   rc=$?
   fi
   [ -n "$WATCH" ] && { kill "$WATCH" 2>/dev/null; WATCH=""; }
+  [ -n "$AW" ] && { kill "$AW" 2>/dev/null; AW=""; }
   # Stopped by ani-permissions after a change: start again with the new permissions.
   if [ "$rc" != 0 ] && [ "$rc" != 42 ] && [ "$(cat "$CONF" 2>/dev/null)" != "$SNAP" ]; then
     echo "Starting ANI again with the new permissions..."

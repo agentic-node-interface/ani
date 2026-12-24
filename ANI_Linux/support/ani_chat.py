@@ -381,14 +381,8 @@ def show_memory(mem, arg):
 
 
 def heading(first):
-    print("\n  ANI - Agentic Node Interface\n")
-    if first:
-        print("  ANI is a chatbot running on your computer.")
-        print("  Right now it can't see any of your files or reach the internet. It can only chat with you here.")
-        print("  You can give it permission to do more later.")
-        print('  It remembers your chats, kept encrypted on this computer.')
-        print("  Type a question and press Enter. Type /exit to quit.\n")
-    print("  Starting, one moment...", flush=True)
+    # One line only (Phil 2026-12-24): name plus how to quit.
+    print("\n  ANI - Agentic Node Interface. Type a question and press Enter; /exit to quit.\n", flush=True)
 
 
 def main():

@@ -30,6 +30,7 @@ import registry  # noqa: E402
 import situation  # noqa: E402
 import identity  # noqa: E402
 import memory  # noqa: E402
+import unlock  # noqa: E402
 
 API_VERSION = "1"
 OPEN = {("GET", "/"), ("GET", "/v1/version"), ("POST", "/v1/pair")}   # everything else needs a paired client's token
@@ -122,21 +123,31 @@ class _Held:
         """True when this turn and every held one are in the store now."""
         with cls.lock:
             cls.turns.append((uid, created, you, ani, memory.now_utc()))
-            try:
-                pending = memory.Pending()
-                while cls.turns:
-                    u, c, y, a, t = cls.turns[0]
-                    pending.add_turn(u, c, y, a, t)
-                    cls.turns.pop(0)        # only after the store has it: a retry never doubles a turn
-            except (OSError, ValueError) as exc:
-                if not cls.said:            # once, in podman logs; never the text
-                    cls.said = True
-                    sys.stderr.write("ANI API: questions cannot be saved to memory right now (%s); they are held "
-                                     "and written when memory works\n" % type(exc).__name__)
-                    sys.stderr.flush()
-                return False
-            cls.said = False
-            return True
+            return cls._flush()
+
+    @classmethod
+    def flush(cls):
+        """Writes every held turn now, oldest first (memory was just unlocked). True when none is left held."""
+        with cls.lock:
+            return cls._flush()
+
+    @classmethod
+    def _flush(cls):
+        try:
+            pending = memory.Pending()
+            while cls.turns:
+                u, c, y, a, t = cls.turns[0]
+                pending.add_turn(u, c, y, a, t)
+                cls.turns.pop(0)        # only after the store has it: a retry never doubles a turn
+        except (OSError, ValueError) as exc:
+            if not cls.said:            # once, in podman logs; never the text
+                cls.said = True
+                sys.stderr.write("ANI API: questions cannot be saved to memory right now (%s); they are held "
+                                 "and written when memory works\n" % type(exc).__name__)
+                sys.stderr.flush()
+            return False
+        cls.said = False
+        return True
 
 
 def remember(uid, text, answer):
@@ -176,7 +187,10 @@ def person_may(uid, tool):
     headless cycle). Live grants are read only when the tool has one; a removed person may use nothing."""
     person = registry.user(uid) if uid else None
     needs_grant = person is not None and ("*" in person.tools or tool in person.tools) and registry.GRANT_OF.get(tool)
-    caps = capabilities.live(_Gov.get().manifest) if needs_grant else {}
+    caps = {}
+    if needs_grant:                     # the person's own grant from the chat counts (grants.py), as in the chat
+        gov = _Gov.get(uid)
+        caps = gov.live() if hasattr(gov, "live") else capabilities.live(gov.manifest)
     return registry.allowed(tool, caps, person, registry.State.TESTED)
 
 
@@ -186,7 +200,7 @@ def refuse(handler, tool, why):
 
 def tools_now():
     gov = _Gov.get()
-    gov.caps = capabilities.live(gov.manifest)
+    gov.caps = gov.live() if hasattr(gov, "live") else capabilities.live(gov.manifest)
     state, nodes = situation.ani_nodes()
     caps, ns = registry.build(gov.caps, gov.mem, state, nodes, situation.NODE)
     return caps, ns
@@ -220,10 +234,16 @@ def ask(text, uid=None):
         return ("To give me a name, type it in ANI's chat window on this computer. For now I am %s."
                 % gov.ani_name()), None
     reply, lang = gov.gate(text, say=lambda _msg: None)
+    # Internet asked in the chat (grants.py): a "yes" answers the waiting query, and a note may come first.
+    text = getattr(gov, "replay", "") or text
+    note = getattr(gov, "notice", "")
     if reply is not None:
         _REQ.keep = reply
         return reply, None
     extra = gov.tool_result(text)
+    if getattr(gov, "ask_reply", ""):           # the model's tool needs the internet: the governor's question
+        _REQ.keep = gov.ask_reply
+        return gov.ask_reply, None
     block, sources = getattr(gov, "web_block", ""), list(getattr(gov, "sources", []))    # this request's, read at once
     sysmsg = gov.system(lang)
     sysmsg = dict(sysmsg, content=sysmsg["content"] + extra)
@@ -231,6 +251,8 @@ def ask(text, uid=None):
     answer = governor.ask(sent, show=False)
     if block:
         answer = governor.without_addresses(answer, sources)
+    if note:
+        answer = note + "\n" + answer
     tool = getattr(gov, "last_tool", (None, ""))
     governor.capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0], tool[1],
                          answer, False, situation.NODE, governor.LAST_PICK["messages"], governor.LAST_PICK["pick"])
@@ -319,6 +341,8 @@ class Handler(BaseHTTPRequestHandler):
                             return refuse(self, name, "not in this person's tools")
                         return self.send(200, public(c))
                 return self.send(404, {"error": "no such tool"})
+            if self.path == "/v1/memory":
+                return self.send(200, memory_state(self.user_id))
             if self.path in ("/v1/nodes", "/v1/tailscale"):
                 tool = "nodes" if self.path == "/v1/nodes" else "tailscale"
                 ok, why = person_may(self.user_id, tool)
@@ -333,6 +357,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, tailscale_now())
             return self.send(404, {"error": "unknown path"})
         except Exception as exc:            # one bad request never stops the API
+            return self.send(500, {"error": type(exc).__name__})
+
+    def unlock(self):
+        try:
+            return _unlock(self)
+        except Exception as exc:
             return self.send(500, {"error": type(exc).__name__})
 
     def do_POST(self):
@@ -357,6 +387,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, situation.link())       # same code path as the model's tailscale tool
             except Exception as exc:
                 return self.send(500, {"error": type(exc).__name__})
+        if self.path == "/v1/unlock":
+            return self.unlock()
         if self.path != "/v1/ask":
             return self.send(404, {"error": "unknown path"})
         try:
@@ -375,12 +407,59 @@ class Handler(BaseHTTPRequestHandler):
             # own warm-up question). "remembered": is this turn in ANI's memory now, or only held until it can be.
             # null: a turn that is never kept (naming ANI, asking its name).
             kept = remember(self.user_id, text, keep) if keep is not None else None
-            return self.send(200, {"answer": answer, "tool": tool, "sources": getattr(_REQ, "sources", []),
-                                   "remembered": kept})
+            out = {"answer": answer, "tool": tool, "sources": getattr(_REQ, "sources", []), "remembered": kept}
+            if unlock.person_mode():            # the owner's page sends the key when it sees "locked" or "new"
+                out["memory"] = unlock.state()
+            return self.send(200, out)
         except (ValueError, AttributeError):
             return self.send(400, {"error": "body must be a JSON object up to %d bytes" % MAX_BODY})
         except Exception as exc:
             return self.send(500, {"error": type(exc).__name__})
+
+
+def memory_state(uid):
+    """Where the memory key is, whether memory is open, and whether this person's device may open it (the owner's
+    only). Names no file and carries no memory text."""
+    if not unlock.person_mode():
+        return {"key": "computer", "state": "open" if os.path.isfile(memory.KEY) else "locked", "can_unlock": False}
+    return {"key": "person", "state": unlock.state(), "can_unlock": uid == pairing.OWNER}
+
+
+def _unlocked():
+    """Memory just opened: every governor is built again with it, and the turns held in RAM are written."""
+    with _Gov.lock:
+        _Gov.govs.clear()
+    return _Held.flush()
+
+
+def _unlock(handler):
+    """POST /v1/unlock (server mode, the key with the person; unlock.py). Only the owner's paired device: the key
+    opens everyone's memory on this ANI, so another paired person may not send or get it.
+      {"key": "AGE-SECRET-KEY-1..."}   open memory with the key the device keeps
+      {"new": true}                    no memory yet: make a key, answered ONCE as "key", for the device to keep"""
+    if handler.user_id != pairing.OWNER:
+        governor.events.record("iam_refused", person=handler.user_id, tool="unlock")
+        return handler.send(403, {"error": "only the owner's own device can unlock ANI's memory"})
+    if not unlock.person_mode():
+        return handler.send(409, {"error": "this ANI keeps its memory key on its own computer; nothing to unlock"})
+    try:
+        b = handler.body()
+        if not isinstance(b, dict):
+            raise ValueError("body")
+    except (ValueError, AttributeError):
+        return handler.send(400, {"error": "body must be JSON: {\"key\": \"AGE-SECRET-KEY-1...\"} or {\"new\": true}"})
+    if b.get("new") is True:
+        key, why = unlock.new_key()
+        if key is None:
+            return handler.send(409, {"error": why})
+        governor.events.record("memory_unlocked", person=handler.user_id, how="new")
+        return handler.send(200, {"state": "open", "key": key, "held_saved": _unlocked()})
+    ok, why = unlock.unlock(b.get("key"))
+    if not ok:
+        governor.events.record("unlock_refused", person=handler.user_id)
+        return handler.send(429 if why.startswith("too many") else 403, {"error": why})
+    governor.events.record("memory_unlocked", person=handler.user_id, how="key")
+    return handler.send(200, {"state": "open", "held_saved": _unlocked()})
 
 
 def main():

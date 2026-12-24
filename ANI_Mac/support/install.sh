@@ -86,7 +86,33 @@ else
   NAME="Gemma 3n E2B"; SIZE=3026881888; ABOUT="about 3 GB"
 fi
 URL="https://huggingface.co/$REPO/resolve/$REV/$FILE"
+MORE=""   # the other parts of a split model, four words each (see get_model.sh); none for these files
 [ "${ANI_PREFLIGHT_ONLY:-}" = 1 ] && { echo "Checks passed: $OS $ARCH, $MEM_GB GB memory, $NAME."; exit 0; }
+
+# 18 or older (Phil, 2026-12-24): ANI is for adults. Asked once, before anything changes, with a plain yes or no; no
+# ID check. The answer is kept on this computer only (ADULT_FILE), never sent anywhere; the launcher asks again only
+# when that file is missing. With no keyboard to ask on (a script, a CI run) ANI_CONFIRM_ADULT=yes says it instead.
+ADULT_FILE="$DEST/.config/ani/adult-confirmed"
+adult_check() {
+  [ -f "$ADULT_FILE" ] && return 0
+  how=env; ans=${ANI_CONFIRM_ADULT:-}
+  if [ -z "$ans" ]; then
+    how=asked; tty=${ANI_TEST_TTY:-/dev/tty}
+    if ( : < "$tty" ) 2>/dev/null; then  # a subshell: a failed redirection on ":" would end the script
+      printf '\nANI is for adults only.\nAre you 18 or older? Type yes or no, then Enter: ' >> "$tty" 2>/dev/null || true
+      IFS= read -r ans < "$tty" || ans=""
+    fi
+  fi
+  case "$ans" in
+    y|Y|yes|Yes|YES) ;;
+    "") stop "ANI is for adults only, and the question \"Are you 18 or older?\" could not be asked here (no keyboard).
+Run this again in a terminal. In a script, set ANI_CONFIRM_ADULT=yes, which says that you are 18 or older." ;;
+    *) stop "ANI is for adults only (18 or older), so it was not installed." ;;
+  esac
+  mkdir -p "$(dirname "$ADULT_FILE")" &&
+    printf 'confirmed=yes\nwhen=%s\nhow=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$how" > "$ADULT_FILE"
+}
+adult_check
 
 # From here on things change. The screen gets a few plain lines; everything else goes to the log.
 if [ -n "${ANI_TEST_DEST:-}" ]; then LOGDIR="$DEST/state"
@@ -125,7 +151,8 @@ fi
 # created; Arch-based distros (Manjaro) do not, and Podman then fails with "no subuid ranges found".
 if [ "$OS" = "Linux" ] && ! grep -q "^$(id -un):" /etc/subuid 2>/dev/null; then
   note "adding a subordinate UID/GID range for $(id -un)"
-  START=$(awk -F: 'BEGIN{m=100000} {e=$2+$3; if (e>m) m=e} END{print m}' /etc/subuid /etc/subgid 2>/dev/null)
+  # cat, not awk, opens the files: a missing /etc/subuid (some Arch installs) must not stop the install under set -e.
+  START=$(cat /etc/subuid /etc/subgid 2>/dev/null | awk -F: 'BEGIN{m=100000} {e=$2+$3; if (e>m) m=e} END{print m}')
   sudo usermod --add-subuids "$START-$((START + 65535))" --add-subgids "$START-$((START + 65535))" "$(id -un)" >> "$LOG" 2>&1
   podman system migrate >> "$LOG" 2>&1
 fi
@@ -177,7 +204,7 @@ podman run --rm -v "$VOLUME:/models" -e VER="$AGE_VER" -e SHA_AMD64="$AGE_SHA_AM
 podman volume create "$MEMORY" >/dev/null 2>&1 || true
 OLD=$(old_volume); [ -n "$OLD" ] && OLD="-v $OLD:/old:ro"
 # shellcheck disable=SC2086
-podman run --rm $OLD -v "$VOLUME:/models" -e FILE="$FILE" -e URL="$URL" -e SHA="$SHA" -e SIZE="$SIZE" \
+podman run --rm $OLD -v "$VOLUME:/models" -e FILE="$FILE" -e URL="$URL" -e SHA="$SHA" -e SIZE="$SIZE" -e MORE="$MORE" \
   "$HELPER" sh /models/get_model.sh 2>> "$LOG" \
   || fail "The AI model could not be downloaded. Start ANI again and it carries on from where it stopped."
 

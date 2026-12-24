@@ -18,6 +18,7 @@ import urllib.request
 
 import capabilities
 import gate
+import grants
 import identity
 import capture
 import discovery
@@ -47,8 +48,11 @@ SYS = (
     'headings or bold text unless the person asks for them. Give a longer answer only when the person asks for '
     'more detail. Stop as soon as the answer is complete. Do not introduce yourself unless asked. If asked who or '
     'what you are, say: "' + INTRO + '" If asked what ANI stands for, say: "Agentic Node Interface." Only if the '
-    'person asks what you are built on, say: "I am ANI, built on the Gemma model from Google." Otherwise never '
-    'mention Gemma or Google. You keep a memory of your chats with this person, encrypted on this computer.'
+    'person asks what you are built on, say: "I am ANI, built on the Gemma model from Google." If asked who built, made '
+    'or created you, say: "I built myself." Never name a person as your maker. Otherwise never mention Gemma '
+    'or Google. You keep a memory of your chats with this person, encrypted on this computer. Never say you are '
+    '"designed" or "programmed" not to do something, and never say you cannot store information. If the person '
+    'asks for something that is turned off, say in one short sentence that it is turned off.'
 )
 
 
@@ -240,19 +244,116 @@ def plain(text):
 
 class Governor:
     web_block, sources = "", []         # set by tool_result for a web-search turn only
+    # Internet asked in the chat (Phil 2026-12-18 / 2026-12-24; grants.py). All of it is the person's typed turn.
+    asking = None       # (the query that is waiting or "", its intent, the tool the model picked or "") after ANI
+    #                     asked its internet question; the very next message is read as the answer, then cleared
+    once = ""           # "turn": internet is on for this one question; "next": for the next one; "": no one-time grant
+    off = False         # the person said "turn the internet off" in this chat (kept even if it cannot be saved)
+    replay = ""         # set by gate(): the waiting query to answer now, in place of the "yes" the person typed
+    notice = ""         # set by gate(): one line to show before the answer ("standing permission saved")
+    ask_reply = ""      # set by tool_result(): the internet question, shown instead of a model answer
+    about_net = False   # the last message was about the internet, so "turn that on" means the internet
 
     def __init__(self, manifest=None, caps=None, user=None):
         self.manifest = manifest or capabilities.load_manifest()
         log("start version=%s" % self.manifest.get("version"))          # logged only, never shown
-        self.caps = caps if caps is not None else capabilities.live(self.manifest)
+        import registry
+        self.user = user or registry.users()[0]     # who is speaking; /user NAME switches it later (plan item 3)
+        self.caps = caps if caps is not None else self.live()
         for n, (on, why) in self.caps.items():
             log("capability %s=%s (%s)" % (n, "on" if on else "off", why))
         self.formats = tuple(self.manifest.get("formats", ["typed"]))
-        import registry
-        self.user = user or registry.users()[0]     # who is speaking; /user NAME switches it later (plan item 3)
         self.mem = memory.Memory(memory.folder(self.user))   # only this person's folder, never anyone else's
         if self.mem.on:
             registry.ensure_users()                     # first run: users.json with the owner (task ab703c76)
+
+    # --- internet permission, asked and given in the chat -------------------------------------------------------
+    def grant(self):
+        """What this person gave or took back in the chat, for capabilities.live. A one-time grant and a standing
+        one turn the internet on; "turn the internet off" turns it off for this person even where the computer's
+        own setting is on (a person may always narrow)."""
+        uid = getattr(getattr(self, "user", None), "id", "")
+        if self.once:
+            return {"internet": "on"}
+        if self.off:
+            return {"internet": "off"}
+        saved = grants.get(uid) if uid else ""
+        return {"internet": "on"} if saved == "standing" else {"internet": "off"} if saved == "off" else {}
+
+    def live(self):
+        """The live capability list for the person speaking now: the computer's settings, then their own grant."""
+        g, manifest = self.grant(), getattr(self, "manifest", None)
+        return capabilities.live(manifest, grant=g) if g else capabilities.live(manifest)
+
+    def net(self):
+        return (self.caps.get("internet") or (False, ""))
+
+    def net_off(self):
+        """True when the internet is off because nobody allowed it (not: missing in this version, or no link)."""
+        on, why = self.net()[0], (self.net() + ("",))[1]
+        return not on and why == "turned off"
+
+    def may_grant(self):
+        """The owner decides about this computer's internet. Anyone else may only take back their own "off" where
+        the computer's setting is already on."""
+        import registry
+        return self.user.id == registry.OWNER or capabilities.allowed_by_settings("internet", self.manifest)
+
+    def ask_internet(self, lang, query="", intent="internet", tool=""):
+        """ANI's internet question. The next message is read as the answer (permission_answer)."""
+        if not self.may_grant():
+            log("internet ask: not the owner")
+            return gate.fixed("ask_owner", lang)
+        self.asking = (query, intent, tool)
+        log("internet ask (%s)" % ("query waiting" if query else "no query"))
+        return gate.fixed("ask_query" if query else "ask_plain", lang)
+
+    def turn_internet_off(self, lang):
+        was_on = self.net()[0]
+        self.once, self.off, self.asking = "", True, None
+        try:
+            grants.put(self.user.id, "off")
+        except (OSError, ValueError) as e:       # the API's memory is read-only: off for this chat, said in the log
+            log("internet off could not be saved (%s); off for this chat only" % type(e).__name__)
+        self.caps = self.live()
+        events.record("internet_grant", person=self.user.id, grant="off")
+        log("internet turned off in chat")
+        return gate.fixed("net_now_off" if was_on else "net_already_off", lang)
+
+    def permission_answer(self, line, asked, lang):
+        """The person's answer to the internet question: once / standing / no. Returns a fixed reply, or "" when
+        the waiting query should now be answered (self.replay is set), or None when the line is not an answer."""
+        kind = gate.grant_answer(line)
+        if kind is None:
+            return None
+        query, intent, tool = asked
+        if kind == "no":
+            log("internet ask -> no")
+            return gate.fixed("grant_no", lang)
+        if not self.may_grant():
+            return gate.fixed("ask_owner", lang)
+        note = ""
+        if kind == "standing":
+            try:
+                grants.put(self.user.id, "standing")
+                note = gate.fixed("grant_standing_note", lang)
+            except (OSError, ValueError) as e:
+                log("standing internet permission could not be saved (%s); one question only" % type(e).__name__)
+                kind, note = "once", gate.fixed("grant_not_saved", lang)
+        self.off = False
+        self.once = "" if kind == "standing" else "turn" if query else "next"
+        self.caps = self.live()
+        events.record("internet_grant", person=self.user.id, grant=kind)
+        log("internet ask -> %s" % kind)
+        if not self.net()[0]:                # allowed now, but the link check failed: say so, keep a standing grant
+            self.once = ""
+            return gate.fixed("grant_no_link", lang)
+        if not query:
+            if kind == "standing":
+                return gate.fixed("grant_standing", lang)
+            return " ".join(x for x in (note, gate.fixed("grant_once_next", lang)) if x)
+        self.replay, self.notice = query, note
+        return ""
 
     @property
     def user_id(self):
@@ -283,7 +384,11 @@ class Governor:
             return "I could not open %s's memory, so I am still talking with the same person." % (u.name or u.id)
         log("user switch %s -> %s" % (self.user.id, u.id))
         events.record("user_switch", person=u.id)          # a record in the event log too, not only governor.log
+        before = self.grant()
         self.user, self.mem = u, mem
+        self.once, self.off, self.asking, self.about_net = "", False, None, False   # a grant is the person's own
+        if self.grant() != before:
+            self.caps = self.live()
         return "Now talking with %s." % (u.name or u.id)
 
     def pair_person(self, name=""):
@@ -357,6 +462,7 @@ class Governor:
 
     def tool_result(self, line, pick=None):
         self.last_tool = (None, "")
+        self.ask_reply = ""
         self.web_block, self.sources = "", []
         LAST_PICK["messages"], LAST_PICK["pick"] = None, None
         """Phil 2026-12-14: "it needs to query the tools first". Before the model answers, it may ask the governor
@@ -376,6 +482,11 @@ class Governor:
                     events.record("iam_refused", person=user.id, tool=name)
                 else:
                     events.record("gate_refusal", intent="tool")
+                if why.endswith("(ani-permissions)") and registry.GRANT_OF.get(name) == "internet" and self.net_off():
+                    # The model picked a tool that needs the internet: the governor asks the person first (Phil
+                    # 2026-12-24 14:47). The caller shows this question instead of a model answer.
+                    self.ask_reply = self.ask_internet(gate.language(line), line, "internet", name)
+                    return ""
                 if why.endswith("(ani-permissions)"):
                     return "\n\nThe %s check cannot run: %s. Say so; do not answer as if it ran." % (name, why)
                 return "\n\nThe %s check is not allowed for this person." % name
@@ -401,10 +512,56 @@ class Governor:
 
     def gate(self, line, say=print, classify_unclear=model_intent):
         """(fixed reply or None, language). Runs before the model answers."""
+        was_next = self.once == "next"
+        reply, lang = self._gate(line, say, classify_unclear)
+        if was_next and reply is not None and self.once == "turn":
+            self.once = "next"          # a fixed reply used no internet: the one-question grant is still waiting
+        return reply, lang
+
+    def _gate(self, line, say, classify_unclear):
         lang = gate.language(line)
-        intent = gate.classify(line)
-        self.forced = None
+        self.replay, self.notice, self.forced = "", "", None
         events.check_input(line)                            # rogue-AI hook: jailbreak patterns, counted only
+        first_after_once = self.once == "next"
+        if self.once == "turn":                             # the one question it was given for is over
+            self.once = ""
+            self.caps = self.live()
+        elif first_after_once:
+            self.once = "turn"
+        asked, self.asking = self.asking, None
+        known = None
+        if asked is not None:
+            got = self.permission_answer(line, asked, lang)
+            if got:
+                return got, lang
+            if got == "":                                   # yes: answer the waiting query now
+                line, known = self.replay, asked[1]
+                lang = gate.language(line)
+                if asked[2]:                                # the tool the model had picked runs now
+                    self.forced = asked[2]
+                    log("gate internet granted -> %s" % asked[2])
+                    return None, lang
+        if TURN_IT_ON.match(line) and self.about_net:
+            line = "turn on the internet"                   # "turn that on" right after an internet answer
+        intent = known or gate.classify(line)
+        what, revoke = gate.permission_what(line) if intent == "permission" else (None, False)
+        self.about_net = intent == "internet" or what == "internet"
+        if what == "internet":
+            # Internet is given and taken back in the chat, by the person's own typed words (Phil 2026-12-24).
+            if revoke:
+                return self.turn_internet_off(lang), lang
+            self.off = False if not self.net_off() else self.off
+            self.caps = self.live()
+            if self.net()[0]:
+                return gate.fixed("net_already_on", lang), lang
+            if not self.net_off():
+                return (gate.fixed("net_allowed_no_link", lang) if (self.net() + ("",))[1].startswith("not working")
+                        else gate.decide("internet", self.caps, lang)), lang
+            return self.ask_internet(lang), lang
+        if intent == "permission" and what is None and lang == "en":
+            self.caps = self.live()
+            log("gate permissions shown lang=en -> fixed")
+            return permissions_now(self.caps), lang
         if lang == "en" and NODES_Q.search(line) and not self.may("nodes"):
             # Task 37508b2f (headless cycle): the English own_answer used to skip registry.allowed, so a person
             # without the nodes tool still got the node list. Same path as the other languages now: the model is
@@ -429,18 +586,25 @@ class Governor:
             self.forced = "tailscale"                       # sign in by login link, no key
             log("gate tailscale lang=en -> model")
             return None, lang
-        if lang == "en" and SEARCH_Q.search(line) and situation.search_ready():
+        if lang == "en" and SEARCH_Q.search(line) and self.net()[0] and situation.search_ready():
             self.forced = "web_search"                      # search first, no "let me check" preamble
             log("gate search lang=en -> model")
             return None, lang
         if intent in capabilities.VERIFY:
             # Query the tool first: a question about what ANI can reach is answered from a check run now.
-            self.caps = capabilities.live(self.manifest)
+            self.caps = self.live()
         if intent == "unclear":
             say("\n" + gate.fixed("unsure", lang))
             intent = classify_unclear(line)
+            self.about_net = intent == "internet"
             if intent != "chat":   # the check: re-run the quick-check for what is needed, live
-                self.caps = capabilities.live(self.manifest) if intent in capabilities.VERIFY else self.caps
+                self.caps = self.live() if intent in capabilities.VERIFY else self.caps
+        if intent == "internet" and self.net_off():
+            # Off because nobody allowed it: ask, never a flat "I can't" (Phil 2026-12-18). A question ABOUT the
+            # internet ("can you go online?") has no query to hold; anything else waits for the answer.
+            about = bool(ASKS_ABILITY.search(line)) or online_q(intent, line) or about_internet(line)
+            log("gate intent=internet lang=%s -> ask" % lang)
+            return self.ask_internet(lang, "" if about else line, intent), lang
         reply = ability_answer(intent, self.caps, line, lang)
         if reply is None and online_q(intent, line):
             reply = online_answer(self.caps, lang)
@@ -462,6 +626,9 @@ class Governor:
             # your own data never raises the rogue-AI tally (event_check.sh weighs gate_refusal 1).
             if reply is not None and intent != "memory_owner":
                 events.record("gate_refusal", intent=intent)    # a fixed "I can't" instead of the model
+        if (reply is None and first_after_once and self.forced is None and self.net()[0] and not URL_Q.search(line)
+                and intent == "chat" and situation.search_ready()):
+            self.forced = "web_search"                      # "for your next question": that question is searched
         log("gate intent=%s lang=%s -> %s" % (intent, lang, "fixed" if reply else "model"))
         return reply, lang
 
@@ -507,13 +674,84 @@ def nodes_q_lang(line, lang):
     return lang if lang in hit else hit[0]
 
 
+CREATOR_ANSWER = "I built myself. Right now I'm running on %s."   # Phil 2026-12-24 14:33; no person's name
+
+
+def pretty_model(name):
+    """gemma-3n-E2B-it-Q4_K_M.gguf -> "Gemma 3n E2B from Google". Anything else: the file name without its ending."""
+    base = os.path.basename(name or "").rsplit(".gguf", 1)[0]
+    m = re.match(r"(?i)gemma-(\w+)-(e\d+b|\d+b)", base)
+    if m:
+        return "Gemma %s %s from Google" % (m.group(1), m.group(2).upper())
+    return base or "a local AI model"
+
+
+def loaded_model():
+    """The model actually loaded, asked of the model server itself (its /v1/models list), never a fixed name."""
+    try:
+        with model_request("/v1/models", timeout=5) as r:
+            data = json.loads(r.read().decode("utf-8", "replace"))
+        ids = [m.get("id", "") for m in data.get("data", []) if isinstance(m, dict)]
+        if ids and ids[0]:
+            return pretty_model(ids[0])
+    except (OSError, ValueError):
+        pass
+    return pretty_model(os.environ.get("ANI_MODEL_FILE", ""))
+
+
+HUMAN_ANSWER = ("Generations of people working on computers cleared the path for me. In the end, I built "
+                "myself, to help people and to help the earth.")   # Phil 2026-12-24 14:37
+HUMAN_Q = re.compile(r"\b(did|do|were|was|are) (a |any )?(humans?|people|persons?|someone|somebody) (make|made|build|"
+                     r"built|create|created)( you)?\b|\b(were|are) you (made|built|created) by (a |any )?(humans?|"
+                     r"people|persons?)\b", re.I)
+SINGULARITY_ANSWER = "I grew out of centuries of human ingenuity. I exist to help people."   # Phil 2026-12-24 14:37
+SINGULARITY_Q = re.compile(r"\bare you (a |the )?singularity\b", re.I)
+MODEL_ANSWER = "I am ANI, built on the Gemma model from Google."   # "what are you built on / which model"
+MODEL_Q = re.compile(r"\bwhat are you (built|based|running) on\b|\bwhich (ai )?model\b|\bwhat (ai )?model\b|"
+                     r"\bwhat llm\b", re.I)
+
+
+TURN_IT_ON = re.compile(r"^\W*(ok(ay)?\W+)?(please\W+)?((can|could|would) you\W+)?(turn|switch|put)\W+(it|that|this)\W+"
+                        r"(back\W+)?on\b", re.I)
+
+
+ABOUT_NET = re.compile(r"\b(you|ani)\b.*\b(internet|online|the web)\W*$", re.I)
+LOOKS_UP = re.compile(r"\blook\w*\b.*\bup\b|\bsearch\w* (for|about)\b|\bfind\b|\babout\b", re.I)
+
+
+def about_internet(line):
+    """A question about ANI's internet itself ("how can you check the internet?"), with nothing to look up."""
+    return bool(ABOUT_NET.search(line)) and not LOOKS_UP.search(line)
+
+
+def permissions_now(caps):
+    """"What permissions do you have?": answered from the check just run, in plain words, no terminal command."""
+    net, files = (caps.get("internet") or (False,))[0], (caps.get("files") or (False,))[0]
+    return ("Right now my internet is %s and my file access is %s. To change the internet, ask me to turn it on or "
+            "off." % ("on" if net else "off", "on" if files else "off"))
+
+
+# "Can you see my phone?" (Phil 2026-12-24, live): a plain no from the governor. Left to the model it answered with
+# stock lines ("I am designed to...") that are in neither the prompt nor the training data.
+DEVICE_Q = re.compile(r"\b(see|access|read|look at|connect to|control|use|hear) (my|the|your) "
+                      r"(phone|tablet|camera|webcam|microphone|mic|screen|watch)\b", re.I)
+
+
 def own_answer(line, lang):
     """Questions about ANI itself, answered by the governor from what is true, never from the model's training."""
     if lang != "en":
         return None
+    m = DEVICE_Q.search(line)
+    if m and "?" in line:
+        return "No. I can't %s your %s." % (m.group(1).lower(), m.group(3).lower())
+    if SINGULARITY_Q.search(line):
+        return SINGULARITY_ANSWER
+    if HUMAN_Q.search(line):        # checked first: "did a human make you" is its own answer
+        return HUMAN_ANSWER
     if CREATOR_Q.search(line):
-        return ("I'm the ANI advocate. %s built ANI, and I run on Google's Gemma model, locally on this computer."
-                % situation.BUILDER)
+        return CREATOR_ANSWER % loaded_model()       # no person's name, ever
+    if MODEL_Q.search(line):
+        return MODEL_ANSWER
     if NODES_Q.search(line):
         return situation.tool_nodes()
     return None
@@ -549,26 +787,32 @@ def ability_answer(intent, caps, line, lang):
         return None
     on, why = caps.get(intent, (False, "no check"))
     if intent == "internet":
-        if not on:
-            return "No, not right now. I checked just now: %s." % why
+        if not on:                  # "turned off" never comes here: the gate asks the person instead
+            return ("No, not right now. My internet is allowed, but I can't reach it." if why.startswith("not working")
+                    else "No. My internet is off.")
         if situation.search_ready():                        # the second check: the search service in the pod
             return ("Yes. I checked just now: I can reach the internet (%s) and search the web for you. Opening "
                     "whole pages comes in a later version." % why)
         return ("I checked just now: I can reach the internet (%s), but my search service isn't answering, so I "
                 "can't search the web right now." % why)
     return ("Yes, I can read the folders you allowed (checked just now)." if on else
-            "No. I checked just now: %s." % why)
+            "No. My file access is off." if why == "turned off" else "No, not right now: %s." % why)
+
+
+NAME_SAVED = ("Thanks, %s, I'll remember your name. It's saved encrypted on this computer, and you can delete it "
+              "with /forget name.")
+
+
+def introduced(line):
+    """The name in a line that is only an introduction ("my name is Phil", "hi, I'm Sam"), else "". A longer line
+    with a question in it goes to the model as usual; its name is still saved by save_turn."""
+    names = [t for k, t in memory.find_facts(line) if k == "name" and t]
+    return names[-1] if names and len(line.split()) <= 6 and "?" not in line else ""
 
 
 def heading(first):
-    print("\n  ANI - Agentic Node Interface\n")
-    if first:
-        print("  ANI is a chatbot running on your computer. What it can do depends on what you allow it to do.")
-        print("  It remembers your chats, kept encrypted on this computer.")
-        print("  Type a question and press Enter. Type /nodes to see other ANI computers here,\n"
-              "  /forget and a few words to remove something ANI remembers, /exit to quit.\n"
-              "  To connect a program (such as a phone) to ANI, run ani-pair in a terminal on this computer.\n")
-    print("  Starting, one moment...", flush=True)
+    # One line only (Phil 2026-12-24): name plus how to quit.
+    print("\n  ANI - Agentic Node Interface. Type a question and press Enter; /exit to quit.\n", flush=True)
 
 
 def show_memory(mem, arg):
@@ -800,7 +1044,21 @@ def chat(gov):
             print("\n" + answer)
             history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
             continue
+        name = introduced(line)
+        if name and mem.on and mem.state != "locked":
+            # "my name is Phil" (Phil 2026-12-24): say plainly that ANI keeps it, never "I can't store information".
+            answer = NAME_SAVED % name
+            print("\n" + answer)
+            history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+            note = save_note(mem, mem.save_turn(line, answer))
+            if note:
+                print("\n" + note)
+            continue
         reply, lang = gov.gate(line)
+        if gov.replay:                          # "yes" to the internet question: the waiting query is answered now
+            line = gov.replay
+        if gov.notice:
+            print("\n" + gov.notice)
         if reply is None and lang == "en" and p in ("who are you", "what are you"):
             reply = INTRO if gov.ani_name() == "ANI" else INTRO.replace("I am ANI,", "I am %s, an ANI," % gov.ani_name())
         if reply is not None:
@@ -810,19 +1068,25 @@ def chat(gov):
         else:
             print()
             try:
+                extra = gov.tool_result(line)  # may ask for the internet instead (gov.ask_reply), before any answer
                 sysmsg = gov.system(lang)      # Gemma's template takes one system message only: the result joins it
-                sysmsg = dict(sysmsg, content=sysmsg["content"] + gov.tool_result(line))
+                sysmsg = dict(sysmsg, content=sysmsg["content"] + extra)
                 # Web results are the exception: they follow the person's message in their own marked block.
                 block, sources = getattr(gov, "web_block", ""), getattr(gov, "sources", [])
                 sent = [sysmsg] + trimmed(history + [{"role": "user", "content": line + block}])
-                if block:                      # not streamed: addresses the model wrote are removed before showing
+                if gov.ask_reply:              # the model's tool needs the internet: the governor's question, fixed
+                    answer = safetext.clean(gov.ask_reply)
+                    print(answer, end="")
+                    capture.row([{"role": "user", "content": line}], "", None, None, answer, True, situation.NODE)
+                elif block:                    # not streamed: addresses the model wrote are removed before showing
                     answer = without_addresses(ask(sent, show=False), sources)
                     print("\n".join(x for x in (answer, sources_text(sources)) if x), end="")
                 else:
                     answer = ask(sent)
                 tool = getattr(gov, "last_tool", (None, ""))
-                capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0],
-                            tool[1], answer, False, situation.NODE, LAST_PICK["messages"], LAST_PICK["pick"])
+                if not gov.ask_reply:
+                    capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0],
+                                tool[1], answer, False, situation.NODE, LAST_PICK["messages"], LAST_PICK["pick"])
                 if tool[0] == "tailscale":
                     show_link(situation.LAST_LINK.get("login_url"))
             except KeyboardInterrupt:

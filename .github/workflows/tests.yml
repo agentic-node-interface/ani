@@ -26,6 +26,15 @@ jobs:
       - name: ANI governor (/forget WORDS lists matches, removes them only after a typed yes, day logs untouched)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_forget.py
+      - name: The API is published only on loopback or this computer's own Tailscale address (test_api_bind.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_api_bind.py
+      - name: Internet permission asked in the chat (once / standing / no, applied at once; test_internet_ask.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_internet_ask.py
+      - name: Giving your name is saved and confirmed (test_name_saved.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_name_saved.py
       - name: ANI's own name end to end (first run, 'I'll call you Sol', 'what's your name?', restart, choose mode)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_identity_chat.py
@@ -73,6 +82,9 @@ jobs:
       - name: Phone and API questions are remembered (handed to the one writer, tagged for the person, never dropped)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_api_remembers.py
+      - name: Server mode keeps the memory key with the person (unlock from the owner's device, RAM only)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_server_key.py
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
         if: runner.os == 'Windows'
         shell: bash

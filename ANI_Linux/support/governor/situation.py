@@ -204,7 +204,6 @@ def tool_memory(mem):
 
 TOOLS = ("none", "time", "nodes", "reach", "memory", "registry", "config", "web_search", "tailscale")
 SEARCH_URL = os.environ.get("ANI_SEARCH_URL", "http://127.0.0.1:8888")
-BUILDER = os.environ.get("ANI_BUILDER", "Phil")
 
 
 def search_ready(url=None):

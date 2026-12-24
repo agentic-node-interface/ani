@@ -60,6 +60,8 @@ and how to connect a phone (Android or iPhone): [ANI_Linux/support/SERVER.md](AN
 
 ## Requirements
 
+- **18 or older.** ANI is for adults. The installer asks "Are you 18 or older?" once, before it changes anything,
+  and keeps the answer on your computer only. There is no ID check.
 - **A working internet connection** during the install, to download the model. After that, none is needed.
 - **Windows 11 Pro, Enterprise or Education** (not Home), 8 GB memory, 12 GB free disk.
 - **Mac**: 8 GB memory, 6 GB free disk.
@@ -75,6 +77,9 @@ If your computer can't run it, the installer says so and changes nothing.
 - The chat runs in that sealed box. On Linux it can read its own AI model, its own memory and only the folders you allow
   (read-only), and it uses the network only while internet is allowed (`ani-permissions revoke internet` turns it
   off). On Windows and Mac it runs with the network switched off and no access to your files.
+- You can also give or take back the internet by talking to ANI. When a question needs the internet and it is off,
+  ANI asks you in the chat: this one query, standing permission, or no. Your answer counts at once, with no
+  restart. Say "turn the internet off" to take it back.
 - On Linux it finds other ANI computers on your home network by itself (see "Other ANIs and other programs" below).
 - While it installs, the screen shows a few plain lines. The full detail is kept in an install log:
   `%LOCALAPPDATA%\ANI\install.log` on Windows, `~/Library/Logs/ANI/install.log` on a Mac,

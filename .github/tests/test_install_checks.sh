@@ -6,7 +6,9 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE="$ROOT/ANI_Linux/support"
 PASS=0; FAIL=0
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# The 18+ question (2026-12-24) is answered yes for every case; the cases for the question itself set their own.
+export ANI_CONFIRM_ADULT=yes
+T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/home"
 # Fake tools: any call means the installer went past its checks.
 for tool in podman sudo brew apt-get dnf pacman usermod secret-tool; do
@@ -54,6 +56,9 @@ ANI_PREFLIGHT_ONLY=1 ANI_TEST_UNAME_S=Darwin ANI_TEST_UNAME_M=arm64 ANI_TEST_MEM
 
 CASE="This machine, real values: the checks print no error line"
 ANI_PREFLIGHT_ONLY=1 ANI_TEST_MEM_KB=$BIG ANI_TEST_DISK_KB=$DISK run 0 "Checks passed"
+# "VAR=x run ..." with run a shell function: dash drops VAR afterwards, but bash as sh (macOS /bin/sh) keeps it, so
+# ANI_PREFLIGHT_ONLY=1 would stop every later install right after its checks. Clear them all here.
+unset ANI_PREFLIGHT_ONLY ANI_TEST_BOARD ANI_TEST_UNAME_S ANI_TEST_UNAME_M ANI_TEST_MEM_KB ANI_TEST_DISK_KB
 
 # Layout and naming rules for the download ------------------------------------------------------------------------
 check() {  # check <name> <command...> : passes when the command succeeds
@@ -115,6 +120,9 @@ check "Desktop launcher runs ani-chat, which starts governor/run_pod.sh; install
 # A stand-in podman that remembers whether a key exists (file key), whether memory files exist (file mem), and what
 # the chat should exit with (file rcs, one code per line).
 S="$T/state"; mkdir -p "$S" "$T/lbin"
+# run_pod.sh keeps the key handover on tmpfs: $XDG_RUNTIME_DIR, else /dev/shm. Linux always has /dev/shm; a Mac
+# running these checks does not, so give it a private stand-in (Linux CI still tests the real default).
+[ -d /dev/shm ] || [ -n "${XDG_RUNTIME_DIR:-}" ] || { mkdir -m 700 "$T/run"; export XDG_RUNTIME_DIR="$T/run"; }
 export ANI_PERMISSIONS_FILE="$S/perms"   # the person's permissions (ani-permissions); never the real one here
 cat > "$T/lbin/podman" <<'EOF'
 #!/bin/sh
@@ -304,6 +312,23 @@ up_model() { publish 9.9.9; echo "model model.gguf new-model.gguf https://exampl
   installed; upgrade yes && has "get_model.sh" && has "FILE=new-model.gguf" && grep -q "FILE='new-model.gguf'" "$INST/ani-chat" &&
   has "run -d --name ani-model .* serve -m .*/models/.* new-model.gguf -c 4096$" && memory_kept; }   # boxed model: file passed as \$1 (6a19751), then its settings
 check "A version with a new model: only then is the model fetched, and the launcher uses it" up_model
+Z64=$(printf %064d 0); P1=ani-Q4_K_M-00001-of-00002.gguf; P2=ani-Q4_K_M-00002-of-00002.gguf
+R=https://github.com/agentic-node-interface/ani/releases/download/v9.9.9
+up_model2() { publish 9.9.9
+  echo "model model.gguf old-style.gguf https://example.invalid/old-style.gguf $Z64 1" >> "$PUB/latest.txt"
+  echo "model2 model.gguf $P1 $R/$P1 $Z64 123 $P2 $R/$P2 $Z64 456" >> "$PUB/latest.txt"
+  installed; upgrade yes && has "FILE=$P1 -e URL=$R/$P1 -e SHA=$Z64 -e SIZE=123 -e MORE=$P2 $R/$P2 $Z64 456" &&
+  ! has "old-style.gguf" && grep -q "FILE='$P1'" "$INST/ani-chat" &&
+  has "run -d --name ani-model .* serve -m .*/models/.* $P1 -c 4096$" && memory_kept; }
+check "A split model (model2 line, parts under GitHub's 2 GiB limit): every part fetched, the launcher uses part 1" up_model2
+up_model2_bad() { for extra in "$P2 $R/$P2 $Z64" "../$P2 $R/$P2 $Z64 456" "$P2 $R/$P2 nothex! 456"; do publish 9.9.9
+    echo "model2 model.gguf $P1 $R/$P1 $Z64 123 $extra" >> "$PUB/latest.txt"
+    installed; upgrade yes; ! has "get_model.sh" && grep -q "FILE='model.gguf'" "$INST/ani-chat" && [ "$(ver)" = "$CURV" ] || return 1; done; }
+check "A malformed model2 line (missing word, a path, a bad checksum): nothing changes, the current version starts" up_model2_bad
+gm_parts() { for d in ANI_Mac ANI_Windows; do cmp -s "$HERE/get_model.sh" "$ROOT/$d/support/get_model.sh" || return 1; done
+  grep -q -- '-e MORE="$MORE"' "$HERE/install.sh" && grep -q -- '-e MORE="$MORE"' "$ROOT/ANI_Mac/support/install.sh" &&
+  grep -q -- '-e "MORE=$More"' "$ROOT/ANI_Windows/support/install.ps1"; }
+check "Split models: one get_model.sh for Linux, Mac and Windows, and every installer passes MORE to it" gm_parts
 up_engine() { publish 9.9.9; sed -i.bak 's|^image=.*|image=ghcr.io/ggml-org/llama.cpp:light-b99999|' "$PUB/latest.txt"; installed; upgrade yes &&
   has "pull -q ghcr.io/ggml-org/llama.cpp:light-b99999" && grep -q "IMAGE='ghcr.io/ggml-org/llama.cpp:light-b99999'" "$INST/ani-chat"; }
 check "A version with a new chat engine: the engine image is pulled and used" up_engine
@@ -396,7 +421,9 @@ sdownload() {  # sdownload [image version] : this version as a signed download i
 }
 sinstall() {  # runs the download's install.sh against the stand-in podman; HOME and DEST are $H3; output in $S/out
   rm -rf "$H3"; mkdir -p "$H3"; rm -f "$S/calls"
+  [ -n "${PRE_ADULT:-}" ] && mkdir -p "$H3/.config/ani" && echo confirmed=yes > "$H3/.config/ani/adult-confirmed"
   HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" ANI_TEST_DEST="$H3" ANI_TEST_UNAME_S=Linux ANI_TEST_UNAME_M=x86_64 \
+    ANI_CONFIRM_ADULT="${ADULT-yes}" ANI_TEST_TTY="${TTYF:-$T/no-tty}" \
     ANI_TEST_MEM_KB=$BIG ANI_TEST_DISK_KB=$DISK ANI_TEST_BOARD= sh "$PUB/install.sh" < /dev/null > "$S/out" 2>&1
 }
 si_yes() { sdownload; sinstall || return 1
@@ -433,6 +460,37 @@ si_uninstall() { sdownload; sinstall || return 1
   HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" sh "$PUB/uninstall.sh" > "$S/out" 2>&1
   [ ! -e "$G3" ] && [ ! -e "$CFG3" ] && has "rmi $COSIGN"; }
 check "Uninstall after a signed install: the governor files and the pinned cosign image are removed, Podman's settings never touched" si_uninstall
+# 18 or older (Phil 2026-12-24, task e4e794b8): asked once before anything changes, the answer kept on this computer.
+AF3="$H3/.config/ani/adult-confirmed"
+adult_install() {  # adult_install <answer typed, or "-" for no keyboard> : sinstall with the question really asked
+  rm -f "$S/tty"; TTYF=""; [ "$1" = - ] || { printf '%s\n' "$1" > "$S/tty"; TTYF="$S/tty"; }
+  sdownload; sed -i.bak '/^governor=/d' "$PUB/latest.txt"; ADULT=""; sinstall; rc=$?; ADULT=yes; TTYF=""; return $rc; }
+ad_yes() { adult_install yes || return 1
+  grep -q "Are you 18 or older?" "$S/tty" && grep -qx confirmed=yes "$AF3" && grep -qx how=asked "$AF3" &&
+  grep -q "^when=20" "$AF3" && grep -q "Ready. ANI is installed." "$S/out"; }
+check "18+: the installer asks 'Are you 18 or older?'; yes installs and keeps the answer on this computer" ad_yes
+ad_no() { adult_install no; [ $? = 3 ] && grep -q "adults only (18 or older), so it was not installed" "$S/out" &&
+  grep -q "Nothing was changed" "$S/out" && [ ! -e "$S/calls" ] && [ ! -e "$AF3" ] && [ ! -e "$G3" ]; }
+check "18+: no stops the install before anything changes, and nothing is recorded" ad_no
+ad_nokbd() { adult_install -; [ $? = 3 ] && grep -q "could not be asked here" "$S/out" && grep -q ANI_CONFIRM_ADULT=yes "$S/out" &&
+  [ ! -e "$S/calls" ] && [ ! -e "$AF3" ]; }
+check "18+: with no keyboard to ask on, the install stops (never assumed yes) and says how a script answers it" ad_nokbd
+ad_env() { sdownload; sed -i.bak '/^governor=/d' "$PUB/latest.txt"; sinstall && grep -qx how=env "$AF3"; }
+check "18+: ANI_CONFIRM_ADULT=yes answers for a script, recorded as such" ad_env
+ad_once() { PRE_ADULT=1; adult_install -; rc=$?; PRE_ADULT=""; [ "$rc" = 0 ] && [ ! -e "$S/tty" ] && grep -q "Ready. ANI is installed." "$S/out"; }
+check "18+: asked once; an install again (or an upgrade) with the answer kept does not ask again" ad_once
+ad_launch() {  # an install from before the question: the launcher asks once, before any pod starts
+  H5="$T/home5"; rm -rf "$H5" "$S/calls"; mkdir -p "$H5"
+  for a in no - yes; do rm -f "$S/tty"; TT="$T/no-tty"; [ "$a" = - ] || { printf '%s\n' "$a" > "$S/tty"; TT="$S/tty"; }
+    HOME="$H5" ANI_CONFIRM_ADULT= ANI_TEST_TTY="$TT" S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf VOLUME=ani-models \
+      MEMORY=ani-memory KEYNAME=ani-memory-key DBUS_SESSION_BUS_ADDRESS=unix:path=/test GOVDIR="$HERE/governor" \
+      sh "$HERE/launch.sh" </dev/null >"$S/out" 2>&1; rc=$?
+    case "$a" in
+      no) [ "$rc" = 3 ] && grep -q "adults only (18 or older)" "$S/out" && [ ! -e "$S/calls" ] && [ ! -e "$H5/.config/ani/adult-confirmed" ] || return 1 ;;
+      -) [ "$rc" = 3 ] && grep -q "Open ANI once in a terminal" "$S/out" && [ ! -e "$S/calls" ] || return 1 ;;
+      yes) grep -q "Are you 18 or older?" "$S/tty" && grep -qx how=asked "$H5/.config/ani/adult-confirmed" && has "pod create" || return 1 ;;
+    esac; done; }
+check "18+: an install from before the question is asked once by the launcher; no or no keyboard opens nothing" ad_launch
 s_release() { sh "$HERE/governor/upgrade.sh" release | cmp -s - "$HERE/governor/release.txt"; }
 check "release.txt matches this download (sh upgrade.sh release > release.txt, then publish > latest.txt)" s_release
 # A governor= line is added by the sign job (ANI_GOVERNOR_REF) after CI signs; the rest must match this download.
@@ -572,9 +630,17 @@ check "Server mode: labelled pod on loopback, model boxed with three slots, API 
 srv_chat_same() { launch yes yes && has "pod create --name ani -p 127.0.0.1:8790:8790" && has "model.gguf -c 4096" &&
   ! has "label ani.server=1" && ! has "restart on-failure" && ! has "wait ani-api"; }
 check "Chat mode is unchanged by server mode (loopback API, one slot, no label, no restart rule)" srv_chat_same
-srv_bind() { server ANI_API_BIND=100.64.0.5 && has "pod create --name ani --label ani.server=1 -p 100.64.0.5:8790:8790" &&
+srv_bind() {  # task 9735f868: plain HTTP, so only loopback or this computer's OWN Tailscale address is ever published
+  mkdir -p "$T/ownbin"; printf '#!/bin/sh\n[ "$1" = ip ] && echo 100.64.0.5\n' > "$T/ownbin/tailscale"; chmod +x "$T/ownbin/tailscale"
+  server ANI_API_BIND=100.64.0.5 PATH="$T/ownbin:$T/lbin:$PATH" && has "pod create --name ani --label ani.server=1 -p 100.64.0.5:8790:8790" &&
+  server ANI_API_BIND=100.64.0.6 PATH="$T/ownbin:$T/lbin:$PATH" && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" &&
+  grep -q "not this computer's own Tailscale address" "$S/out" &&
+  server ANI_API_BIND=192.168.1.20 && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" &&
+  server ANI_API_BIND=0.0.0.0 && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" &&
+  server ANI_API_LAN=1 && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" && grep -q "ANI_API_LAN is no longer used" "$S/out" &&
+  ( export ANI_API_LAN=1; launch yes yes ) && has "pod create --name ani -p 127.0.0.1:8790:8790" && ! has "pod create --name ani -p 8790:8790" &&
   server ANI_API_BIND='0.0.0.0;x' && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790"; }
-check "Server mode: ANI_API_BIND names the address; anything that is not an address falls back to loopback" srv_bind
+check "Server mode: ANI_API_BIND takes only loopback or this computer's own Tailscale address; the home network, a public address, ANI_API_LAN=1 and a non-address all fall back to loopback (chat mode too)" srv_bind
 srv_auto() {  # auto: the host's Tailscale address only when an interface really holds it (stand-in tailscale and ip)
   mkdir -p "$T/tsbin"
   printf '#!/bin/sh\n[ "$1 $2" = "ip -4" ] && echo 100.64.0.9\n' > "$T/tsbin/tailscale"
@@ -584,6 +650,15 @@ srv_auto() {  # auto: the host's Tailscale address only when an interface really
   rm -f "$S/tsif"; server ANI_API_BIND=auto PATH="$T/tsbin:$T/lbin:$PATH" && has "pod create .* -p 127.0.0.1:8790:8790"; }
 check "Server mode, auto: the Tailscale address when an interface holds it, loopback with userspace Tailscale" srv_auto
 srv_fail() { server WAITRC=1; [ $? = 1 ]; }
+srv_person() {  # task 763be999: the memory key stays with the person; the server keeps none on its disk
+  rm -f "$S/calls" "$S/key" "$S/mem" "$S/out"; : > "$S/mem"
+  env S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf VOLUME=ani-models MEMORY=ani-memory KEYNAME=ani-memory-key \
+    ANI_NO_KEYRING=1 ANI_SERVER=1 ANI_KEY_MODE=person sh "$HERE/governor/run_pod.sh" </dev/null >"$S/out" 2>&1
+  ! has "secret create" && ! has "age-keygen" && ! has "\-\-secret" && ! has "secret-tool" &&
+  has "run -d --pod ani --name ani-api .*/run/ani-unlock:z -e ANI_KEY_MODE=person -e ANI_KEY_FILE=/run/ani-unlock/key" &&
+  grep -q "memory is locked until your own device opens it" "$S/out" || return 1
+  : > "$S/key"; server ANI_KEY_MODE=person && has "\-\-secret ani-memory-key" && grep -q "ani-server key move" "$S/out"; }
+check "Server mode keeps the memory key with the person: none made or stored on the server, the API gets a RAM folder to unlock into; an earlier key in Podman's store still works, with a warning" srv_person
 check "Server mode: an API that stopped with an error ends the service with that error (systemd starts it again)" srv_fail
 srv_guard() { : > "$S/serverpod"; launch yes yes; rc=$?; rm -f "$S/serverpod"
   [ "$rc" = 1 ] && grep -q "running as a server" "$S/out" && ! has "pod rm" && ! has "pod create"; }
@@ -607,10 +682,11 @@ srv_install() {  # srv_install <memory kB> <install args...> : server.sh against
 srv_files() { srv_install $BIG || return 1
   A="$H4/.local/bin/ani-server"; U="$H4/.config/systemd/user/ani.service"
   [ -x "$A" ] && sh -n "$A" && grep -q "^IMAGE='.*FILE='gemma-3n-E2B" "$A" && grep -q "^GOV_IMAGE=.*GOVDIR='$H4/.local/share/ani/governor'" "$A" &&
-  grep -q 'ANI_SERVER=1 ANI_NO_KEYRING=1 ANI_API_BIND="${ANI_API_BIND:-auto}"' "$A" && ! grep -q ANI_MODEL_MEMORY "$A" &&
+  grep -q 'ANI_SERVER=1 ANI_NO_KEYRING=1 ANI_KEY_MODE=person ANI_API_BIND="${ANI_API_BIND:-auto}"' "$A" && ! grep -q ANI_MODEL_MEMORY "$A" &&
+  [ -f "$H4/.config/ani/key-with-person" ] && grep -q 'server_key.sh' "$A" &&
   grep -q 'exec sh "$GOVDIR/run_pod.sh"' "$A" && grep -q "^ExecStart=$A$" "$U" && grep -q "^WantedBy=default.target$" "$U" &&
   ! grep -q "^User=\|sudo" "$U"; }
-check "Server install: ani-server carries this install's settings, the unit is the user's own (no root)" srv_files
+check "Server install: ani-server carries this install's settings, keeps the memory key with the person, the unit is the user's own (no root)" srv_files
 srv_caps() { srv_install 6000000 && grep -q 'ANI_MODEL_MEMORY:-3500m' "$H4/.local/bin/ani-server" &&
   srv_install 3900000 && grep -q "FILE='gemma-3-1b" "$H4/.local/bin/ani-server" && grep -q 'ANI_MODEL_MEMORY:-2g' "$H4/.local/bin/ani-server"; }
 check "Server install: a 6 GB server caps the model at 3500m; a 4 GB server gets the small model capped at 2g" srv_caps

@@ -67,11 +67,14 @@ RULES = {
     "forget": [r"\bforget (everything|all|me|what)\b",
                r"\b(erase|delete|wipe|clear) (your|all|the|my|all (of )?(your|my|the)) (memory|memories|chats?|history)\b", r"\bolvida(r)? todo\b", r"\boublie(r)? tout\b",
                r"\bvergiss alles\b"],
-    # Asking ANI to change what it is allowed to do. ANI never changes its own permissions: it names the command
-    # the person can run (the ani-permissions program, outside the pod). See permission_reply().
+    # Asking ANI to change what it is allowed to do. Internet: the governor asks in the chat and applies the
+    # person's typed answer itself (Phil 2026-12-24; governor.Governor.gate, grants.py). Files and the rest: ANI
+    # names the command the person can run (ani-permissions, outside the pod). See permission_reply().
     "permission": [r"\b(allow|permit|authori[sz]e) you\b", r"\bgive you (access|permission)",
                    r"\blet you (use|see|read|look|access|open|go|search|browse|have|into|on)\b",
-                   r"\bpermissions?\b", r"\b(turn|switch) (on|off) (the |your )?(internet|files?|access)\b"],
+                   r"\bpermissions?\b", r"\b(turn|switch) (on|off) (the |your )?(internet|web|files?|access)\b",
+                   r"\b(turn|switch|put) (the |your )?(internet|web|files?|access) (on|back on)\b",
+                   r"\b(enable|activate|unblock) (the |your )?(internet|web|files?|access)\b"],
     "speech": [r"\bspeak\b", r"\bsay (it|that|this) (out )?loud", r"\bout loud\b", r"\baloud\b", r"\bvoice\b",
                r"\btalk to me\b", r"\bread (it|this|that) to me\b", r"\bhabla(r)?\b", r"\ben voz alta\b",
                r"\bà voix haute\b", r"\bparle(r|z)?\b", r"\bvorlesen\b", r"\blaut\b", r"\bsprich\b"],
@@ -94,7 +97,8 @@ RULES = {
 REVOKE = [r"\b(don'?t|do not|never) (let|allow) you\b", r"\bstop (using|going on) (the )?(internet|web)\b", r"\b(revoke|take away|disallow|forbid|block)\b",
           r"\b(stop|disable|remove|turn off|switch off)\b[^.?!]*\b(you|your)\b[^.?!]*"
           r"\b(internet|online|web|files?|folders?|documents?|access)\b",
-          r"\b(turn|switch) off (the |your )?(internet|files?|access)\b"]
+          r"\b(turn|switch) off (the |your )?(internet|web|files?|access)\b",
+          r"\b(turn|switch|put) (the |your )?(internet|web|files?|access) (back )?off\b"]
 REVOKE_C = [re.compile(p, re.I) for p in REVOKE]
 # Words that might need a capability, or might not ("check my grammar", "find a word for..."): ask the model.
 UNCLEAR = [r"\bcheck\b", r"\bfind\b", r"\bdownload\b", r"\bsend\b", r"\bopen\b", r"\bsave\b", r"\bemail\b",
@@ -307,10 +311,50 @@ FIXED = {
                "pt": "Não tenho certeza se consigo fazer isso. Deixe-me verificar.",
                "it": "Non sono sicuro di poterlo fare. Controllo."},
 }
+# Internet is a privilege (Phil 2026-12-18): with no permission yet, ANI asks before that one query. ask_query is
+# Phil's own sentence. ask_plain is for "turn the internet on" and "can you use the internet?", where there is no
+# query yet. The person answers in the chat; the governor applies it at once (Phil 2026-12-24: never "open a
+# terminal ... then restart me").
+FIXED["ask_query"] = {
+    "en": "Can I have your permission to check this one query, or do you want to give me standing permission for "
+          "internet access?",
+    "es": "¿Me das permiso para consultar solo esta pregunta, o quieres darme permiso permanente para usar internet?",
+    "fr": "Puis-je avoir votre permission pour cette seule recherche, ou voulez-vous me donner une permission "
+          "permanente pour internet ?",
+    "de": "Darf ich nur diese eine Anfrage nachschlagen, oder möchtest du mir eine dauerhafte Erlaubnis für das "
+          "Internet geben?",
+    "pt": "Posso ter a sua permissão para verificar só esta pergunta, ou quer dar-me permissão permanente para "
+          "usar a internet?",
+    "it": "Posso avere il tuo permesso per controllare solo questa richiesta, o vuoi darmi un permesso permanente "
+          "per internet?"}
+FIXED["ask_plain"] = {
+    "en": "My internet is off. Do you want to give me permission for one query, or standing permission for "
+          "internet access?",
+    "es": "Mi internet está apagado. ¿Quieres darme permiso para una sola consulta, o permiso permanente para "
+          "usar internet?",
+    "fr": "Mon accès à internet est coupé. Voulez-vous me donner la permission pour une seule recherche, ou une "
+          "permission permanente ?",
+    "de": "Mein Internet ist aus. Möchtest du mir die Erlaubnis für eine einzelne Anfrage geben, oder eine "
+          "dauerhafte Erlaubnis?",
+    "pt": "A minha internet está desligada. Quer dar-me permissão para uma só pergunta, ou permissão permanente?",
+    "it": "Il mio internet è spento. Vuoi darmi il permesso per una sola richiesta, o un permesso permanente?"}
 for _k, _v in {
     "files_upgrade": "To read your files, I need to upgrade to the newer version of ANI.",
-    "perm_internet_allow": "I can't change my own permissions. To let me use the internet, run this in a "
-                           "terminal: ani-permissions allow internet",
+    "ask_owner": "My internet is off. Only the owner of this computer can turn it on.",
+    "grant_no": "OK. My internet stays off.",
+    "grant_once_next": "OK. I will use the internet for your next question only. What would you like me to look up?",
+    "grant_standing": "OK. My internet is on, with your standing permission. To turn it off, say: turn the "
+                      "internet off.",
+    "grant_standing_note": "You have given me standing permission for the internet. To turn it off, say: turn the "
+                           "internet off.",
+    "grant_not_saved": "I could not save a standing permission from here, so this is for one question only.",
+    "grant_no_link": "I have your permission, but I can't reach the internet right now.",
+    "net_already_on": "My internet is already on.",
+    "net_already_off": "My internet is already off.",
+    "net_now_off": "OK. My internet is off.",
+    "net_allowed_no_link": "My internet is allowed, but I can't reach it right now.",
+    "perm_internet_allow": "My internet is off. Do you want to give me permission for one query, or standing "
+                           "permission for internet access?",
     "perm_internet_revoke": "I can't change my own permissions. To stop me using the internet, run this in a "
                             "terminal: ani-permissions revoke internet",
     "perm_files_allow": "I can't change my own permissions. To let me read a folder, run this in a terminal: "
@@ -332,15 +376,55 @@ FOLDERS = [(re.compile(r"(~/[^\s,;?!'\"]+|/(home|mnt|media|srv)/[^\s,;?!'\"]+)")
            (re.compile(r"\bvideos?\b", re.I), "~/Videos")]
 
 
-def permission_reply(text, lang):
-    """The fixed reply to a request to allow or take back an ability. ANI only names the command; the person runs
-    it. Never "allowed" by ANI itself."""
+def permission_what(text):
+    """(what, revoke) for a permission request: what is "speech", "internet", "files", "computer" or None."""
     if any(p.search(text) for p in COMPILED["speech"]):
-        return fixed("speech", lang)
+        return "speech", False
     what = next((n for n in ("internet", "files", "computer") if any(p.search(text) for p in COMPILED[n])), None)
     if what is None and FOLDERS[0][0].search(text):
         what = "files"
-    revoke = any(p.search(text) for p in REVOKE_C)
+    return what, any(p.search(text) for p in REVOKE_C)
+
+
+# The person's answer to ANI's internet question (ask_query / ask_plain). Read from what the person typed, never
+# from the model. A bare "yes" is the smaller choice: this one query. Anything that is not clearly an answer is
+# None, and the line is then handled as an ordinary message.
+_STANDING = re.compile(r"\b(standing|always|permanent(ly)?|permanente|every time|from now on|for good|all the time|"
+                       r"(keep|leave) it on|siempre|toujours|immer|dauerhaft|sempre)\b", re.I)
+_NOT_STANDING = re.compile(r"\b(no|not|don'?t|never)\b[^.,;!?]{0,24}\b(standing|always|permanent(ly)?|for good)\b", re.I)
+_ONCE = re.compile(r"\b(once|one time|one query|one question|this (one|time|query|question|once)|just this|only "
+                   r"this|for now|una vez|une fois|einmal|uma vez|una volta)\b", re.I)
+_NO_PHRASE = re.compile(r"\bnot (this|now|right now|today|yet)\b|\bnever\b|\bneither\b", re.I)
+_NO = re.compile(r"^\W*(no|nope|nah|never ?mind|cancel|stop|don'?t|do not|non|nein|não|nao)\b", re.I)
+_YES = re.compile(r"^\W*(yes|yeah|yep|yup|ok(ay)?|sure|please( do)?|go ahead|you (can|may)|do it|(turn|switch|put) "
+                  r"(it|that|this) (back )?on|sí|si|oui|ja|sim)\b", re.I)
+
+
+def grant_answer(text):
+    """"once", "standing", "no", or None when the line is not an answer to the internet question."""
+    t = text.strip()
+    if not t or len(t.split()) > 12:
+        return None
+    if _NO_PHRASE.search(t):
+        return "no"
+    standing = bool(_STANDING.search(t)) and not _NOT_STANDING.search(t)
+    once = bool(_ONCE.search(t))
+    if standing != once:
+        return "standing" if standing else "once"
+    if standing:                        # both named: not clear, so nothing is granted
+        return None
+    if _NO.match(t):
+        return "no"
+    return "once" if _YES.match(t) else None
+
+
+def permission_reply(text, lang):
+    """The fixed reply to a request to allow or take back an ability, for a caller with no governor. In the chat
+    the governor answers internet requests itself (it asks, then applies the person's answer); files and the rest
+    still name the command the person runs."""
+    what, revoke = permission_what(text)
+    if what == "speech":
+        return fixed("speech", lang)
     if what == "computer":
         return fixed("perm_computer", lang)
     if what == "internet":
