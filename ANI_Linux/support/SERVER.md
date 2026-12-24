@@ -4,8 +4,9 @@ You can run ANI on a computer with no screen: a free or cheap cloud server, or a
 runs all day, and you talk to it from your phone or your other computers through its own page. It keeps working
 when your home computer is off or your power is out.
 
-It is the same ANI as on a desktop: the model runs in its sealed box with no network, your memory stays on that
-server under its own key, and nothing goes to us, the makers of ANI.
+It is the same ANI as on a desktop: the model runs in its sealed box with no network, and nothing goes to us, the
+makers of ANI. One thing differs: the key to your memory stays with you, on your own device. The server keeps
+only the encrypted memory, which nobody can read without that key (see "Your key" below).
 
 ## What you need
 
@@ -25,7 +26,7 @@ An old computer or a Raspberry Pi 5 at home works the same way (it does not help
 
 Log in to the server (`ssh USER@SERVER`) and paste this:
 
-    curl -fsSL https://github.com/phillipabell/agentic-node-interface/archive/refs/heads/main.tar.gz | tar xz && sh agentic-node-interface-main/ANI_Linux/support/server.sh
+    curl -fsSL https://github.com/agentic-node-interface/ani/archive/refs/heads/main.tar.gz | tar xz && sh ani-main/ANI_Linux/support/server.sh
 
 It installs Podman if needed, downloads the model (about 3 GB), and starts ANI as a service of your user. From then
 on ANI starts by itself whenever the server restarts. It takes 5 to 15 minutes. When it ends it tells you where
@@ -84,6 +85,27 @@ The first time a device opens the page it asks for a code. On the server run:
 Type the 6-digit code into the page within 5 minutes. The device stays paired. `ani-pair list` shows the paired
 devices and `ani-pair remove NAME` takes one away.
 
+## Your key
+
+ANI keeps your memory encrypted. On a server, the key to it is **never kept on the server**: whoever runs the
+server or breaks into it finds only encrypted files.
+
+- **The first time** your own device (the first one you pair, the owner's) opens the page, ANI makes the key and
+  the page keeps it in that browser. The page shows it once: save a copy where only you can get at it, such as a
+  password manager. Without the key the memory cannot be read by anyone, you and us included.
+- **After every start of the server** (a restart, an update, a power cut at home) memory is locked. Open the page
+  on that device and it sends the key by itself; on a new phone, paste the key into the page. Until then ANI still
+  answers, without memory, and keeps what you ask in mind until memory is open.
+- While ANI runs, the key is held in the server's RAM only (a tmpfs folder), never written to its disk, and it is
+  removed when ANI stops. Someone who controls the running server could still read RAM; a server with swap could
+  in rare cases page it out to disk. A server with no swap (most cloud server images have none) avoids that.
+- Only the owner's paired devices can open memory. Other people you pair can ask, but not unlock.
+- **Chatting in a terminal on the server** (`ani-chat`) asks you to paste the key; it is not shown and not kept.
+- **From an earlier ANI?** It kept the key in Podman's store on the server. ANI still opens memory with it, and
+  warns at every start. To move it to your device: run `~/.local/bin/ani-server key move` in your own ssh window.
+  It shows the key once, and takes it off the server only after you type `saved`.
+  `~/.local/bin/ani-server key` tells you where the key is now.
+
 ## Good to know
 
 - **Speed.** The first answer after a start can take a minute or two. After that, a server with one Arm core
@@ -91,14 +113,12 @@ devices and `ani-pair remove NAME` takes one away.
 - **Memory of your chats.** ANI remembers what you ask through the page: your name, what you told it to remember
   and where you left off, for each paired person separately. An answer made from a web search or a web page is not kept, only
   your question. To look at your memory or remove a fact, chat in a terminal on the server:
-  `systemctl --user stop ani`, then `~/.local/bin/ani-chat` (`/memory`, `/forget WORDS`), and afterwards
-  `systemctl --user start ani`.
+  `systemctl --user stop ani`, then `~/.local/bin/ani-chat` (`/memory`, `/forget WORDS`; it asks for your key),
+  and afterwards `systemctl --user start ani`.
 - **What ANI may do.** `~/.local/bin/ani-permissions` shows it and changes it (for example
   `ani-permissions revoke internet`). The service starts again by itself with the new settings.
 - **Is it running?** `systemctl --user status ani`. Its messages: `journalctl --user -u ani`.
 - **Stop it:** `systemctl --user stop ani`. **Start it:** `systemctl --user start ani`.
 - **A newer ANI:** paste the install line again. The model is not downloaded twice and ANI's memory is kept.
-- **Remove it:** `sh agentic-node-interface-main/ANI_Linux/Uninstall_ANI.sh`. It removes the service, the model,
-  ANI's memory and its key.
-- **Your key.** A server has no desktop keyring, so the key to ANI's memory is kept by Podman on the server, apart
-  from the memory files. Someone who can log in to the server as you could get it. Keep your server login safe.
+- **Remove it:** `sh ani-main/ANI_Linux/Uninstall_ANI.sh`. It removes the service, the model and ANI's memory.
+  The key is on your device; with the memory gone it opens nothing, and you can delete it there.

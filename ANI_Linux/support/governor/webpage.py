@@ -57,12 +57,31 @@ _HOST = re.compile(r"(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-
 _FIND = re.compile(r"(?:https?://|www\.)[^\s<>\"'`\\^{}|\[\]]{1,2000}", re.I)
 
 
+# "github.com/someone/thing" or "open example.com": an address typed without https://. Only common endings count, and
+# a name with no path counts only after a word that asks to open it, so "what is ASP.net" stays an ordinary question.
+_ENDINGS = r"(?:com|org|net|edu|gov|int|io|dev|app|ai|info|ca|uk|de|fr|eu|au|nz|ch|nl|br|jp|in|co)"
+_BARE = re.compile(r"(?<![\w@./~:-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+" + _ENDINGS +
+                   r")(/[^\s<>\"'`\\^{}|\[\]]{0,1900})?(?![\w@-]|\.\w)", re.I)
+_OPEN = re.compile(r"\b(open|read|visit|go to|look at|fetch|load|browse|summari[sz]e|check out|what(?:'s| is| does) .{0,30}"
+                   r"\b(?:on|at|say))\b", re.I)
+
+
+def find_bare(text):
+    """The first address typed without https:// (see _BARE), as an https address, or ''."""
+    for m in _BARE.finditer(text or ""):
+        if m.group(2) or _OPEN.search(text[:m.start()]):
+            return _trim("https://" + m.group(0))
+    return ""
+
+
 def find(text):
     """The first web address in what the person typed, or ''. Closing punctuation of the sentence is not part of it."""
     m = _FIND.search(text or "")
-    if not m:
-        return ""
-    url = m.group(0).rstrip(".,;:!?")
+    return _trim(m.group(0)) if m else ""
+
+
+def _trim(url):
+    url = url.rstrip(".,;:!?")
     while url.endswith(")") and url.count(")") > url.count("("):
         url = url[:-1].rstrip(".,;:!?")
     return url
@@ -109,6 +128,9 @@ def _is_ip(host):
         return bool(re.fullmatch(r"[0-9.]+|0x[0-9a-f.x]+", host))     # 2130706433, 127.1, 0x7f.1: number forms too
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
 def public(ip):
     """True only for an address on the public internet."""
     try:
@@ -117,6 +139,8 @@ def public(ip):
         return False
     if a.version == 6 and a.ipv4_mapped is not None:
         a = a.ipv4_mapped
+    if a.version == 6 and (a.sixtofour is not None or a.teredo is not None or a in _NAT64):
+        return False            # these forms carry an IPv4 address inside, which could be a private one
     return a.is_global and not (a.is_multicast or a.is_private or a.is_loopback or a.is_link_local or a.is_reserved)
 
 
@@ -143,7 +167,9 @@ class _Pinned(http.client.HTTPSConnection):
 
     def connect(self):
         sock = socket.create_connection((self._ip, 443), self.timeout)
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        # Kept in self.sock before the handshake, so the time limit in _get can end a handshake that never finishes.
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host, do_handshake_on_connect=False)
+        self.sock.do_handshake()
 
 
 def connect(host, ip, timeout):
@@ -212,10 +238,25 @@ def fetch(url, cfg=None, clock=time.monotonic):
 
 
 def _get(host, ip, path, cfg, end, clock):
-    """One GET. (status, headers with lower-case names, body bytes). The body is read only for a 200."""
-    c = None
+    """One GET. (status, headers with lower-case names, body bytes). The body is read only for a 200.
+    A socket timeout only limits the wait for the NEXT byte, so a site that sends one byte at a time could hold ANI
+    for hours. A timer closes the connection when the whole time is up, whatever the site is doing."""
+    c, held, late = None, [], threading.Event()
+
+    def stop():
+        late.set()
+        for s in held or [getattr(c, "sock", None)]:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError, ValueError):
+                pass
+    timer = threading.Timer(max(0.1, end - clock()), stop)
+    timer.daemon = True
     try:
         c = connect(host, ip, max(0.1, end - clock()))
+        timer.start()
+        c.connect()
+        held.append(c.sock)         # http.client lets go of it once the answer starts (Connection: close)
         c.request("GET", path, headers={"Host": host, "User-Agent": AGENT, "Accept": "text/html,text/plain;q=0.9",
                                         "Accept-Encoding": "gzip", "Connection": "close"})
         r = c.getresponse()
@@ -234,9 +275,9 @@ def _get(host, ip, path, cfg, end, clock):
         while True:
             if clock() >= end:
                 raise Refused("too_slow", "The page took too long to arrive, so I stopped.")
-            if c.sock is not None:
-                c.sock.settimeout(max(0.1, end - clock()))
             piece = r.read(65536)
+            if late.is_set():
+                raise Refused("too_slow", "The page took too long to arrive, so I stopped.")
             if not piece:
                 break
             raw += len(piece)
@@ -251,18 +292,29 @@ def _get(host, ip, path, cfg, end, clock):
         return 200, headers, b"".join(got)
     except Refused:
         raise
+    except Exception as e:
+        if late.is_set():
+            raise Refused("too_slow", "The page took too long to answer, so I stopped.")
+        _refuse(e, host)
+    finally:
+        timer.cancel()
+        if c is not None:
+            try:
+                c.close()
+            except Exception:
+                pass
+
+
+def _refuse(e, host):
+    """The plain reason for an error while asking for a page; an error that is not one of these is raised as it is."""
+    try:
+        raise e
     except ssl.SSLError:
         raise Refused("no_https", "I could not open %s safely over https, so I did not open it." % host)
     except (socket.timeout, TimeoutError):
         raise Refused("too_slow", "The page took too long to answer, so I stopped.")
     except (OSError, http.client.HTTPException, zlib.error):
         raise Refused("network", "I could not reach %s just now." % host)
-    finally:
-        if c is not None:
-            try:
-                c.close()
-            except Exception:
-                pass
 
 
 # --- from HTML to readable text --------------------------------------------------------------------------------------

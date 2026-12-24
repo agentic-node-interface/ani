@@ -4,7 +4,11 @@ jobs:
   checks:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macos-15-intel, not macos-latest (arm64): since the repo moved to the ANI account (2026-12-24) GitHub never
+        # gives this account an arm64 Mac runner (every macos-latest job died after 15 min unacquired; probe branch
+        # ci-macos-probe: macos-15/macos-latest queued, macos-14 'not supported', macos-15-intel ran in seconds). The
+        # checks stub uname, so the CPU does not matter; real arm64 runs on threepio (Mac mini M4).
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +30,15 @@ jobs:
       - name: ANI governor (/forget WORDS lists matches, removes them only after a typed yes, day logs untouched)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_forget.py
+      - name: The API is published only on loopback or this computer's own Tailscale address (test_api_bind.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_api_bind.py
+      - name: Internet permission asked in the chat (once / standing / no, applied at once; test_internet_ask.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_internet_ask.py
+      - name: Giving your name is saved and confirmed (test_name_saved.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_name_saved.py
       - name: ANI's own name end to end (first run, 'I'll call you Sol', 'what's your name?', restart, choose mode)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_identity_chat.py
@@ -58,9 +71,6 @@ jobs:
       - name: Rogue-AI hook (event log without chat text, host checker stops the model, report link)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_events.py
-      - name: ANI's signature rule (scoped Podman policy merged, fails closed, uninstall restores the exact bytes)
-        if: runner.os != 'Windows'
-        run: python3 ANI_Linux/support/governor/tests/test_trust_setup.py
       - name: Phone page (only one of the pair and ask boxes shows, fits the visible height)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_chat_page.py
@@ -79,6 +89,9 @@ jobs:
       - name: ANI reads web pages (public https pages only, limits, readable text, marked block, event log; no internet needed)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_webpage.py
+      - name: Server mode keeps the memory key with the person (unlock from the owner's device, RAM only)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_server_key.py
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
         if: runner.os == 'Windows'
         shell: bash

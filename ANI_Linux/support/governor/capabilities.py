@@ -33,9 +33,9 @@ def load_manifest(path=MANIFEST):
 
 
 def settings():
-    """The person's own settings, from ANI_PERMISSIONS such as "internet=off files=on". run_pod.sh fills it from
+    """The computer's own settings, from ANI_PERMISSIONS such as "internet=off files=on". run_pod.sh fills it from
     the settings file that the ani-permissions program (permissions.sh, outside the pod) writes; ANI never changes
-    it. Unknown names are ignored. A known name with any value but exactly "on" or "off" (internet=OFF, internet=,
+    that file. Internet the person gave in the chat (grants.py: once or standing) is added by live(grant=...). Unknown names are ignored. A known name with any value but exactly "on" or "off" (internet=OFF, internet=,
     a bare "internet") reads as off, never as the manifest default: a revoke that is spelled wrong must not turn
     into a grant (task 71a9a81e). A name given twice with one bad value stays off."""
     out, bad = {}, set()
@@ -98,11 +98,20 @@ def check_files(quick=True, path=None):
 VERIFY = {"internet": check_internet, "files": check_files}     # computer has no verify tool in this version
 
 
-def live(manifest=None, quick=True):
-    """{name: (on, reason)} for every capability the governor knows. Runs each quick-check once."""
+def allowed_by_settings(name, manifest=None):
+    """True when the computer's own setting (or, with none, this version's default) has this capability on."""
+    have = (manifest or load_manifest()).get("capabilities", {})
+    return name in have and settings().get(name, have[name].get("default", "off")) == "on"
+
+
+def live(manifest=None, quick=True, grant=None):
+    """{name: (on, reason)} for every capability the governor knows. Runs each quick-check once. grant: what the
+    person at the keyboard gave or took back in the chat, such as {"internet": "on"}; the governor passes it, and
+    it counts over the computer's setting for this one call."""
     manifest = manifest or load_manifest()
     have = manifest.get("capabilities", {})
     mine = settings()
+    mine.update({n: v for n, v in (grant or {}).items() if n in NAMES and v in ("on", "off")})
     out = {}
     for name in NAMES:
         if name not in have:

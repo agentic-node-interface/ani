@@ -6,28 +6,30 @@
 #   sh upgrade.sh files            lists the governor's files (paths under governor/), one per line
 #   sh upgrade.sh release          prints release.txt: the "file" lines for this download, baked into the image
 #
-# Signed releases (SIGNING-V1.md, task 316a27b4): when the version file carries
-# governor=ghcr.io/phillipabell/ani-governor@sha256:<digest>, the new governor is PULLED by that digest, never built,
-# and Podman itself refuses it unless it carries ANI's signature (ani_trust_setup.py puts that rule in place). The file
-# list and every file's sha256 are then taken from release.txt INSIDE the signed image, not from the version file, and
-# the image's own manifest.json must name the offered version: a tampered version file can neither change a file nor
-# relabel an older signed image as newer. On a computer whose Podman checks ANI's signature, a version file without
-# governor= is never offered (no unsigned build there). Without that check in place a signed release is not offered
-# either: it could not be verified, so nothing changes.
+# Signed releases (SIGNING-V1.md, tasks 316a27b4 and 73ad8dae): when the version file carries
+# governor=ghcr.io/agentic-node-interface/ani-governor@sha256:<digest>, the version file itself must carry the
+# signature of ANI's release job (latest.txt.sigstore.json beside it, checked by ani_verify.sh) before the upgrade is
+# even offered, and after the yes the image digest must carry it too, BEFORE Podman pulls. The new governor is then
+# pulled by that digest, never built. The file list and every file's sha256 are taken from release.txt INSIDE the
+# signed image, not from the version file, and the image's own manifest.json must name the offered version: a
+# tampered version file can neither change a file nor relabel an older signed image as newer. A signed install
+# (governor.ref is there) is never offered a version file without governor= (no unsigned build there). An install
+# too old to check a signature (no ani_verify.sh, or no pinned cosign) is not offered a signed release: it could not
+# be verified, so nothing changes.
 #
 # check exits 0 = nothing changed (start the current version), 10 = upgraded (the launcher starts again, new version).
-# The version file (ANI_UPDATE_URL) is plain "key=value" lines and "file <path> <sha256>" lines, never run as code.
+# The version file (URL below, fixed: no setting can point an install elsewhere) is plain "key=value" lines and "file <path> <sha256>" lines, never run as code.
 # Offline, slow or broken source: nothing is said, the current version starts. Any failure before the switch leaves
 # the current version exactly as it was. ANI's memory volume and its key are never touched here: the new pod starts
 # on the same ones. (The new run_pod.sh moves a key from Podman's secret store into the keyring at its first start.)
 # Needs, from the launcher: IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR (GOV_IMAGE optional).
 HERE=$(cd "$(dirname "$0")" && pwd)
-URL=${ANI_UPDATE_URL:-https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/latest.txt}
+URL=https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/latest.txt   # no override (SIGNING-V1 item 6)
 pin() { sed -n 's/^ *"'"$1"'": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$HERE/manifest.json" | head -n 1; }
 HELPER=$(pin helper)   # manifest.json images.helper: the one list, as in run_pod.sh
 GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
 POD=${POD:-ani}
-SCOPE="ghcr.io/phillipabell/ani-governor"   # the only image path ANI's signature rule covers
+SCOPE="ghcr.io/agentic-node-interface/ani-governor"   # the only image ANI's signature is accepted for
 
 version_of() { sed -n 's/.*"version": *"\([0-9][0-9.]*\)".*/\1/p' "$1" | head -n 1; }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
@@ -35,7 +37,7 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 # The governor's files, ONE list for install.sh, publish and the uninstaller: the Containerfile, every file its COPY
 # lines put in the image (a folder: each file in it), and the scripts that run outside the pod. A file added to the
 # Containerfile is published and installed with no other list to change (an upgrade whose build lacked files failed).
-HOST_FILES="run_pod.sh upgrade.sh permissions.sh users.sh pair.sh memory.sh containment_check.sh event_check.sh ani_trust_setup.py searxng/settings.yml"
+HOST_FILES="run_pod.sh server_key.sh upgrade.sh permissions.sh users.sh pair.sh memory.sh containment_check.sh event_check.sh ani_verify.sh searxng/settings.yml"
 gov_files() {
   echo Containerfile
   tr -d '\r' < "$HERE/Containerfile" | sed -n 's/^COPY  *\(.*\)  *[^ ]*$/\1/p' | tr ' ' '\n' | while read -r f; do
@@ -58,11 +60,12 @@ if [ "${1:-}" = publish ]; then
   echo "# ANI version source. The launcher fetches this file to see whether a newer ANI exists. Regenerate it with:"
   echo "#   sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt"
   echo "version=$(version_of "$HERE/manifest.json")"
-  echo "base=https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/"
+  echo "base=https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/"
   echo "image=$(pin model)"                    # manifest.json images.model, the pin install.sh uses too
   # The signed governor, once CI has built, pushed and signed it (ANI_GOVERNOR_REF=<SCOPE>@sha256:...).
   [ -n "${ANI_GOVERNOR_REF:-}" ] && echo "governor=$ANI_GOVERNOR_REF"
-  # A model change, when there is one: "model <old file> <new file> <url> <sha256> <bytes>". None in this version.
+  # A model change, when there is one: "model <old file> <new file> <url> <sha256> <bytes>", or for a split model
+  # "model2 <old file> <first part> <url> <sha256> <bytes> [<part> <url> <sha256> <bytes>]...". None in this version.
   gov_files | while read -r f; do echo "file governor/$f $(sha "$HERE/$f")"; done
   echo "file launch.sh $(sha "$S/launch.sh")"
   exit 0
@@ -76,7 +79,21 @@ fetch() {  # fetch URL [OUT]: short timeout, quiet
   else return 1; fi
 }
 W=$(mktemp -d) || exit 0
-trap 'rm -rf "$W"' EXIT
+# Freeze protection (SIGNING-V1 item 4). fresh.seen = "<newest time ANI's signatures vouched the version file was
+# current> <when that was last checked>", seconds since 1970. Someone in between can serve an old, genuinely signed
+# version file forever, which looks exactly like being offline, so after 30 days without a newer vouched time ANI says
+# so at every start, whatever else happens here. Checked at most once a day (each check runs the pinned cosign).
+SEEN_FILE="$GOVDIR/fresh.seen"
+NOW=$(date +%s)
+seen() { w=${1:-}; set -- $(head -n 1 "$SEEN_FILE" 2>/dev/null | tr -d '\r'); s=${1:-0}; c=${2:-0}
+  case "$s$c" in *[!0-9]*) s=0; c=0 ;; esac; if [ "$w" = checked ]; then echo "$c"; else echo "$s"; fi; }
+stale() {
+  [ -f "$GOVDIR/governor.ref" ] && [ "$(seen)" -gt 0 ] && [ $((NOW - $(seen))) -gt 2592000 ] || return 0
+  printf '\nANI could not confirm for %s days that it is the newest version. If this computer is online, something\n' \
+    $(( (NOW - $(seen)) / 86400 ))
+  printf 'may be holding back ANI'"'"'s updates. See https://github.com/agentic-node-interface/ani for the newest version.\n'
+}
+trap 'stale; rm -rf "$W"' EXIT
 fetch "$URL" "$W/latest.txt" || exit 0
 val() { sed -n "s/^$1=//p" "$W/latest.txt" | head -n 1 | tr -d '\r'; }
 NEW=$(val version); BASE=$(val base); NIMAGE=$(val image)
@@ -84,18 +101,35 @@ CUR=$(version_of "$GOVDIR/manifest.json")
 case "$NEW" in ""|*[!0-9.]*) exit 0 ;; esac
 case "$BASE" in https://*|file://*) ;; *) exit 0 ;; esac
 case "$NIMAGE" in ""|*[!A-Za-z0-9./:_@-]*) NIMAGE=$IMAGE ;; esac
-# Does this computer's Podman require ANI's signature on ANI's images? (the effective policy, user or system file)
-trusted() { podman image trust show --raw 2>/dev/null | tr -d ' \t\r\n' | grep -q "\"$SCOPE\":\[{\"type\":\"sigstoreSigned\""; }
+# The INSTALLED checker and its pinned cosign do the checking, never anything from the version file or the download.
+VERIFY="$GOVDIR/ani_verify.sh"
+can_verify() { [ -f "$VERIFY" ] && grep -q '"cosign": *"[^"]*@sha256:[0-9a-f]\{64\}"' "$GOVDIR/manifest.json" 2>/dev/null; }
 GREF=$(val governor)
 if [ -n "$GREF" ]; then
   d=${GREF#"$SCOPE"@sha256:}
   [ "$d" != "$GREF" ] && [ ${#d} = 64 ] || exit 0
   case "$d" in *[!0-9a-f]*) exit 0 ;; esac
-  trusted || exit 0
-elif trusted; then exit 0
+  can_verify || exit 0
+elif [ -f "$GOVDIR/governor.ref" ]; then exit 0
 fi
 [ -n "$CUR" ] || CUR=0
+# Signed install: once a day, have the installed checker vouch for this version file (its own signature, or the weekly
+# fresh.txt naming it) and keep the newest time. A failed check changes nothing and is tried again at the next start.
+LATEST_OK=
+if [ -n "$GREF" ] && [ -f "$GOVDIR/governor.ref" ] && [ $((NOW - $(seen checked))) -ge 86400 ] &&
+    fetch "$URL.sigstore.json" "$W/latest.txt.sigstore.json"; then
+  FURL=${URL%latest.txt}fresh.txt
+  fetch "$FURL" "$W/fresh.txt" && fetch "$FURL.sigstore.json" "$W/fresh.txt.sigstore.json" || rm -f "$W/fresh.txt"
+  t=$(sh "$VERIFY" fresh "$W/latest.txt" "$W/latest.txt.sigstore.json" "$W/fresh.txt" "$W/fresh.txt.sigstore.json" 2>/dev/null)
+  case "$t" in ""|*[!0-9]*) ;; *)
+    LATEST_OK=1; [ "$t" -gt "$(seen)" ] || t=$(seen); echo "$t $NOW" > "$SEEN_FILE" ;; esac
+fi
 [ "$NEW" != "$CUR" ] && [ "$(printf '%s\n%s\n' "$CUR" "$NEW" | sort -V | tail -n 1)" = "$NEW" ] || exit 0
+# A newer signed version is named: the version file must be signed by ANI's release job, or nothing is said at all.
+if [ -n "$GREF" ] && [ -z "$LATEST_OK" ]; then
+  fetch "$URL.sigstore.json" "$W/latest.txt.sigstore.json" || exit 0
+  sh "$VERIFY" blob "$W/latest.txt" "$W/latest.txt.sigstore.json" >/dev/null 2>&1 || exit 0
+fi
 
 # Only ask when someone is there to answer (ANI_TEST_TTY lets the tests answer on standard input).
 [ -t 0 ] || [ -n "${ANI_TEST_TTY:-}" ] || exit 0
@@ -109,7 +143,9 @@ echo "Upgrading ANI. This needs the internet and can take a few minutes."
 # 1. Download and check every file. Only known kinds of names are accepted.
 mkdir -p "$W/new/governor"
 if [ -n "$GREF" ]; then
-  # Signed: pull by digest (Podman checks the signature), then take the file list and the version from INSIDE it.
+  # Signed: the digest must carry the signature of ANI's release job, then it is pulled by that digest, and the file
+  # list and the version are taken from INSIDE it.
+  sh "$VERIFY" image "$GREF" >/dev/null 2>&1 || no
   podman pull -q "$GREF" >/dev/null 2>&1 || no
   podman run --rm --network none --entrypoint cat "$GREF" /governor/release.txt > "$W/new/governor/release.txt" 2>/dev/null || no
   podman run --rm --network none --entrypoint cat "$GREF" /governor/manifest.json > "$W/image-manifest.json" 2>/dev/null || no
@@ -138,15 +174,21 @@ fi
 [ "$NIMAGE" = "$IMAGE" ] || podman pull -q "$NIMAGE" >/dev/null 2>&1 || no
 # 3. The model: fetched only if this version names a new one for the model this computer has.
 NFILE=$FILE
-m=$(grep "^model $FILE " "$W/latest.txt" | head -n 1 | tr -d '\r')
+# A split model (parts over GitHub's 2 GiB file limit) is a "model2" line: the first part as in "model", then four
+# words per further part. Versions before model2 look only for "model ", so they skip it and keep their model
+# rather than fetch half of one.
+m=$(grep "^model2 $FILE " "$W/latest.txt" | head -n 1 | tr -d '\r')
+[ -n "$m" ] || m=$(grep "^model $FILE " "$W/latest.txt" | head -n 1 | tr -d '\r')
 if [ -n "$m" ]; then
   set -- $m
-  case "$3$5$6" in *[!A-Za-z0-9._-]*) no ;; esac
+  [ $(( ($# - 6) % 4 )) = 0 ] || no
+  NFILE=$3; NURL=$4; NSHA=$5; NSIZE=$6; shift 6; MORE="$*"; chk="$NFILE$NSHA$NSIZE"
+  while [ $# -ge 4 ]; do chk="$chk$1$3$4"; shift 4; done
+  case "$chk" in *[!A-Za-z0-9._-]*) no ;; esac
   [ -n "$HELPER" ] || no                                 # no helper pin in manifest.json: never pull an unpinned image
   echo "Getting the new AI model (the long part)."
-  podman run --rm -v "$VOLUME:/models" -e FILE="$3" -e URL="$4" -e SHA="$5" -e SIZE="$6" \
+  podman run --rm -v "$VOLUME:/models" -e FILE="$NFILE" -e URL="$NURL" -e SHA="$NSHA" -e SIZE="$NSIZE" -e MORE="$MORE" \
     "$HELPER" sh /models/get_model.sh || no
-  NFILE=$3
 fi
 # 4. The switch: stop the old pod, put the new files in place, rewrite the launcher. Memory and key stay as they are.
 podman pod rm -f "$POD" >/dev/null 2>&1
@@ -156,8 +198,8 @@ while read -r f; do
   mkdir -p "$GOVDIR/$(dirname "$f")" && cp "$W/new/governor/$f" "$GOVDIR/.new" && mv "$GOVDIR/.new" "$GOVDIR/$f"
 done < "$W/govlist"
 cp "$W/govlist" "$GOVDIR/files.txt"   # for the uninstaller
-# The signed digest this version came from: run_pod.sh pulls it again (Podman checks the signature) if the image is
-# ever missing, instead of building an unsigned one from these files. A built (unsigned) version has no such file.
+# The signed digest this version came from: run_pod.sh pulls that same digest again if the image is ever missing
+# (a digest cannot be moved), instead of building an unsigned one from these files. A built version has no such file.
 if [ -n "$GREF" ]; then echo "$GREF" > "$GOVDIR/governor.ref"; else rm -f "$GOVDIR/governor.ref"; fi
 {
   echo '#!/bin/sh'

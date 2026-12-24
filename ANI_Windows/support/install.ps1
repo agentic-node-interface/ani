@@ -26,6 +26,7 @@ if ($Small) {
   $Name = "Gemma 3n E2B"; $Size = "3026881888"; $About = "about 3 GB"
 }
 $Url = "https://huggingface.co/$Repo/resolve/$Rev/$File"
+$More = ""   # the other parts of a split model, four words each (see get_model.sh); none for these files
 function Say($m) { Write-Host "`n$m" -ForegroundColor Cyan }
 
 # 0. Friendly checks before changing anything ---------------------------------------------------------------------
@@ -46,6 +47,24 @@ $needGB = if ($Small) { 6 } else { 12 }
 $freeGB = if ($env:ANI_TEST_DISK_GB) { [double]$env:ANI_TEST_DISK_GB } else { [math]::Round((Get-PSDrive ($env:SystemDrive.TrimEnd(":"))).Free / 1GB, 1) }
 if ($freeGB -lt $needGB) { Stop-Friendly "Hey, there is only about $freeGB GB free on the system drive. ANI needs about $needGB GB.`nFree some space and run the installer again." }
 if ($env:ANI_PREFLIGHT_ONLY -eq "1") { Write-Host "Checks passed: Windows $arch, $memGB GB memory."; exit 0 }
+
+# 18 or older (Phil, 2026-12-24): ANI is for adults. Asked once, before anything changes, with a plain yes or no; no ID
+# check. The answer is kept on this PC only ($AdultFile), never sent anywhere; the launcher asks again only when that
+# file is missing. With no keyboard to ask on (a script) ANI_CONFIRM_ADULT=yes says it instead.
+$AdultFile = Join-Path (Join-Path $env:LOCALAPPDATA "ANI") "adult-confirmed"
+if (-not (Test-Path $AdultFile)) {
+  $how = "env"; $ans = "$env:ANI_CONFIRM_ADULT".Trim()
+  if (-not $ans) {
+    $how = "asked"
+    if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+      Write-Host "`nANI is for adults only."; $ans = "$(Read-Host 'Are you 18 or older? Type yes or no, then Enter')".Trim()
+    }
+  }
+  if (-not $ans) { Stop-Friendly "ANI is for adults only, and the question `"Are you 18 or older?`" could not be asked here (no keyboard).`nRun this again in a window you can type in. In a script, set ANI_CONFIRM_ADULT=yes, which says that you are 18 or older." }
+  if ($ans -notmatch '^(y|yes)$') { Stop-Friendly "ANI is for adults only (18 or older), so it was not installed." }
+  New-Item -ItemType Directory -Force (Split-Path $AdultFile) | Out-Null
+  "confirmed=yes`nwhen=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))`nhow=$how" | Out-File -Encoding ascii $AdultFile
+}
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -130,7 +149,7 @@ podman volume create $Memory *> $null
 $old = @(podman volume ls -q 2>$null | Where-Object { $_ -match '^ani-[a-z]+-models$' }) | Select-Object -First 1
 $oldArgs = @(); if ($old) { $oldArgs = @("-v", "${old}:/old:ro") }
 # No redirection on this one: the percent line is drawn by the helper itself.
-podman run --rm @oldArgs -v "${Volume}:/models" -e "FILE=$File" -e "URL=$Url" -e "SHA=$Sha" -e "SIZE=$Size" $Helper sh /models/get_model.sh
+podman run --rm @oldArgs -v "${Volume}:/models" -e "FILE=$File" -e "URL=$Url" -e "SHA=$Sha" -e "SIZE=$Size" -e "MORE=$More" $Helper sh /models/get_model.sh
 Check "The AI model could not be downloaded. Start ANI again and it carries on from where it stopped."
 
 # 4. Launcher + desktop shortcut ----------------------------------------------------------------------------------

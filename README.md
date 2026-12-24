@@ -12,7 +12,7 @@ On a computer with little memory it fetches the smaller Gemma 3 1B (about 1 GB) 
 
 ## Download
 
-**[Download agentic-node-interface (zip)](https://github.com/phillipabell/agentic-node-interface/archive/refs/heads/main.zip)**
+**[Download agentic-node-interface (zip)](https://github.com/agentic-node-interface/ani/archive/refs/heads/main.zip)**
 
 It is one small download for every kind of computer. Inside is one folder per system:
 
@@ -27,7 +27,7 @@ It is one small download for every kind of computer. Inside is one folder per sy
 1. **Download** the zip above. Put it in an empty folder of your own, for example a new folder on your Desktop.
    Do not use a system or temporary folder.
 2. **Unzip it**: right-click the zip file and choose **Extract Here** (on Windows: **Extract All**; on a Mac just
-   double-click it). A new folder named `agentic-node-interface-main` appears. Open it.
+   double-click it). A new folder named `ani-main` appears. Open it.
 3. **Open the folder for your computer**: `ANI_Windows`, `ANI_Mac` or `ANI_Linux`.
 4. **Double-click `Start_ANI`**. The first time it installs everything (about 4 GB, so it can take a while) and
    then the chat opens. After that, the same double-click just opens the chat.
@@ -54,13 +54,15 @@ ANI also runs on a Linux server with no screen, such as a free cloud server (Ora
 (Hetzner, about 4 euros a month). You then use it from your phone or any of your computers, and it keeps working
 when your home computer is off. Log in to the server and paste one line:
 
-    curl -fsSL https://github.com/phillipabell/agentic-node-interface/archive/refs/heads/main.tar.gz | tar xz && sh agentic-node-interface-main/ANI_Linux/support/server.sh
+    curl -fsSL https://github.com/agentic-node-interface/ani/archive/refs/heads/main.tar.gz | tar xz && sh ani-main/ANI_Linux/support/server.sh
 
 Nothing is opened to the internet, and every device is paired with a code first. The steps, the servers we suggest
 and how to connect a phone (Android or iPhone): [ANI_Linux/support/SERVER.md](ANI_Linux/support/SERVER.md).
 
 ## Requirements
 
+- **18 or older.** ANI is for adults. The installer asks "Are you 18 or older?" once, before it changes anything,
+  and keeps the answer on your computer only. There is no ID check.
 - **A working internet connection** during the install, to download the model. After that, none is needed.
 - **Windows 11 Pro, Enterprise or Education** (not Home), 8 GB memory, 12 GB free disk.
 - **Mac**: 8 GB memory, 6 GB free disk.
@@ -78,6 +80,9 @@ If your computer can't run it, the installer says so and changes nothing.
   off). Reading a web page means one plain request for that page: no logins, no forms, no cookies, nothing saved,
   public sites only (never this computer or your home network), and each page opened is noted in ANI's event log
   by the site's name (`ani-events`). On Windows and Mac it runs with the network switched off and no access to your files.
+- You can also give or take back the internet by talking to ANI. When a question needs the internet and it is off,
+  ANI asks you in the chat: this one query, standing permission, or no. Your answer counts at once, with no
+  restart. Say "turn the internet off" to take it back.
 - On Linux it finds other ANI computers on your home network by itself (see "Other ANIs and other programs" below).
 - While it installs, the screen shows a few plain lines. The full detail is kept in an install log:
   `%LOCALAPPDATA%\ANI\install.log` on Windows, `~/Library/Logs/ANI/install.log` on a Mac,
@@ -132,7 +137,7 @@ Ask ANI "who owns my memory?" and it gives you this same answer.
 
 ## Problems?
 
-Please [open an issue](https://github.com/phillipabell/agentic-node-interface/issues) and say what computer you used and
+Please [open an issue](https://github.com/agentic-node-interface/ani/issues) and say what computer you used and
 what you saw. The install log helps.
 
 ---

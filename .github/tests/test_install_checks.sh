@@ -6,7 +6,9 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE="$ROOT/ANI_Linux/support"
 PASS=0; FAIL=0
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# The 18+ question (2026-12-24) is answered yes for every case; the cases for the question itself set their own.
+export ANI_CONFIRM_ADULT=yes
+T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/home"
 # Fake tools: any call means the installer went past its checks.
 for tool in podman sudo brew apt-get dnf pacman usermod secret-tool; do
@@ -54,6 +56,9 @@ ANI_PREFLIGHT_ONLY=1 ANI_TEST_UNAME_S=Darwin ANI_TEST_UNAME_M=arm64 ANI_TEST_MEM
 
 CASE="This machine, real values: the checks print no error line"
 ANI_PREFLIGHT_ONLY=1 ANI_TEST_MEM_KB=$BIG ANI_TEST_DISK_KB=$DISK run 0 "Checks passed"
+# "VAR=x run ..." with run a shell function: dash drops VAR afterwards, but bash as sh (macOS /bin/sh) keeps it, so
+# ANI_PREFLIGHT_ONLY=1 would stop every later install right after its checks. Clear them all here.
+unset ANI_PREFLIGHT_ONLY ANI_TEST_BOARD ANI_TEST_UNAME_S ANI_TEST_UNAME_M ANI_TEST_MEM_KB ANI_TEST_DISK_KB
 
 # Layout and naming rules for the download ------------------------------------------------------------------------
 check() {  # check <name> <command...> : passes when the command succeeds
@@ -115,6 +120,9 @@ check "Desktop launcher runs ani-chat, which starts governor/run_pod.sh; install
 # A stand-in podman that remembers whether a key exists (file key), whether memory files exist (file mem), and what
 # the chat should exit with (file rcs, one code per line).
 S="$T/state"; mkdir -p "$S" "$T/lbin"
+# run_pod.sh keeps the key handover on tmpfs: $XDG_RUNTIME_DIR, else /dev/shm. Linux always has /dev/shm; a Mac
+# running these checks does not, so give it a private stand-in (Linux CI still tests the real default).
+[ -d /dev/shm ] || [ -n "${XDG_RUNTIME_DIR:-}" ] || { mkdir -m 700 "$T/run"; export XDG_RUNTIME_DIR="$T/run"; }
 export ANI_PERMISSIONS_FILE="$S/perms"   # the person's permissions (ani-permissions); never the real one here
 cat > "$T/lbin/podman" <<'EOF'
 #!/bin/sh
@@ -126,10 +134,10 @@ case "$1 $2" in
   "volume exists") exit 1 ;;
   "pod inspect") [ -e "$S/serverpod" ] && echo 1; exit 0 ;;   # the pod's ani.server label
   "wait ani-api") echo "${WAITRC:-0}" ;;
-  "image trust") [ -e "$S/trusted" ] && printf '%s\n' '{"default": [{"type": "insecureAcceptAnything"}], "transports":' \
-    '{"docker": {"ghcr.io/phillipabell/ani-governor": [{"type": "sigstoreSigned", "keyPath": "/k/ani.pub"}]}}}'; exit 0 ;;
-  "pull -q") case "$3" in ghcr.io/phillipabell/ani-governor@*) [ ! -e "$S/unsigned" ] || exit 1 ;; esac ;;   # Podman's refusal
-  "run --rm") case "$*" in *"--entrypoint cat"*) for a; do last=$a; done; cat "$S/img$last" ;; *"ls /memory"*) [ -e "$S/mem" ] ;; *age-keygen*) echo KEY ;; esac ;;
+  "run --rm") case "$*" in
+    *" verify-blob "*) [ ! -e "$S/badfile" ] || exit 1 ;;   # cosign's refusal: latest.txt not signed by ANI's release job
+    *" verify "*) [ ! -e "$S/unsigned" ] || exit 1 ;;       # cosign's refusal: the image digest is not
+    *"--entrypoint cat"*) for a; do last=$a; done; cat "$S/img$last" ;; *"ls /memory"*) [ -e "$S/mem" ] ;; *age-keygen*) echo KEY ;; esac ;;
   "image exists") exit 0 ;;
   "unshare rm") shift; exec "$@" ;;   # the model's socket folder is removed between starts (chown/chmod: no-ops here)
   "run -i"|"run -it")
@@ -235,6 +243,11 @@ one_list() {
   grep -q 'files.txt' "$HERE/install.sh" && grep -q "files.txt" "$HERE/uninstall.sh"
 }
 check "One file list: every Containerfile COPY entry and run_pod.sh file is installed, published and uninstalled" one_list
+# SIGNING-V1 item 6 (Phil 12-24 13:31): the version-file URL is fixed; no environment setting can point an install
+# at another source.
+fixed_url() { ! grep -q 'ANI_UPDATE_URL' "$HERE/governor/upgrade.sh" &&
+  grep -q '^URL=https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/latest.txt ' "$HERE/governor/upgrade.sh"; }
+check "The upgrade's version-file URL is fixed: upgrade.sh reads no ANI_UPDATE_URL override" fixed_url
 
 # In-place upgrade (task b0da54ee): the launcher looks for a newer ANI, offers it with one yes, and on yes builds the
 # new governor and starts the new pod on the same memory volume and key. A stand-in curl serves file:// URLs.
@@ -244,6 +257,11 @@ echo "curl $*" >> "$S/calls"
 [ -e "$S/offline" ] && exit 7
 out=""; url=""
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; -*) ;; *) url=$1 ;; esac; shift; done
+# upgrade.sh fetches the one fixed version-file URL (and its .sigstore.json beside it); here they are served from the
+# test's published copy.
+case "$url" in https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/latest.txt*|\
+    https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/fresh.txt*)
+  url="file://$PUB/${url##*/}" ;; esac
 f=${url#file://}; [ -f "$f" ] || exit 22
 if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
 EOF
@@ -267,7 +285,8 @@ installed() {  # a fresh install of this download, launcher written the way inst
 upgrade() {  # upgrade <answer|-> [tty] : runs the installed launcher; key and memory exist; output in $S/out
   rm -f "$S/calls" "$S/rcs"; : > "$S/key"; : > "$S/mem"
   if [ "$1" = - ]; then in=/dev/null; else printf '%s\n' "$1" > "$S/in"; in="$S/in"; fi
-  S="$S" PATH="$T/lbin:$PATH" ANI_UPDATE_URL="file://$PUB/latest.txt" ANI_TEST_TTY=${2-1} \
+  # ANI_EVENT_CHECK=0: no background watcher, which outlived the run and printed into the next case's output on CI.
+  S="$S" PUB="$PUB" PATH="$T/lbin:$PATH" ANI_TEST_TTY=${2-1} ANI_EVENT_CHECK=0 \
     sh "$INST/ani-chat" < "$in" > "$S/out" 2>&1
 }
 ver() { sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' "$INST/gov/manifest.json"; }
@@ -303,27 +322,60 @@ up_model() { publish 9.9.9; echo "model model.gguf new-model.gguf https://exampl
   installed; upgrade yes && has "get_model.sh" && has "FILE=new-model.gguf" && grep -q "FILE='new-model.gguf'" "$INST/ani-chat" &&
   has "run -d --name ani-model .* serve -m .*/models/.* new-model.gguf -c 4096$" && memory_kept; }   # boxed model: file passed as \$1 (6a19751), then its settings
 check "A version with a new model: only then is the model fetched, and the launcher uses it" up_model
+Z64=$(printf %064d 0); P1=ani-Q4_K_M-00001-of-00002.gguf; P2=ani-Q4_K_M-00002-of-00002.gguf
+R=https://github.com/agentic-node-interface/ani/releases/download/v9.9.9
+up_model2() { publish 9.9.9
+  echo "model model.gguf old-style.gguf https://example.invalid/old-style.gguf $Z64 1" >> "$PUB/latest.txt"
+  echo "model2 model.gguf $P1 $R/$P1 $Z64 123 $P2 $R/$P2 $Z64 456" >> "$PUB/latest.txt"
+  installed; upgrade yes && has "FILE=$P1 -e URL=$R/$P1 -e SHA=$Z64 -e SIZE=123 -e MORE=$P2 $R/$P2 $Z64 456" &&
+  ! has "old-style.gguf" && grep -q "FILE='$P1'" "$INST/ani-chat" &&
+  has "run -d --name ani-model .* serve -m .*/models/.* $P1 -c 4096$" && memory_kept; }
+check "A split model (model2 line, parts under GitHub's 2 GiB limit): every part fetched, the launcher uses part 1" up_model2
+up_model2_bad() { for extra in "$P2 $R/$P2 $Z64" "../$P2 $R/$P2 $Z64 456" "$P2 $R/$P2 nothex! 456"; do publish 9.9.9
+    echo "model2 model.gguf $P1 $R/$P1 $Z64 123 $extra" >> "$PUB/latest.txt"
+    installed; upgrade yes; ! has "get_model.sh" && grep -q "FILE='model.gguf'" "$INST/ani-chat" && [ "$(ver)" = "$CURV" ] || return 1; done; }
+check "A malformed model2 line (missing word, a path, a bad checksum): nothing changes, the current version starts" up_model2_bad
+gm_parts() { for d in ANI_Mac ANI_Windows; do cmp -s "$HERE/get_model.sh" "$ROOT/$d/support/get_model.sh" || return 1; done
+  grep -q -- '-e MORE="$MORE"' "$HERE/install.sh" && grep -q -- '-e MORE="$MORE"' "$ROOT/ANI_Mac/support/install.sh" &&
+  grep -q -- '-e "MORE=$More"' "$ROOT/ANI_Windows/support/install.ps1"; }
+check "Split models: one get_model.sh for Linux, Mac and Windows, and every installer passes MORE to it" gm_parts
 up_engine() { publish 9.9.9; sed -i.bak 's|^image=.*|image=ghcr.io/ggml-org/llama.cpp:light-b99999|' "$PUB/latest.txt"; installed; upgrade yes &&
   has "pull -q ghcr.io/ggml-org/llama.cpp:light-b99999" && grep -q "IMAGE='ghcr.io/ggml-org/llama.cpp:light-b99999'" "$INST/ani-chat"; }
 check "A version with a new chat engine: the engine image is pulled and used" up_engine
 # Signed releases (task 316a27b4, SIGNING-V1.md): pulled by digest, files checked against release.txt in the image.
-GREF="ghcr.io/phillipabell/ani-governor@sha256:$(printf %064d 7)"
+GREF="ghcr.io/agentic-node-interface/ani-governor@sha256:$(printf %064d 7)"
+FXS="$HERE/governor/tests/fixtures"   # stand-in bundles: a "certificate" holding only ANI's repository + owner ids
 spublish() {  # spublish <version> [image version] : a signed release; the stand-in image holds its release.txt + manifest
-  publish "$1"; echo "governor=$GREF" >> "$PUB/latest.txt"
+  publish "$1"; echo "governor=$GREF" >> "$PUB/latest.txt"; cp "$FXS/stand-in-ani-ids.sigstore.json" "$PUB/latest.txt.sigstore.json"
   rm -rf "$S/img"; mkdir -p "$S/img/governor"; sh "$PUB/governor/upgrade.sh" release > "$S/img/governor/release.txt"
   sed "s/\"version\": *\"[0-9.]*\"/\"version\": \"${2:-$1}\"/" "$PUB/governor/manifest.json" > "$S/img/governor/manifest.json"
-  : > "$S/trusted"; rm -f "$S/unsigned"
+  rm -f "$S/unsigned" "$S/badfile"
+}
+COSIGN=$(sed -n 's/^ *"cosign": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$HERE/governor/manifest.json" | head -n 1)
+IDFLAGS="--certificate-identity-regexp $(sh "$HERE/governor/ani_verify.sh" identity) --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-repository=agentic-node-interface/ani --certificate-github-workflow-trigger=push"
+# The pinned cosign checked latest.txt, then the digest, with ANI's release job as the only signer, before the pull.
+verified_first() {
+  b=$(grep -n -F -- " $COSIGN verify-blob --bundle /in/bundle $IDFLAGS /in/blob" "$S/calls" | head -n 1 | cut -d: -f1)
+  i=$(grep -n -F -- " $COSIGN verify $IDFLAGS $GREF" "$S/calls" | head -n 1 | cut -d: -f1)
+  p=$(grep -n -F -- "pull -q $GREF" "$S/calls" | head -n 1 | cut -d: -f1)
+  [ -n "$COSIGN" ] && [ -n "$b" ] && [ -n "$i" ] && [ -n "$p" ] && [ "$b" -lt "$i" ] && [ "$i" -lt "$p" ]
 }
 s_yes() { spublish 9.9.9; installed; upgrade yes || return 1
-  grep -q "upgraded to 9.9.9" "$S/out" && [ "$(ver)" = 9.9.9 ] && has "pull -q $GREF" && ! has "build" &&
+  grep -q "upgraded to 9.9.9" "$S/out" && [ "$(ver)" = 9.9.9 ] && has "pull -q $GREF" && ! has "build" && verified_first &&
   has "tag $GREF localhost/ani-governor:9.9.9" && has "tag localhost/ani-governor:9.9.9 localhost/ani-governor:latest" &&
   has "run --rm --network none --entrypoint cat $GREF /governor/release.txt" && grep -qx release.txt "$INST/gov/files.txt" &&
   cmp -s "$INST/gov/release.txt" "$S/img/governor/release.txt" && cmp -s "$INST/gov/run_pod.sh" "$HERE/governor/run_pod.sh" && memory_kept; }
 check "Signed release: the governor is pulled by digest, never built; files checked against the image's release.txt" s_yes
 s_refused() { spublish 9.9.9; : > "$S/unsigned"; installed; upgrade yes; rm -f "$S/unsigned"
-  grep -q "did not work, nothing was changed" "$S/out" && [ "$(ver)" = "$CURV" ] && ! has "tag " &&
+  grep -q "did not work, nothing was changed" "$S/out" && [ "$(ver)" = "$CURV" ] && ! has "tag " && ! has "pull" &&
   [ "$(count "$GOV")" = 1 ] && memory_kept; }
-check "Signed release whose image Podman refuses (unsigned or another key): nothing changes" s_refused
+check "Signed release whose image ANI's release job did not sign: never pulled, nothing changes" s_refused
+s_badfile() { spublish 9.9.9; : > "$S/badfile"; installed; upgrade yes; rm -f "$S/badfile"
+  [ ! -s "$S/out" ] && has "verify-blob" && ! has "pull" && ! has " verify --" && [ "$(ver)" = "$CURV" ]; }
+check "Signed release whose latest.txt ANI's release job did not sign: nothing is offered" s_badfile
+s_nobundle() { spublish 9.9.9; rm -f "$PUB/latest.txt.sigstore.json"; installed; upgrade yes
+  [ ! -s "$S/out" ] && ! has " verify" && ! has "pull" && [ "$(ver)" = "$CURV" ]; }
+check "Signed release with no signature file beside latest.txt: nothing is offered" s_nobundle
 s_tampered() { spublish 9.9.9; echo "# changed" >> "$PUB/governor/run_pod.sh"
   sed -i.bak "s|^file governor/run_pod.sh .*|file governor/run_pod.sh $(sha256sum "$PUB/governor/run_pod.sh" | cut -d' ' -f1)|" "$PUB/latest.txt"
   installed; upgrade yes && grep -q "did not work, nothing was changed" "$S/out" && [ "$(ver)" = "$CURV" ] &&
@@ -331,47 +383,142 @@ s_tampered() { spublish 9.9.9; echo "# changed" >> "$PUB/governor/run_pod.sh"
 check "Signed release: a host file changed on the server, with its hash changed in latest.txt too, is refused" s_tampered
 s_older() { spublish 9.9.9 0.0.1; installed; upgrade yes && grep -q "did not work" "$S/out" && [ "$(ver)" = "$CURV" ] && ! has "tag "; }
 check "Signed release: latest.txt naming an older signed image as a newer version is refused" s_older
-s_untrusted() { spublish 9.9.9; rm -f "$S/trusted"; installed; upgrade yes && [ ! -s "$S/out" ] && ! has "pull" && [ "$(ver)" = "$CURV" ]; }
-check "Signed release on a computer without ANI's signature rule: not offered (it could not be checked)" s_untrusted
-s_nounsigned() { publish 9.9.9; : > "$S/trusted"; installed; upgrade yes; rm -f "$S/trusted"
+s_untrusted() { spublish 9.9.9; installed; rm -f "$INST/gov/ani_verify.sh"; upgrade yes && [ ! -s "$S/out" ] && ! has "pull" && [ "$(ver)" = "$CURV" ] || return 1
+  spublish 9.9.9; installed; sed -i.bak '/"cosign":/d' "$INST/gov/manifest.json"; upgrade yes && [ ! -s "$S/out" ] && ! has "pull" && ! has " verify"; }
+check "Signed release on an install that cannot check a signature (no checker, or no pinned cosign): not offered" s_untrusted
+s_nounsigned() { publish 9.9.9; installed; echo "$GREF" > "$INST/gov/governor.ref"; upgrade yes
   [ ! -s "$S/out" ] && ! has "build" && [ "$(ver)" = "$CURV" ]; }
-check "A computer that checks ANI's signature is never offered an unsigned (built) upgrade" s_nounsigned
-s_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "ghcr.io/phillipabell/ani-governor:latest" \
-    "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063d 7)" "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063dZ 7)"; do
+check "A signed install is never offered an unsigned (built) upgrade" s_nounsigned
+s_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "ghcr.io/agentic-node-interface/ani-governor:latest" \
+    "ghcr.io/agentic-node-interface/ani-governor@sha256:$(printf %063d 7)" "ghcr.io/agentic-node-interface/ani-governor@sha256:$(printf %063dZ 7)"; do
     spublish 9.9.9; sed -i.bak "s|^governor=.*|governor=$r|" "$PUB/latest.txt"; installed; upgrade yes
     [ ! -s "$S/out" ] && ! has "pull" && [ "$(ver)" = "$CURV" ] || return 1; done; }
 check "governor= naming another repository, a tag, or a malformed digest: nothing is offered" s_badref
 s_ref() { spublish 9.9.9; installed; upgrade yes && [ "$(cat "$INST/gov/governor.ref")" = "$GREF" ] &&
-  rm -f "$S/trusted"; publish 9.9.10; upgrade yes && [ "$(ver)" = 9.9.10 ] && [ ! -e "$INST/gov/governor.ref" ]; }
-check "Signed upgrade records its digest (governor.ref) for run_pod.sh; a later built upgrade removes it" s_ref
+  publish 9.9.10 && upgrade yes && [ "$(ver)" = 9.9.9 ] && [ "$(cat "$INST/gov/governor.ref")" = "$GREF" ] &&
+  rm -f "$INST/gov/governor.ref" && upgrade yes && [ "$(ver)" = 9.9.10 ] && [ ! -e "$INST/gov/governor.ref" ]; }
+check "Signed upgrade records its digest (governor.ref) for run_pod.sh and then refuses a built upgrade; a built install's upgrade leaves no governor.ref" s_ref
+# The signer is fixed in ani_verify.sh: ANI's release workflow file, in ANI's repository, on a version tag only.
+signer() {
+  id=$(sh "$HERE/governor/ani_verify.sh" identity); W="https://github.com/agentic-node-interface/ani/.github/workflows/sign-governor.yml"
+  [ -f "$ROOT/.github/workflows/sign-governor.yml" ] && [ "$(sh "$HERE/governor/ani_verify.sh" issuer)" = "https://token.actions.githubusercontent.com" ] &&
+  # The job's repository and trigger are pinned too, and the workflow can never be called from another repository.
+  grep -qx 'REPO="agentic-node-interface/ani"' "$HERE/governor/ani_verify.sh" && grep -qx 'TRIGGER="push"' "$HERE/governor/ani_verify.sh" &&
+  [ "$(grep -c ' \$PINS ' "$HERE/governor/ani_verify.sh")" = 2 ] && ! grep -q workflow_call "$ROOT/.github/workflows/sign-governor.yml" &&
+  for ok in "$W@refs/tags/v0.3.0" "$W@refs/tags/v12.0"; do printf '%s\n' "$ok" | grep -qE "$id" || return 1; done
+  for bad in "$W@refs/heads/main" "$W@refs/tags/v1.0-rc1" "$W@refs/tags/v1.0 x" "x$W@refs/tags/v1.0" "$W@refs/pull/3/merge" \
+      "https://github.com/agentic-node-interface/ani-fork/.github/workflows/sign-governor.yml@refs/tags/v1.0" \
+      "https://github.com/agentic-node-interfaceX/ani/.github/workflows/sign-governor.yml@refs/tags/v1.0" \
+      "https://githubXcom/agentic-node-interface/ani/.github/workflows/sign-governor.yml@refs/tags/v1.0" \
+      "https://github.com/agentic-node-interface/ani/.github/workflows/tests.yml@refs/tags/v1.0" \
+      "https://github.com/phillipabell/ani/.github/workflows/sign-governor.yml@refs/tags/v1.0"; do
+    ! printf '%s\n' "$bad" | grep -qE "$id" || { echo "accepted: $bad"; return 1; }; done
+  # No way in from outside: the script reads no environment variable for the signer, the scope or cosign.
+  ! grep -n '\${*ANI_\|\${[A-Z_]*:-' "$HERE/governor/ani_verify.sh" | grep -q . &&
+  ! sh "$HERE/governor/ani_verify.sh" image "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" 2>/dev/null &&
+  ! S="$S" PATH="$T/lbin:$PATH" sh "$HERE/governor/ani_verify.sh" blob "$T/none" "$T/none" 2>/dev/null
+}
+check "ani_verify.sh: the only signer accepted is ANI's release workflow on a version tag, run in ANI's repository by a tag push (no branch, fork, look-alike, other workflow or workflow_call)" signer
+# GitHub's numeric repository and owner ids are pinned too (a deleted account's name can be taken; its ids cannot).
+# The stand-in cosign accepts every bundle here, so only ani_verify.sh's own certificate check decides.
+ids_pin() { V="$HERE/governor/ani_verify.sh"; f="$T/ids-blob"; echo x > "$f"
+  [ "$(sh "$V" ids)" = "1491804007 371576362" ] &&
+  [ "$(gh_ids)" = "$(sh "$V" ids)" ] &&
+  for ok in stand-in-ani-ids stand-in-chain-ani-ids; do
+    S="$S" PATH="$T/lbin:$PATH" sh "$V" blob "$f" "$FXS/$ok.sigstore.json" 2>/dev/null || { echo "refused: $ok"; return 1; }; done &&
+  for bad in signed-by-gitsign-release-job stand-in-other-owner stand-in-longer-repo-id stand-in-two-certs; do
+    ! S="$S" PATH="$T/lbin:$PATH" sh "$V" blob "$f" "$FXS/$bad.sigstore.json" 2>/dev/null || { echo "accepted: $bad"; return 1; }; done &&
+  echo '{"stand-in": "bundle"}' > "$T/nocert.json" && ! S="$S" PATH="$T/lbin:$PATH" sh "$V" blob "$f" "$T/nocert.json" 2>/dev/null
+}
+# The ids in ani_verify.sh are the live repository's, when the GitHub API can be asked (offline: the fixed values only).
+gh_ids() { r=$(curl -fsS --max-time 10 https://api.github.com/repos/agentic-node-interface/ani 2>/dev/null) || { sh "$HERE/governor/ani_verify.sh" ids; return; }
+  printf '%s' "$r" | tr -d ' \n' | sed -n 's/^{"id":\([0-9]*\),.*"owner":{"login":"[^"]*","id":\([0-9]*\),.*/\1 \2/p'; }
+check "ani_verify.sh: a signed latest.txt is accepted only from ANI's own GitHub repository and owner ids (one certificate; another project's real release bundle, a look-alike owner id or a longer repository id refused)" ids_pin
+# Freeze protection (SIGNING-V1 item 4): ani_verify.sh fresh prints the newest trusted signing time (the certificate's
+# notBefore) of latest.txt, or of a fresh.txt naming latest.txt's sha256 signed by the weekly job (another identity).
+FRID=$(sh "$HERE/governor/ani_verify.sh" fresh-identity)
+sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1; else shasum -a 256 < "$1" | cut -d' ' -f1; fi; }
+fresh_time() { V="$HERE/governor/ani_verify.sh"; f="$T/fl"; echo latest > "$f"
+  L="$FXS/stand-in-ani-ids.sigstore.json"; FB="$FXS/stand-in-fresh-ani-ids.sigstore.json"
+  fr() { S="$S" PATH="$T/lbin:$PATH" sh "$V" fresh "$@" 2>/dev/null; }
+  rm -f "$S/calls" "$S/badfile"; echo "latest_sha256=$(sha_of "$f")" > "$T/fr"; echo "latest_sha256=$(printf %064d 1)" > "$T/frx"
+  [ "$(fr "$f" "$L")" = 1797768000 ] || { echo "latest.txt's own time"; return 1; }
+  [ "$(fr "$f" "$L" "$T/fr" "$FB")" = 1797999420 ] || { echo "fresh.txt's newer time"; return 1; }
+  grep -q -F -- " verify-blob --bundle /in/bundle --certificate-identity-regexp $FRID --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-repository=agentic-node-interface/ani --certificate-github-workflow-trigger=schedule /in/blob" "$S/calls" || { echo "fresh signer flags"; return 1; }
+  [ "$(fr "$f" "$L" "$T/frx" "$FB")" = 1797768000 ] || { echo "fresh.txt for another latest.txt trusted"; return 1; }
+  for bad in signed-by-gitsign-release-job stand-in-other-owner stand-in-two-certs; do
+    [ "$(fr "$f" "$L" "$T/fr" "$FXS/$bad.sigstore.json")" = 1797768000 ] || { echo "trusted fresh bundle: $bad"; return 1; }; done
+  [ "$(fr "$f" "$L" "$T/none" "$FB")" = 1797768000 ] &&
+  ! fr "$f" "$FXS/signed-by-gitsign-release-job.sigstore.json" "$T/fr" "$FB" &&
+  : > "$S/badfile" && ! fr "$f" "$L" "$T/fr" "$FB"; r=$?; rm -f "$S/badfile"; return $r
+}
+check "Freeze protection: ani_verify.sh fresh gives latest.txt's signing time, or a newer one from a fresh.txt that names latest.txt's sha256 and is signed by the weekly job (another latest.txt, another project or owner, two certificates: ignored; latest.txt refused: refused)" fresh_time
+fresh_signer() { W="https://github.com/agentic-node-interface/ani/.github/workflows/freshness.yml"; Y="$ROOT/.github/workflows/freshness.yml"
+  R="https://github.com/agentic-node-interface/ani/.github/workflows/sign-governor.yml"
+  [ -f "$Y" ] && ! grep -q 'workflow_call\|workflow_dispatch\|pull_request' "$Y" && grep -q '^  schedule:' "$Y" &&
+  grep -qx 'FRESH_TRIGGER="schedule"' "$HERE/governor/ani_verify.sh" && [ "$(grep -c ' \$FPINS ' "$HERE/governor/ani_verify.sh")" = 1 ] &&
+  printf '%s\n' "$W@refs/heads/main" | grep -qE "$FRID" &&
+  for bad in "$W@refs/heads/mainx" "$W@refs/heads/dev" "$W@refs/tags/v1.0" "$R@refs/heads/main" "x$W@refs/heads/main" \
+      "https://github.com/agentic-node-interface/ani-fork/.github/workflows/freshness.yml@refs/heads/main"; do
+    ! printf '%s\n' "$bad" | grep -qE "$FRID" || { echo "accepted: $bad"; return 1; }; done &&
+  # the weekly job can never pass for the release job
+  ! printf '%s\n' "$W@refs/heads/main" | grep -qE "$(sh "$HERE/governor/ani_verify.sh" identity)" &&
+  ! printf '%s\n' "$R@refs/tags/v1.0" | grep -qE "$FRID"
+}
+check "Freeze protection: the weekly fresh.txt signer is freshness.yml on main, started by its schedule only, and the two signers never stand in for each other" fresh_signer
+# A stand-in latest.txt bundle signed NOW (notBefore = this minute), so the upgrade cases do not depend on the date.
+now_bundle() { t=$(date -u +%y%m%d%H%M%S)Z
+  c=$({ printf '\060\036\027\015%s\027\015%s' "$t" "$t"; printf %s MAAwGgYKKwYBBAGDvzABDwQMDAoxNDkxODA0MDA3MBkGCisGAQQBg78wAREECwwJMzcxNTc2MzYy | base64 -d; } | base64 | tr -d '\n')
+  printf '{"verificationMaterial":{"certificate":{"rawBytes":"%s"}}}\n' "$c" > "$PUB/latest.txt.sigstore.json"; }
+seen_set() { n=$(date +%s); echo "$((n - $1 * 86400)) $((n - $2 * 86400))" > "$INST/gov/fresh.seen"; }
+seen_age() { set -- $(cat "$INST/gov/fresh.seen"); echo $(( ($(date +%s) - $1) / 86400 )); }
+s_fresh() { spublish "$CURV"; now_bundle; installed; echo "$GREF" > "$INST/gov/governor.ref"
+  # checked today, 40 days since anything vouched: no check (once a day), the notice
+  seen_set 40 0; upgrade - && grep -q "could not confirm for 40 days" "$S/out" && ! has "verify-blob" || { echo "notice"; return 1; }
+  # offline: the same notice, nothing recorded
+  seen_set 40 2; : > "$S/offline"; upgrade -; rm -f "$S/offline"
+  grep -q "could not confirm for 40 days" "$S/out" && [ "$(seen_age)" = 40 ] || { echo "offline"; return 1; }
+  # signature refused: nothing recorded, the notice
+  : > "$S/badfile"; upgrade -; rm -f "$S/badfile"
+  grep -q "could not confirm for 40 days" "$S/out" && [ "$(seen_age)" = 40 ] || { echo "refused"; return 1; }
+  # checked two days ago: the check runs with the installed checker, the version file signed now is recorded, no notice
+  upgrade - && has "verify-blob" && [ "$(seen_age)" = 0 ] && ! grep -q "could not confirm" "$S/out" || { echo "recorded"; return 1; }
+  # an older vouched time never replaces a newer one
+  n=$(date +%s); echo "$((n + 86400)) $((n - 2 * 86400))" > "$INST/gov/fresh.seen"; upgrade - &&
+  [ "$(cut -d' ' -f1 "$INST/gov/fresh.seen")" = "$((n + 86400))" ] || { echo "older replaced newer"; return 1; }
+  # a built install (no governor.ref) is never told this
+  rm -f "$INST/gov/governor.ref"; seen_set 40 0; upgrade - && ! grep -q "could not confirm" "$S/out"
+}
+check "Freeze protection: a signed install says so at every start once nothing has vouched for 40 days (offline or signature refused too), checks at most once a day, records the newest vouched time only" s_fresh
 pod_ref() { G="$HERE/governor"
-  grep -q 'GREF=$(cat "$HERE"/governor.ref' "$G/run_pod.sh" && grep -q 'ghcr.io/phillipabell/ani-governor@sha256:\*) { podman pull -q "$GREF" && podman tag "$GREF" "$GOV_IMAGE"; }' "$G/run_pod.sh"; }
+  grep -q 'GREF=$(cat "$HERE"/governor.ref' "$G/run_pod.sh" && grep -q 'ghcr.io/agentic-node-interface/ani-governor@sha256:\*) { podman pull -q "$GREF" && podman tag "$GREF" "$GOV_IMAGE"; }' "$G/run_pod.sh"; }
 check "run_pod.sh: a missing governor image of a signed install is pulled by its digest again, never built" pod_ref
-# Signed install (task 316a27b4): latest.txt in the download names the signed governor; install.sh sets up ANI's
-# signature rule (ani_trust_setup.py, in a throwaway HOME), pulls by digest, never builds, and checks every file of
-# the download against release.txt inside the image before installing anything.
+# Signed install (tasks 316a27b4, 73ad8dae): latest.txt in the download names the signed governor; install.sh has
+# ani_verify.sh check latest.txt and the digest (pinned cosign), pulls by digest, never builds, and checks every file
+# of the download against release.txt inside the image before installing anything. Podman's settings stay untouched.
 H3="$T/home3"; CFG3="$H3/.config/containers"; G3="$H3/.local/share/ani/governor"
 sdownload() {  # sdownload [image version] : this version as a signed download in $PUB
   spublish "$CURV" "${1:-$CURV}"
   for f in uninstall.sh get_model.sh get_age.sh ani_chat.sh ani_chat.py; do cp "$HERE/$f" "$PUB/"; done
-  printf '%s\n' '-----BEGIN PUBLIC KEY-----' 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtestonly' '-----END PUBLIC KEY-----' > "$PUB/ani-release.pub"
 }
 sinstall() {  # runs the download's install.sh against the stand-in podman; HOME and DEST are $H3; output in $S/out
   rm -rf "$H3"; mkdir -p "$H3"; rm -f "$S/calls"
-  [ -n "${PRE_POLICY:-}" ] && mkdir -p "$CFG3" && printf '%s' "$PRE_POLICY" > "$CFG3/policy.json"
+  [ -n "${PRE_ADULT:-}" ] && mkdir -p "$H3/.config/ani" && echo confirmed=yes > "$H3/.config/ani/adult-confirmed"
   HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" ANI_TEST_DEST="$H3" ANI_TEST_UNAME_S=Linux ANI_TEST_UNAME_M=x86_64 \
+    ANI_CONFIRM_ADULT="${ADULT-yes}" ANI_TEST_TTY="${TTYF:-$T/no-tty}" \
     ANI_TEST_MEM_KB=$BIG ANI_TEST_DISK_KB=$DISK ANI_TEST_BOARD= sh "$PUB/install.sh" < /dev/null > "$S/out" 2>&1
 }
-rule_in_force() { python3 "$HERE/governor/ani_trust_setup.py" check --config-dir "$CFG3" --pubkey "$PUB/ani-release.pub" >/dev/null; }
 si_yes() { sdownload; sinstall || return 1
-  grep -q "Ready. ANI is installed." "$S/out" && has "pull -q $GREF" && ! has "build" &&
-  has "tag $GREF localhost/ani-governor:latest" && rule_in_force && [ "$(cat "$G3/governor.ref")" = "$GREF" ] &&
-  cmp -s "$G3/release.txt" "$S/img/governor/release.txt" && grep -qx ani_trust_setup.py "$G3/files.txt" &&
-  [ "$(grep -c '"type": "sigstoreSigned"' "$CFG3/policy.json")" = 1 ] && grep -q "use-sigstore-attachments: true" "$CFG3/registries.d/ani.yaml"; }
-check "Signed install: ANI's signature rule set up, governor pulled by digest and tagged, never built" si_yes
+  grep -q "Ready. ANI is installed." "$S/out" && has "pull -q $GREF" && ! has "build" && has "pull -q $COSIGN" && verified_first &&
+  has "tag $GREF localhost/ani-governor:latest" && [ "$(cat "$G3/governor.ref")" = "$GREF" ] &&
+  cmp -s "$G3/release.txt" "$S/img/governor/release.txt" && grep -qx ani_verify.sh "$G3/files.txt" && [ ! -e "$CFG3" ]; }
+check "Signed install: latest.txt and the digest checked by the pinned cosign, then pulled by digest and tagged, never built; Podman's settings untouched" si_yes
 si_refused() { sdownload; : > "$S/unsigned"; sinstall; rc=$?; rm -f "$S/unsigned"
-  [ "$rc" = 1 ] && grep -q "does not carry ANI's signature" "$S/out" && ! has "tag " && [ ! -e "$G3" ]; }
-check "Signed install whose image Podman refuses (unsigned or another key): stops, nothing of ANI installed" si_refused
+  [ "$rc" = 1 ] && grep -q "does not carry ANI's signature" "$S/out" && ! has "pull -q $GREF" && ! has "tag " && [ ! -e "$G3" ]; }
+check "Signed install whose image ANI's release job did not sign: stops before the pull, nothing of ANI installed" si_refused
+si_badfile() { sdownload; : > "$S/badfile"; sinstall; rc=$?; rm -f "$S/badfile"
+  [ "$rc" = 1 ] && grep -q "does not carry ANI's signature" "$S/out" && ! has " verify --" && ! has "pull -q $GREF" && [ ! -e "$G3" ]; }
+check "Signed install whose latest.txt ANI's release job did not sign: stops, nothing of ANI installed" si_badfile
 si_tampered() { sdownload; echo "# changed" >> "$PUB/governor/run_pod.sh"; sinstall; rc=$?
   [ "$rc" = 1 ] && grep -q "does not match ANI's signed release (governor/run_pod.sh)" "$S/out" && ! has "tag " && [ ! -e "$G3" ]; }
 check "Signed install: a download file that differs from the signed release.txt stops the install" si_tampered
@@ -379,28 +526,58 @@ si_launch() { sdownload; echo "# changed" >> "$PUB/launch.sh"; sinstall; [ $? = 
 check "Signed install: launch.sh is checked too" si_launch
 si_version() { sdownload 0.0.1; sinstall; [ $? = 1 ] && grep -q "not the version" "$S/out" && ! has "tag "; }
 check "Signed install: an image of another version than the download is refused" si_version
-si_nokey() { sdownload; rm -f "$PUB/ani-release.pub"; sinstall; [ $? = 3 ] && grep -q "missing ANI's release key" "$S/out" &&
-  grep -q "Nothing was changed" "$S/out" && [ ! -e "$S/calls" ] && [ ! -e "$CFG3" ]; }
-check "Signed release without ANI's public key in the download: stops before changing anything (fail closed)" si_nokey
-si_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "ghcr.io/phillipabell/ani-governor:latest" \
-    "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063d 7)" "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063dZ 7)"; do
+si_nokey() { sdownload; rm -f "$PUB/latest.txt.sigstore.json"; sinstall; [ $? = 3 ] && grep -q "needed to check ANI's signature" "$S/out" &&
+  grep -q "Nothing was changed" "$S/out" && [ ! -e "$S/calls" ] || return 1
+  sdownload; sed -i.bak '/"cosign":/d' "$PUB/governor/manifest.json"; sinstall; [ $? = 3 ] && grep -q "needed to check ANI's signature" "$S/out" && [ ! -e "$S/calls" ]; }
+check "Signed release without its signature file or without the pinned cosign: stops before changing anything (fail closed)" si_nokey
+si_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "ghcr.io/agentic-node-interface/ani-governor:latest" \
+    "ghcr.io/agentic-node-interface/ani-governor@sha256:$(printf %063d 7)" "ghcr.io/agentic-node-interface/ani-governor@sha256:$(printf %063dZ 7)"; do
     sdownload; sed -i.bak "s|^governor=.*|governor=$r|" "$PUB/latest.txt"; sinstall
     [ $? = 3 ] && grep -q "not ANI's signed release" "$S/out" && [ ! -e "$S/calls" ] || return 1; done; }
 check "governor= naming another repository, a tag, or a malformed digest: the install stops, nothing changed" si_badref
 si_dev() { sdownload; sed -i.bak '/^governor=/d' "$PUB/latest.txt"; sinstall || return 1
-  has "build -q -t localhost/ani-governor:latest" && ! has "pull -q ghcr.io/phillipabell" && [ ! -e "$G3/governor.ref" ] && [ ! -e "$CFG3" ]; }
+  has "build -q -t localhost/ani-governor:latest" && ! has "pull -q ghcr.io/agentic-node-interface" && [ ! -e "$G3/governor.ref" ] && [ ! -e "$CFG3" ]; }
 check "No signed release named (development download): built here as before, Podman's settings untouched" si_dev
-si_uninstall() { sdownload; PRE_POLICY='{ "default": [{"type": "reject"}] }'; sinstall; PRE_POLICY=""
-  rule_in_force || return 1
+si_uninstall() { sdownload; sinstall || return 1
   HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" sh "$PUB/uninstall.sh" > "$S/out" 2>&1
-  [ "$(cat "$CFG3/policy.json")" = '{ "default": [{"type": "reject"}] }' ] && [ "$(ls -A "$CFG3")" = policy.json ] &&
-  [ ! -e "$G3" ] && grep -q "signature rule" "$S/out"; }
-check "Uninstall puts the person's Podman settings back exactly (their own policy.json byte for byte)" si_uninstall
+  [ ! -e "$G3" ] && [ ! -e "$CFG3" ] && has "rmi $COSIGN"; }
+check "Uninstall after a signed install: the governor files and the pinned cosign image are removed, Podman's settings never touched" si_uninstall
+# 18 or older (Phil 2026-12-24, task e4e794b8): asked once before anything changes, the answer kept on this computer.
+AF3="$H3/.config/ani/adult-confirmed"
+adult_install() {  # adult_install <answer typed, or "-" for no keyboard> : sinstall with the question really asked
+  rm -f "$S/tty"; TTYF=""; [ "$1" = - ] || { printf '%s\n' "$1" > "$S/tty"; TTYF="$S/tty"; }
+  sdownload; sed -i.bak '/^governor=/d' "$PUB/latest.txt"; ADULT=""; sinstall; rc=$?; ADULT=yes; TTYF=""; return $rc; }
+ad_yes() { adult_install yes || return 1
+  grep -q "Are you 18 or older?" "$S/tty" && grep -qx confirmed=yes "$AF3" && grep -qx how=asked "$AF3" &&
+  grep -q "^when=20" "$AF3" && grep -q "Ready. ANI is installed." "$S/out"; }
+check "18+: the installer asks 'Are you 18 or older?'; yes installs and keeps the answer on this computer" ad_yes
+ad_no() { adult_install no; [ $? = 3 ] && grep -q "adults only (18 or older), so it was not installed" "$S/out" &&
+  grep -q "Nothing was changed" "$S/out" && [ ! -e "$S/calls" ] && [ ! -e "$AF3" ] && [ ! -e "$G3" ]; }
+check "18+: no stops the install before anything changes, and nothing is recorded" ad_no
+ad_nokbd() { adult_install -; [ $? = 3 ] && grep -q "could not be asked here" "$S/out" && grep -q ANI_CONFIRM_ADULT=yes "$S/out" &&
+  [ ! -e "$S/calls" ] && [ ! -e "$AF3" ]; }
+check "18+: with no keyboard to ask on, the install stops (never assumed yes) and says how a script answers it" ad_nokbd
+ad_env() { sdownload; sed -i.bak '/^governor=/d' "$PUB/latest.txt"; sinstall && grep -qx how=env "$AF3"; }
+check "18+: ANI_CONFIRM_ADULT=yes answers for a script, recorded as such" ad_env
+ad_once() { PRE_ADULT=1; adult_install -; rc=$?; PRE_ADULT=""; [ "$rc" = 0 ] && [ ! -e "$S/tty" ] && grep -q "Ready. ANI is installed." "$S/out"; }
+check "18+: asked once; an install again (or an upgrade) with the answer kept does not ask again" ad_once
+ad_launch() {  # an install from before the question: the launcher asks once, before any pod starts
+  H5="$T/home5"; rm -rf "$H5" "$S/calls"; mkdir -p "$H5"
+  for a in no - yes; do rm -f "$S/tty"; TT="$T/no-tty"; [ "$a" = - ] || { printf '%s\n' "$a" > "$S/tty"; TT="$S/tty"; }
+    HOME="$H5" ANI_CONFIRM_ADULT= ANI_TEST_TTY="$TT" S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf VOLUME=ani-models \
+      MEMORY=ani-memory KEYNAME=ani-memory-key DBUS_SESSION_BUS_ADDRESS=unix:path=/test GOVDIR="$HERE/governor" \
+      sh "$HERE/launch.sh" </dev/null >"$S/out" 2>&1; rc=$?
+    case "$a" in
+      no) [ "$rc" = 3 ] && grep -q "adults only (18 or older)" "$S/out" && [ ! -e "$S/calls" ] && [ ! -e "$H5/.config/ani/adult-confirmed" ] || return 1 ;;
+      -) [ "$rc" = 3 ] && grep -q "Open ANI once in a terminal" "$S/out" && [ ! -e "$S/calls" ] || return 1 ;;
+      yes) grep -q "Are you 18 or older?" "$S/tty" && grep -qx how=asked "$H5/.config/ani/adult-confirmed" && has "pod create" || return 1 ;;
+    esac; done; }
+check "18+: an install from before the question is asked once by the launcher; no or no keyboard opens nothing" ad_launch
 s_release() { sh "$HERE/governor/upgrade.sh" release | cmp -s - "$HERE/governor/release.txt"; }
 check "release.txt matches this download (sh upgrade.sh release > release.txt, then publish > latest.txt)" s_release
 # A governor= line is added by the sign job (ANI_GOVERNOR_REF) after CI signs; the rest must match this download.
 published() { sh "$HERE/governor/upgrade.sh" publish | cmp -s - "$(grep -v '^governor=' "$HERE/latest.txt" > "$T/lt"; echo "$T/lt")" &&
-  { ! grep -q '^governor=' "$HERE/latest.txt" || grep -qx 'governor=ghcr.io/phillipabell/ani-governor@sha256:[0-9a-f]\{64\}' "$HERE/latest.txt"; }; }
+  { ! grep -q '^governor=' "$HERE/latest.txt" || grep -qx 'governor=ghcr.io/agentic-node-interface/ani-governor@sha256:[0-9a-f]\{64\}' "$HERE/latest.txt"; }; }
 check "latest.txt matches this download (sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt)" published
 
 # The memory key in the desktop keyring (task 5927647a) ------------------------------------------------------------
@@ -489,10 +666,11 @@ check "Linux/Mac and Windows installers fetch the same checked files (model and 
 images_pinned() {
   G="$HERE/governor"; M="$G/manifest.json"
   pin() { sed -n 's/^ *"'"$1"'": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$M" | head -n 1; }
-  for k in model search tailscale helper base; do [ -n "$(pin $k)" ] || return 1; done
+  for k in model search tailscale helper base cosign; do [ -n "$(pin $k)" ] || return 1; done
   # install.sh and upgrade.sh read the pins from manifest.json themselves (no copy): run their own pin lines.
-  grep -E '^(pin\(\) |(IMAGE|HELPER|PYBASE)=\$\(pin )' "$HERE/install.sh" > "$T/ipins.sh" &&
-  [ "$(HERE="$HERE" sh -c '. "$1"; echo "$IMAGE|$HELPER|$PYBASE"' sh "$T/ipins.sh")" = "$(pin model)|$(pin helper)|$(pin base)" ] &&
+  grep -E '^(pin\(\) |(IMAGE|HELPER|COSIGN)=\$\(pin )' "$HERE/install.sh" > "$T/ipins.sh" &&
+  [ "$(HERE="$HERE" sh -c '. "$1"; echo "$IMAGE|$HELPER|$COSIGN"' sh "$T/ipins.sh")" = "$(pin model)|$(pin helper)|$(pin cosign)" ] &&
+  grep -q '^COSIGN=\$(pin cosign)$' "$G/ani_verify.sh" && ! grep -q '@sha256:[0-9a-f]\{64\}' "$G/ani_verify.sh" "$HERE/uninstall.sh" &&
   grep -E '^(pin\(\) |HELPER=\$\(pin )' "$G/upgrade.sh" > "$T/upins.sh" &&
   [ "$(HERE="$G" sh -c '. "$1"; echo "$HELPER"' sh "$T/upins.sh")" = "$(pin helper)" ] &&
   ! grep -q '@sha256:[0-9a-f]\{64\}' "$HERE/install.sh" "$G/upgrade.sh" &&
@@ -501,12 +679,11 @@ images_pinned() {
   [ "$(sed -n 's/^\$Image *= *"\([^"]*\)".*/\1/p' "$ROOT/ANI_Windows/support/install.ps1" | tr -d '\r')" = "$(pin model)" ] &&
   [ "$(sed -n 's/^\$Helper *= *"\([^"]*\)".*/\1/p' "$ROOT/ANI_Windows/support/install.ps1" | tr -d '\r')" = "$(pin helper)" ] &&
   [ "$(sed -n 's/^FROM //p' "$G/Containerfile")" = "$(pin base)" ] &&
-  [ "$(sed -n 's/^PYBASE="\([^"]*\)".*/\1/p' "$HERE/uninstall.sh")" = "$(pin base)" ] &&
   grep -q '^image=.*@sha256:' "$HERE/latest.txt" &&
   ! grep -n -E '(docker\.io|ghcr\.io)/[^ "]*:[A-Za-z0-9._-]+(["} ]|$)' "$G/run_pod.sh" "$G/upgrade.sh" "$HERE/install.sh" "$G/Containerfile" | grep -v '@sha256:' | grep -q . &&
   ! grep -q 'searxng:2026\|tailscale:stable}' "$G/run_pod.sh"
 }
-check "Third-party images are pinned by digest, one list in manifest.json (model, search, tailscale, helper, base; Mac and Windows installers too)" images_pinned
+check "Third-party images are pinned by digest, one list in manifest.json (model, search, tailscale, helper, base, cosign; Mac and Windows installers too)" images_pinned
 # run_pod.sh: the default for each image is its pin; a launcher from before the pins (model by tag) gets the pinned one.
 pod_pins() {
   G="$HERE/governor"; M="$G/manifest.json"
@@ -535,9 +712,17 @@ check "Server mode: labelled pod on loopback, model boxed with three slots, API 
 srv_chat_same() { launch yes yes && has "pod create --name ani -p 127.0.0.1:8790:8790" && has "model.gguf -c 4096" &&
   ! has "label ani.server=1" && ! has "restart on-failure" && ! has "wait ani-api"; }
 check "Chat mode is unchanged by server mode (loopback API, one slot, no label, no restart rule)" srv_chat_same
-srv_bind() { server ANI_API_BIND=100.64.0.5 && has "pod create --name ani --label ani.server=1 -p 100.64.0.5:8790:8790" &&
+srv_bind() {  # task 9735f868: plain HTTP, so only loopback or this computer's OWN Tailscale address is ever published
+  mkdir -p "$T/ownbin"; printf '#!/bin/sh\n[ "$1" = ip ] && echo 100.64.0.5\n' > "$T/ownbin/tailscale"; chmod +x "$T/ownbin/tailscale"
+  server ANI_API_BIND=100.64.0.5 PATH="$T/ownbin:$T/lbin:$PATH" && has "pod create --name ani --label ani.server=1 -p 100.64.0.5:8790:8790" &&
+  server ANI_API_BIND=100.64.0.6 PATH="$T/ownbin:$T/lbin:$PATH" && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" &&
+  grep -q "not this computer's own Tailscale address" "$S/out" &&
+  server ANI_API_BIND=192.168.1.20 && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" &&
+  server ANI_API_BIND=0.0.0.0 && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" &&
+  server ANI_API_LAN=1 && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" && grep -q "ANI_API_LAN is no longer used" "$S/out" &&
+  ( export ANI_API_LAN=1; launch yes yes ) && has "pod create --name ani -p 127.0.0.1:8790:8790" && ! has "pod create --name ani -p 8790:8790" &&
   server ANI_API_BIND='0.0.0.0;x' && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790"; }
-check "Server mode: ANI_API_BIND names the address; anything that is not an address falls back to loopback" srv_bind
+check "Server mode: ANI_API_BIND takes only loopback or this computer's own Tailscale address; the home network, a public address, ANI_API_LAN=1 and a non-address all fall back to loopback (chat mode too)" srv_bind
 srv_auto() {  # auto: the host's Tailscale address only when an interface really holds it (stand-in tailscale and ip)
   mkdir -p "$T/tsbin"
   printf '#!/bin/sh\n[ "$1 $2" = "ip -4" ] && echo 100.64.0.9\n' > "$T/tsbin/tailscale"
@@ -547,6 +732,15 @@ srv_auto() {  # auto: the host's Tailscale address only when an interface really
   rm -f "$S/tsif"; server ANI_API_BIND=auto PATH="$T/tsbin:$T/lbin:$PATH" && has "pod create .* -p 127.0.0.1:8790:8790"; }
 check "Server mode, auto: the Tailscale address when an interface holds it, loopback with userspace Tailscale" srv_auto
 srv_fail() { server WAITRC=1; [ $? = 1 ]; }
+srv_person() {  # task 763be999: the memory key stays with the person; the server keeps none on its disk
+  rm -f "$S/calls" "$S/key" "$S/mem" "$S/out"; : > "$S/mem"
+  env S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf VOLUME=ani-models MEMORY=ani-memory KEYNAME=ani-memory-key \
+    ANI_NO_KEYRING=1 ANI_SERVER=1 ANI_KEY_MODE=person sh "$HERE/governor/run_pod.sh" </dev/null >"$S/out" 2>&1
+  ! has "secret create" && ! has "age-keygen" && ! has "\-\-secret" && ! has "secret-tool" &&
+  has "run -d --pod ani --name ani-api .*/run/ani-unlock:z -e ANI_KEY_MODE=person -e ANI_KEY_FILE=/run/ani-unlock/key" &&
+  grep -q "memory is locked until your own device opens it" "$S/out" || return 1
+  : > "$S/key"; server ANI_KEY_MODE=person && has "\-\-secret ani-memory-key" && grep -q "ani-server key move" "$S/out"; }
+check "Server mode keeps the memory key with the person: none made or stored on the server, the API gets a RAM folder to unlock into; an earlier key in Podman's store still works, with a warning" srv_person
 check "Server mode: an API that stopped with an error ends the service with that error (systemd starts it again)" srv_fail
 srv_guard() { : > "$S/serverpod"; launch yes yes; rc=$?; rm -f "$S/serverpod"
   [ "$rc" = 1 ] && grep -q "running as a server" "$S/out" && ! has "pod rm" && ! has "pod create"; }
@@ -570,10 +764,11 @@ srv_install() {  # srv_install <memory kB> <install args...> : server.sh against
 srv_files() { srv_install $BIG || return 1
   A="$H4/.local/bin/ani-server"; U="$H4/.config/systemd/user/ani.service"
   [ -x "$A" ] && sh -n "$A" && grep -q "^IMAGE='.*FILE='gemma-3n-E2B" "$A" && grep -q "^GOV_IMAGE=.*GOVDIR='$H4/.local/share/ani/governor'" "$A" &&
-  grep -q 'ANI_SERVER=1 ANI_NO_KEYRING=1 ANI_API_BIND="${ANI_API_BIND:-auto}"' "$A" && ! grep -q ANI_MODEL_MEMORY "$A" &&
+  grep -q 'ANI_SERVER=1 ANI_NO_KEYRING=1 ANI_KEY_MODE=person ANI_API_BIND="${ANI_API_BIND:-auto}"' "$A" && ! grep -q ANI_MODEL_MEMORY "$A" &&
+  [ -f "$H4/.config/ani/key-with-person" ] && grep -q 'server_key.sh' "$A" &&
   grep -q 'exec sh "$GOVDIR/run_pod.sh"' "$A" && grep -q "^ExecStart=$A$" "$U" && grep -q "^WantedBy=default.target$" "$U" &&
   ! grep -q "^User=\|sudo" "$U"; }
-check "Server install: ani-server carries this install's settings, the unit is the user's own (no root)" srv_files
+check "Server install: ani-server carries this install's settings, keeps the memory key with the person, the unit is the user's own (no root)" srv_files
 srv_caps() { srv_install 6000000 && grep -q 'ANI_MODEL_MEMORY:-3500m' "$H4/.local/bin/ani-server" &&
   srv_install 3900000 && grep -q "FILE='gemma-3-1b" "$H4/.local/bin/ani-server" && grep -q 'ANI_MODEL_MEMORY:-2g' "$H4/.local/bin/ani-server"; }
 check "Server install: a 6 GB server caps the model at 3500m; a 4 GB server gets the small model capped at 2g" srv_caps
@@ -582,7 +777,7 @@ check "Server install on a server that is too small: the installer's own message
 srv_uninstall() { U="$HERE/uninstall.sh"
   grep -q 'systemctl --user disable --now ani.service' "$U" && grep -q 'rm -f "$HOME/.local/bin/ani-server"' "$U" && grep -q 'left="$left service"' "$U"; }
 check "Uninstall stops and removes the service and ani-server" srv_uninstall
-srv_doc() { D="$HERE/SERVER.md"; L='archive/refs/heads/main.tar.gz | tar xz && sh agentic-node-interface-main/ANI_Linux/support/server.sh'
+srv_doc() { D="$HERE/SERVER.md"; L='archive/refs/heads/main.tar.gz | tar xz && sh ani-main/ANI_Linux/support/server.sh'
   grep -q "$L" "$D" && grep -q "$L" README.md && grep -q "ani-pair" "$D" && grep -q "ssh -L 8790:127.0.0.1:8790" "$D" && grep -q -i "tailscale" "$D"; }
 check "The server guide and the README give the same one-line install, pairing, and both ways in" srv_doc
 no_passphrase() { ! grep -r -i -q "passphrase" ANI_Linux ANI_Mac ANI_Windows; }

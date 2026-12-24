@@ -58,6 +58,7 @@ Example with curl:
 
 ## Where it listens
 
-On the computer's own loopback (`127.0.0.1:8790`) by default. Starting ANI with `ANI_API_LAN=1` opens the port to
-the home network, so programs on other devices can reach it; pairing still guards every call. Plain HTTP in
-version 1: the code and the token cross the home network unencrypted, so open it only on a network you trust.
+On the computer's own loopback (`127.0.0.1:8790`) by default. Your other devices reach it over your own Tailscale
+(`ANI_API_BIND=auto`) or an ssh tunnel (SERVER.md); pairing still guards every call. It is never opened on the
+home network itself: the API is plain HTTP in version 1, so the code, the token and your chats would be readable
+by other computers there. `ANI_API_LAN=1` from earlier versions is gone.

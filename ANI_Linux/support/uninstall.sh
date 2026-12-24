@@ -21,10 +21,11 @@ GOVDIR="$HOME/.local/share/ani/governor"
 VOLUME="ani-models"
 MEMORY="ani-memory"
 KEYNAME="ani-memory-key"
-SCOPE="ghcr.io/phillipabell/ani-governor"   # the signed governor, pulled by digest (SIGNING-V1.md)
-PYBASE="docker.io/library/python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc"   # = manifest.json images.base
-CFGDIR="$HOME/.config/containers"
+SCOPE="ghcr.io/agentic-node-interface/ani-governor"   # the signed governor, pulled by digest (SIGNING-V1.md)
 HERE=$(cd "$(dirname "$0")" && pwd)
+# The pinned cosign that checked ANI's signature (manifest.json images.cosign), read before the files are removed.
+COSIGN=$(cat "$GOVDIR/manifest.json" "$HERE/governor/manifest.json" 2>/dev/null |
+  sed -n 's/^ *"cosign": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' | head -n 1)
 PURGE=0; [ "${1:-}" = "--purge" ] && PURGE=1
 OS=${ANI_TEST_UNAME_S:-$(uname -s)}
 say() { printf '\n%s\n' "$*"; }
@@ -33,21 +34,6 @@ LOGDIRS="$HOME/Library/Logs/ANI ${XDG_STATE_HOME:-$HOME/.local/state}/ani"
 MADE=$(for d in $LOGDIRS; do cat "$d/created" 2>/dev/null; done)
 made() { printf '%s\n' "$MADE" | grep -qx "$1"; }
 VM_WAS=""
-
-# ANI's signature rule in Podman (ani_trust_setup.py): the person's containers config is put back exactly as it was
-# before ANI. First, while the governor's copy of the tool (or the download's) is still there.
-if [ -f "$CFGDIR/ani/trust-state.json" ]; then
-  say "Removing ANI's signature rule from Podman's settings"
-  TOOL="$GOVDIR/ani_trust_setup.py"; [ -f "$TOOL" ] || TOOL="$HERE/governor/ani_trust_setup.py"
-  if command -v python3 >/dev/null 2>&1; then python3 "$TOOL" remove --config-dir "$CFGDIR" >/dev/null
-  elif command -v podman >/dev/null 2>&1; then
-    SYSMNT=""; [ -d /etc/containers ] && SYSMNT="-v /etc/containers:/etc/containers:ro"
-    # shellcheck disable=SC2086
-    podman run --rm -i --network none --security-opt label=disable -v "$CFGDIR:$CFGDIR" $SYSMNT \
-      --entrypoint python3 "$PYBASE" - remove --config-dir "$CFGDIR" < "$TOOL" >/dev/null
-    podman rmi "$PYBASE" >/dev/null 2>&1   # left alone if another container still uses it
-  fi
-fi
 
 # Server mode (server.sh): stop the service first, or it would start ANI again while it is being removed.
 UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ani.service"
@@ -85,12 +71,13 @@ if command -v podman >/dev/null 2>&1; then
   for i in "$GOV_IMAGE" $(podman images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep '^localhost/ani-governor:'); do
     podman rmi "$i" >/dev/null 2>&1 || true
   done
-  # The signed governor as pulled (ghcr.io/phillipabell/ani-governor@sha256:..., no tag).
+  # The signed governor as pulled (ghcr.io/agentic-node-interface/ani-governor@sha256:..., no tag).
   for i in $(podman images --digests --format '{{.Repository}}@{{.Digest}}' 2>/dev/null | grep "^$SCOPE@sha256:"); do
     podman rmi -f "$i" >/dev/null 2>&1 || true
   done
   podman rmi "$GOV_BASE" >/dev/null 2>&1 || true   # left alone if another container still uses it
   podman rmi "$HELPER" >/dev/null 2>&1 || true   # left alone if another container still uses it
+  [ -z "$COSIGN" ] || podman rmi "$COSIGN" >/dev/null 2>&1 || true   # the signature checker, same rule
   if [ "$OS" = "Darwin" ]; then
     if made vm || { [ "$PURGE" = 1 ] && made podman; }; then
       say "Removing the Podman virtual machine the installer created"
@@ -121,13 +108,16 @@ rm -f "$HOME/.local/bin/ani-server" "$HOME/.local/bin/ani-chat" "$HOME/.local/bi
 # The installed files, listed by name in files.txt (install and upgrade write it; one folder level, e.g. tools/), plus
 # the fixed list older installs had before files.txt.
 for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.py run_pod.sh upgrade.sh permissions.sh containment_check.sh events.py event_check.sh \
-         ani_trust_setup.py governor.ref \
+         ani_trust_setup.py ani_verify.sh governor.ref fresh.seen \
          $(grep -x '[A-Za-z_][A-Za-z0-9_.]*\(/[A-Za-z_][A-Za-z0-9_.]*\)\{0,1\}' "$GOVDIR/files.txt" 2>/dev/null) files.txt; do
   rm -f "$GOVDIR/$f"
 done
 rmdir "$GOVDIR/tools" "$GOVDIR/searxng" "$GOVDIR" "$HOME/.local/share/ani" 2>/dev/null
 # The permissions the person set with ani-permissions.
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions"
+# Server mode's marker (the memory key is kept with the person, task 763be999). The key itself is with the person,
+# on their own device: nothing of it is on this computer to remove. With the memory gone it opens nothing.
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/ani/key-with-person"
 rmdir "${XDG_CONFIG_HOME:-$HOME/.config}/ani" 2>/dev/null
 
 if [ "$PURGE" = 1 ] && command -v podman >/dev/null 2>&1 && ! made podman; then
@@ -148,7 +138,6 @@ left=""
 [ -e "$HOME/.local/bin/ani-chat" ] && left="$left launcher"
 [ -e "$GOVDIR" ] && left="$left governor-files"
 [ -e "$UNIT" ] && left="$left service"
-[ -e "$CFGDIR/ani/trust-state.json" ] && left="$left signature-rule"
 command -v secret-tool >/dev/null 2>&1 && [ -n "$(timeout 15 secret-tool lookup app ani key "$KEYNAME" 2>/dev/null)" ] &&
   left="$left keyring-key"
 if command -v podman >/dev/null 2>&1; then

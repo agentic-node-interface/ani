@@ -207,7 +207,6 @@ TOOLS = ("none", "time", "nodes", "reach", "memory", "registry", "config", "web_
 # only for an address the person typed or one of its own search results (governor.Governor.gate).
 PICKABLE = tuple(t for t in TOOLS if t != "web_fetch")
 SEARCH_URL = os.environ.get("ANI_SEARCH_URL", "http://127.0.0.1:8888")
-BUILDER = os.environ.get("ANI_BUILDER", "Phil")
 
 
 def search_ready(url=None):

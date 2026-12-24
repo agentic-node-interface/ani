@@ -1,0 +1,9 @@
+{
+  "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+  "verificationMaterial": {
+    "certificate": {
+      "rawBytes": "MAAwGgYKKwYBBAGDvzABDwQMDAoxNDkxODA0MDA3MBkGCisGAQQBg78wAREECwwJMzcxNTc2MzYz"
+    }
+  },
+  "note": "STAND-IN for the install checks: not a real certificate, only the two id extensions Fulcio writes"
+}

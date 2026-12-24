@@ -64,12 +64,17 @@ grep -q "^IMAGE=.*KEYNAME=" "$BIN/ani-chat" && grep -q "^GOV_IMAGE=.*GOVDIR=" "$
   grep "^IMAGE=.*KEYNAME=" "$BIN/ani-chat" | head -n 1     # this install's settings, as the chat launcher has them
   grep "^GOV_IMAGE=.*GOVDIR=" "$BIN/ani-chat" | head -n 1
   echo 'export IMAGE FILE VOLUME MEMORY KEYNAME GOV_IMAGE GOVDIR'
-  # No desktop keyring on a server: ANI's memory key stays in Podman's secret store (run_pod.sh's own no-keyring path).
-  echo 'export ANI_SERVER=1 ANI_NO_KEYRING=1 ANI_API_BIND="${ANI_API_BIND:-auto}"'
+  # The memory key stays with the person (Phil 2026-12-24, task 763be999): never on this server's disk. The owner's
+  # own paired device opens memory after each start (run_pod.sh, unlock.py). `ani-server key` says where it is.
+  echo '[ "${1:-}" = key ] && { shift; exec sh "$GOVDIR/server_key.sh" "$@"; }'
+  echo 'export ANI_SERVER=1 ANI_NO_KEYRING=1 ANI_KEY_MODE=person ANI_API_BIND="${ANI_API_BIND:-auto}"'
   [ -n "$CAP" ] && echo "export ANI_MODEL_MEMORY=\"\${ANI_MODEL_MEMORY:-$CAP}\""
   echo 'exec sh "$GOVDIR/run_pod.sh"'
 } > "$BIN/ani-server"
 chmod +x "$BIN/ani-server"
+# The same rule for a chat in a terminal on this server (ani-chat asks for the key instead of keeping it here).
+CONFDIR="${XDG_CONFIG_HOME:-$HOME/.config}/ani"; [ -n "${ANI_TEST_DEST:-}" ] && CONFDIR="$ANI_TEST_DEST/.config/ani"
+mkdir -p "$CONFDIR" && : > "$CONFDIR/key-with-person"
 
 mkdir -p "$UNITDIR"
 cat > "$UNITDIR/ani.service" <<EOF
@@ -135,6 +140,12 @@ cat <<EOF
 To connect a device, run this here and type the 6-digit code into the page:
 
   $BIN/ani-pair
+
+Your memory key stays with you, not on this server. The first device you pair (the owner's) makes it or asks
+for it; keep a copy somewhere safe. After every start of this server that device opens ANI's memory again.
+EOF
+"$BIN/ani-server" key | sed 's/^/  /'
+cat <<EOF
 
 The first answer after a start can take a minute or two; after that, expect about 10 to 15 seconds on a small server.
 See how it is doing:  systemctl --user status ani      Stop it:  systemctl --user stop ani

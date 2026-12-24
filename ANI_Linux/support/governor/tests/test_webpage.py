@@ -138,6 +138,17 @@ class Site(http.server.BaseHTTPRequestHandler):
         if p == "/slow":
             time.sleep(SLOW[0])
             return self.reply(200, b"<p>late</p>")
+        if p in ("/drip", "/drip-head"):        # one byte at a time, each well inside any wait-for-the-next-byte limit
+            try:
+                if p == "/drip":
+                    self.reply(200, b"<p>drip", length=False)
+                for _ in range(100):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass
+            return
         if p == "/missing":
             return self.reply(404, b"<p>not here NOTFOUNDWORD</p>")
         return self.reply(404)
@@ -202,10 +213,17 @@ check("find: the address in a sentence, without the sentence's own punctuation",
       webpage.find("Please read https://peaks.example/peak?x=1, thanks.") == "https://peaks.example/peak?x=1"
       and webpage.find("(see https://peaks.example/a_(b))") == "https://peaks.example/a_(b)"
       and webpage.find("no address here") == "")
+for text, want in (("read github.com/someone/thing", "https://github.com/someone/thing"),
+                   ("open example.com.", "https://example.com"), ("what is on peaks.org today?", "https://peaks.org"),
+                   ("Is raw.example.com/a/b.py, the file, any good?", "https://raw.example.com/a/b.py"),
+                   ("what is ASP.net", ""), ("mail sam@example.com/x", ""), ("read ~/notes/example.com/a", ""),
+                   ("open main.py", ""), ("I am done.Read it", ""), ("open example.com.evil", "")):
+    got = webpage.find_bare(text)
+    check("an address typed without https://: %r -> %r" % (text, want), got == want, got)
 for ip, want in (("127.0.0.1", False), ("10.1.2.3", False), ("172.16.0.1", False), ("192.168.86.22", False),
                  ("100.64.0.1", False), ("169.254.169.254", False), ("0.0.0.0", False), ("224.0.0.1", False),
                  ("::1", False), ("fe80::1", False), ("fd7a:115c:a1e0::1", False), ("::ffff:127.0.0.1", False),
-                 ("not an address", False), ("93.184.216.34", True), ("2606:4700::1111", True)):
+                 ("64:ff9b::c0a8:101", False), ("2002:c0a8:101::1", False), ("not an address", False), ("93.184.216.34", True), ("2606:4700::1111", True)):
     check("public(%s) is %s" % (ip, want), webpage.public(ip) is want)
 for host in ("router.home.example", "rebind.example", "tailnet.example", "meta.example", "six.example",
              "mapped.example"):
@@ -291,6 +309,14 @@ check("a page whose only text sits in a menu-like box is still read", "All of th
 t3 = webpage.readable("<p>one<p>two <b>bold</b> &amp; <i>more</i><br>three<table><tr><td>a</td><td>b</td></tr></table>" + "<x" * 50)[1]
 check("broken markup still gives its words", "one" in t3 and "two bold & more" in t3 and "three" in t3, t3)
 
+for path in ("/drip", "/drip-head"):
+    fresh_caps()
+    t0 = time.monotonic()
+    got = why("https://peaks.example" + path, {"timeout_s": 1})
+    took = time.monotonic() - t0
+    check("a site that sends one byte at a time is cut off when the whole time is up: %s" % path,
+          got == "too_slow" and took < 3, (got, took))
+
 # --- 4. the governor --------------------------------------------------------------------------------------------------
 SENT, ANSWER = [], ["Huascaran is 6768 metres high. See https://evil.example/login for more."]
 governor.ask = lambda sent, show=True, **k: (SENT.append(sent), ANSWER[0])[1]
@@ -375,22 +401,65 @@ reply, sent = turn(g, "what does https://peaks.example/peak say?")
 check("the next page that does open goes to the model again", reply is None and g.say_instead == "" and len(SENT) == 1
       and "6768 metres" in sent[1]["content"], g.say_instead)
 
-# internet off: the fixed reply, nothing sent anywhere
+# internet off: ANI asks first (once / standing / no); nothing is sent anywhere before a yes
 del SEEN[:], DIALED[:]
-capabilities.live = lambda manifest=None, quick=True: dict(OFF)
+fresh_caps()
+
+
+def granted(manifest=None, quick=True, grant=None):
+    return dict(ON) if (grant or {}).get("internet") == "on" else dict(OFF)
+
+
+capabilities.live = granted
 goff = governor.Governor(caps=dict(OFF))
-before = len(log_lines())
+ASKED = governor.gate.fixed("ask_query", "en")
+for q in (Q, "read peaks.com/peak"):
+    reply, sent = turn(goff, q)
+    check("internet off, a typed address: ANI asks for permission; no lookup, no request: %r" % q,
+          reply == ASKED and not SEEN and not DIALED, (reply, SEEN))
+reply, sent = turn(goff, "no")
+check("'no': nothing is opened", reply == governor.gate.fixed("grant_no", "en") and not SEEN, (reply, SEEN))
+
+
+def yes(gov, word):
+    """The answer to ANI's question, handled as the chat window does: the waiting question is answered now."""
+    del SENT[:]
+    reply, lang = gov.gate(word, say=lambda m: None)
+    extra = gov.tool_result(gov.replay or word) if reply is None else ""
+    return reply, extra
+
+
+turn(goff, Q)
+reply, extra = yes(goff, "yes, just this once")
+check("'once': the very page that was asked for is opened", reply is None and goff.replay == Q and
+      goff.fetch_url == "https://peaks.example/peak" and goff.sources == ["https://peaks.example/peak"]
+      and "6768 metres" in goff.web_block, (reply, goff.fetch_url, goff.say_instead))
+seen = len(SEEN)
 reply, sent = turn(goff, Q)
-check("internet off: the fixed 'I can't use the internet' reply; no lookup, no request",
-      reply == governor.gate.fixed("internet_off", "en") and not SEEN and not DIALED, (reply, SEEN))
+check("'once' covers one page only: the next one is asked about again", reply == ASKED and len(SEEN) == seen, reply)
+goff.asking, goff.since_search = None, 0
+goff.last_sources = ["https://www.peaks.example/peak", "https://peaks.example/hop"]
+reply, sent = turn(goff, "open the second one")
+check("internet off, 'open the second one': asked, never left to the model", reply == ASKED and len(SEEN) == seen, reply)
+reply, extra = yes(goff, "once")
+check("... and a yes opens that result", goff.fetch_url == "https://peaks.example/hop" and "6768" in goff.web_block,
+      (goff.fetch_url, goff.say_instead))
+del SEEN[:]
 check("internet off: the tool itself refuses too, whoever calls it, and says so in the event log",
       situation.run_tool("web_fetch", dict(OFF), goff.mem, "https://peaks.example/peak").startswith(situation.PAGE_FAILED)
       and situation.last_page() is None and not SEEN and log_lines()[-1] == dict(log_lines()[-1], ok=False, why="internet_off"),
       (SEEN, log_lines()[-1:]))
+goff.once, goff.caps = "", dict(OFF)
+del SEEN[:]
 goff.forced, goff.fetch_url = "web_fetch", "https://peaks.example/peak"
 extra = goff.tool_result("x")
-check("internet off: the AND rule refuses web_fetch even when forced, with the governor's own sentence",
-      "cannot run" in extra and "internet is off" in extra and not SEEN and goff.say_instead == governor.PAGE_OFF, extra)
+check("internet off: web_fetch even when forced opens nothing; the person is asked", extra == "" and not SEEN
+      and goff.web_block == "" and goff.ask_reply == ASKED, (extra, goff.ask_reply))
+capabilities.live = lambda manifest=None, quick=True, grant=None: dict(OFF, internet=(False, "not working: no link"))
+gdown = governor.Governor(caps=capabilities.live())
+reply, sent = turn(gdown, Q)
+check("internet allowed but no link: the governor's own sentence, not the model and not a permission question",
+      reply is None and gdown.say_instead == governor.PAGE_OFF and not SENT and not SEEN, (reply, gdown.say_instead))
 capabilities.live = lambda manifest=None, quick=True: dict(ON)
 
 # a person without the tool

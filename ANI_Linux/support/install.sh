@@ -21,20 +21,17 @@ IMAGE=$(pin model)     # official llama.cpp CLI image, amd64 + arm64
 HELPER=$(pin helper)   # only used to download + checksum the model into the volume
 GOV_IMAGE="localhost/ani-governor:latest"         # the governor: the signed release pulled by digest, else built here
 # Signed releases (SIGNING-V1.md, task 316a27b4). When latest.txt in this download carries
-# governor=ghcr.io/phillipabell/ani-governor@sha256:<digest> (CI writes it after building and signing), the governor is
-# PULLED by that digest, never built, and Podman itself refuses it unless it carries ANI's signature: the installer
-# first puts ANI's scoped signature rule in place (governor/ani_trust_setup.py, for that one image path only). Every
+# governor=ghcr.io/agentic-node-interface/ani-governor@sha256:<digest> (the release job writes it after building and
+# signing), the governor is PULLED by that digest, never built, and only after governor/ani_verify.sh has checked that
+# both latest.txt (its signature is latest.txt.sigstore.json beside it) and that image digest were signed by ANI's own
+# release job on GitHub (keyless: nobody holds a key; the check is done by a pinned cosign, task 73ad8dae). Every
 # governor file and launch.sh in this download must then match release.txt INSIDE the signed image. Without governor=
-# (a development checkout) the governor is built here from governor/Containerfile, as before.
-SCOPE="ghcr.io/phillipabell/ani-governor"         # the only image path ANI's signature rule covers
+# (a development checkout) the governor is built here from governor/Containerfile, as before. Podman's own settings
+# are never changed.
+SCOPE="ghcr.io/agentic-node-interface/ani-governor"         # the only image ANI's signature is accepted for
 GREF=$(sed -n 's/^governor=//p' "$HERE/latest.txt" 2>/dev/null | tr -d '\r' | head -n 1)
-# ANI's release PUBLIC key (cosign key pair, SIGNING-V1.md decision 1). It is not in the repository yet: Phil creates
-# the key pair where the fleet vault is, escrows the private key there and in the GitHub "release" environment
-# (COSIGN_PRIVATE_KEY, COSIGN_PASSWORD), and commits the public half as ANI_Linux/support/ani-release.pub. Until then
-# no latest.txt carries governor=, and a signed release without this file stops the install (fail closed).
-PUBKEY="$HERE/ani-release.pub"
-CFGDIR="$HOME/.config/containers"                 # the person's own Podman config; only ANI's entry is added (merged)
-PYBASE=$(pin base)     # runs ani_trust_setup.py when the host has no python3
+BUNDLE="$HERE/latest.txt.sigstore.json"           # the release job's signature over latest.txt
+COSIGN=$(pin cosign)   # checks ANI's signature (run by governor/ani_verify.sh), nothing else
 VOLUME="${ANI_TEST_VOLUME:-ani-models}"
 MEMORY="${ANI_TEST_MEMORY:-ani-memory}"          # ANI's memory of your chats, encrypted; mounted at /memory in the chat
 KEYNAME="${ANI_TEST_KEY:-ani-memory-key}"        # the key for that memory, made by ANI at first start; kept in the
@@ -52,17 +49,6 @@ say() { printf '\n%s\n' "$*"; }
 version_of() { sed -n 's/.*"version": *"\([0-9][0-9.]*\)".*/\1/p' "$1" | head -n 1; }
 sha() { if command -v sha256sum >/dev/null 2>&1; then tr -d '\r' < "$1" | sha256sum | cut -d' ' -f1
   else tr -d '\r' < "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
-# ani_trust_setup.py on the host python3, or (none on the host) in the pinned governor base image, config mounted at
-# the same path so the key path written into policy.json is the host's.
-trust() {
-  if command -v python3 >/dev/null 2>&1; then python3 "$HERE/governor/ani_trust_setup.py" "$@" --config-dir "$CFGDIR"
-  else
-    mkdir -p "$CFGDIR"; SYSMNT=""; [ -d /etc/containers ] && SYSMNT="-v /etc/containers:/etc/containers:ro"
-    # shellcheck disable=SC2086
-    podman run --rm -i --network none --security-opt label=disable -v "$CFGDIR:$CFGDIR" -v "$HERE:$HERE:ro" $SYSMNT \
-      --entrypoint python3 "$PYBASE" - "$@" --config-dir "$CFGDIR" < "$HERE/governor/ani_trust_setup.py"
-  fi
-}
 SMALL=0
 for a in "$@"; do [ "$a" = "--small" ] && SMALL=1; done
 
@@ -125,16 +111,42 @@ else
   NAME="Gemma 3n E2B"; SIZE=3026881888; ABOUT="about 3 GB"
 fi
 URL="https://huggingface.co/$REPO/resolve/$REV/$FILE"
+MORE=""   # the other parts of a split model, four words each (see get_model.sh); none for these files
 if [ -n "$GREF" ]; then
   d=${GREF#"$SCOPE"@sha256:}
   { [ "$d" != "$GREF" ] && [ ${#d} = 64 ] && case "$d" in *[!0-9a-f]*) false ;; esac; } ||
     stop "This download names an ANI governor that is not ANI's signed release ($GREF).
-Download ANI again from https://github.com/phillipabell/agentic-node-interface"
-  [ -f "$PUBKEY" ] && grep -q 'BEGIN PUBLIC KEY' "$PUBKEY" ||
-    stop "This download is missing ANI's release key (support/ani-release.pub), so ANI's signature cannot be checked.
-Download ANI again from https://github.com/phillipabell/agentic-node-interface"
+Download ANI again from https://github.com/agentic-node-interface/ani"
+  [ -s "$BUNDLE" ] && [ -f "$HERE/governor/ani_verify.sh" ] && [ -n "$COSIGN" ] ||
+    stop "This download is missing what is needed to check ANI's signature (support/latest.txt.sigstore.json).
+Download ANI again from https://github.com/agentic-node-interface/ani"
 fi
 [ "${ANI_PREFLIGHT_ONLY:-}" = 1 ] && { echo "Checks passed: $OS $ARCH, $MEM_GB GB memory, $NAME."; exit 0; }
+
+# 18 or older (Phil, 2026-12-24): ANI is for adults. Asked once, before anything changes, with a plain yes or no; no
+# ID check. The answer is kept on this computer only (ADULT_FILE), never sent anywhere; the launcher asks again only
+# when that file is missing. With no keyboard to ask on (a script, a CI run) ANI_CONFIRM_ADULT=yes says it instead.
+ADULT_FILE="$DEST/.config/ani/adult-confirmed"
+adult_check() {
+  [ -f "$ADULT_FILE" ] && return 0
+  how=env; ans=${ANI_CONFIRM_ADULT:-}
+  if [ -z "$ans" ]; then
+    how=asked; tty=${ANI_TEST_TTY:-/dev/tty}
+    if ( : < "$tty" ) 2>/dev/null; then  # a subshell: a failed redirection on ":" would end the script
+      printf '\nANI is for adults only.\nAre you 18 or older? Type yes or no, then Enter: ' >> "$tty" 2>/dev/null || true
+      IFS= read -r ans < "$tty" || ans=""
+    fi
+  fi
+  case "$ans" in
+    y|Y|yes|Yes|YES) ;;
+    "") stop "ANI is for adults only, and the question \"Are you 18 or older?\" could not be asked here (no keyboard).
+Run this again in a terminal. In a script, set ANI_CONFIRM_ADULT=yes, which says that you are 18 or older." ;;
+    *) stop "ANI is for adults only (18 or older), so it was not installed." ;;
+  esac
+  mkdir -p "$(dirname "$ADULT_FILE")" &&
+    printf 'confirmed=yes\nwhen=%s\nhow=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$how" > "$ADULT_FILE"
+}
+adult_check
 
 # From here on things change. The screen gets a few plain lines; everything else goes to the log.
 if [ -n "${ANI_TEST_DEST:-}" ]; then LOGDIR="$DEST/state"
@@ -147,8 +159,8 @@ record() { grep -qx "$1" "$CREATED" 2>/dev/null || echo "$1" >> "$CREATED"; }
 { echo; echo "==== ANI install $(date) : $OS $ARCH, $MEM_GB GB memory, $NAME"; } >> "$LOG"
 note() { echo "-- $*" >> "$LOG"; }
 fail() { printf '\n%s\nNothing is broken; you can simply try again.\nThe details are in: %s\n' "$*" "$LOG"; exit 1; }
-[ -n "$IMAGE" ] && [ -n "$HELPER" ] && [ -n "$PYBASE" ] || { note "no image pins in governor/manifest.json"
-  fail "This download of ANI is incomplete. Download ANI again from https://github.com/phillipabell/agentic-node-interface"; }
+[ -n "$IMAGE" ] && [ -n "$HELPER" ] && [ -n "$(pin base)" ] || { note "no image pins in governor/manifest.json"
+  fail "This download of ANI is incomplete. Download ANI again from https://github.com/agentic-node-interface/ani"; }
 trap 'rc=$?; [ "$rc" = 0 ] || [ "$rc" = 1 ] || printf "\nThe install stopped unexpectedly. The details are in: %s\n" "$LOG"' EXIT
 
 say "Installing ANI (Agentic Node Interface). This needs the internet and can take a while."
@@ -185,7 +197,8 @@ fi
 # created; Arch-based distros (Manjaro) do not, and Podman then fails with "no subuid ranges found".
 if [ "$OS" = "Linux" ] && ! grep -q "^$(id -un):" /etc/subuid 2>/dev/null; then
   note "adding a subordinate UID/GID range for $(id -un)"
-  START=$(awk -F: 'BEGIN{m=100000} {e=$2+$3; if (e>m) m=e} END{print m}' /etc/subuid /etc/subgid 2>/dev/null)
+  # cat, not awk, opens the files: a missing /etc/subuid (some Arch installs) must not stop the install under set -e.
+  START=$(cat /etc/subuid /etc/subgid 2>/dev/null | awk -F: 'BEGIN{m=100000} {e=$2+$3; if (e>m) m=e} END{print m}')
   sudo usermod --add-subuids "$START-$((START + 65535))" --add-subgids "$START-$((START + 65535))" "$(id -un)" >> "$LOG" 2>&1
   podman system migrate >> "$LOG" 2>&1
 fi
@@ -222,19 +235,23 @@ podman pull -q "$IMAGE" >> "$LOG" 2>&1 || fail "The chat engine could not be dow
 podman pull -q "$HELPER" >> "$LOG" 2>&1 || fail "A helper for the download could not be fetched. Is the internet working?"
 [ -n "$GOV_FILES" ] || fail "ANI's files could not be put in place."
 if [ -n "$GREF" ]; then
-  # Signed release: ANI's signature rule first, then the pull (Podman refuses an unsigned or wrong-key image), then
-  # every file of this download checked against release.txt inside the signed image, BEFORE anything is installed.
+  # Signed release: ANI's signature on latest.txt and on the governor's digest first (ani_verify.sh, pinned cosign),
+  # then the pull by that digest, then every file of this download checked against release.txt inside the signed
+  # image, BEFORE anything is installed.
   W="$LOGDIR/signed-check"; rm -rf "$W"; mkdir -p "$W"
-  if [ "$OS" = "Linux" ]; then
-    note "ANI's signature rule for $SCOPE into $CFGDIR"
-    trust install --pubkey "$PUBKEY" >> "$LOG" 2>&1 && trust check --pubkey "$PUBKEY" >> "$LOG" 2>&1 \
-      || fail "Podman could not be set up to check ANI's signature."
-  else
-    note "macOS: Podman runs in its VM and does not read the signature rule here; the governor is pinned by digest"
-  fi
+  note "pulling $COSIGN, which checks ANI's signature"
+  podman pull -q "$COSIGN" >> "$LOG" 2>&1 || fail "The signature checker could not be downloaded. Is the internet working?"
+  note "checking ANI's signature on latest.txt and on $GREF"
+  # fresh = the blob check plus the newest time ANI's signatures vouched this latest.txt was current (freeze
+  # protection, SIGNING-V1 item 4); upgrade.sh starts counting from it.
+  FRESH_T=$(sh "$HERE/governor/ani_verify.sh" fresh "$HERE/latest.txt" "$BUNDLE" "$HERE/fresh.txt" \
+      "$HERE/fresh.txt.sigstore.json" 2>> "$LOG") &&
+    sh "$HERE/governor/ani_verify.sh" image "$GREF" >> "$LOG" 2>&1 \
+    || fail "This download does not carry ANI's signature, or it could not be checked. Is the internet working?
+Download ANI again from https://github.com/agentic-node-interface/ani"
   note "pulling the signed governor $GREF"
   podman pull -q "$GREF" >> "$LOG" 2>&1 \
-    || fail "ANI's governor could not be downloaded, or it does not carry ANI's signature. Is the internet working?"
+    || fail "ANI's governor could not be downloaded. Is the internet working?"
   podman run --rm --network none --entrypoint cat "$GREF" /governor/release.txt > "$W/release.txt" 2>> "$LOG" &&
     podman run --rm --network none --entrypoint cat "$GREF" /governor/manifest.json > "$W/manifest.json" 2>> "$LOG" &&
     grep '^file ' "$W/release.txt" | tr -d '\r' > "$W/files" && [ -s "$W/files" ] \
@@ -258,6 +275,7 @@ for f in $GOV_FILES; do mkdir -p "$GOVDIR/$(dirname "$f")" && tr -d '\r' < "$HER
 printf '%s\n' $GOV_FILES > "$GOVDIR/files.txt"   # for the uninstaller
 if [ -n "$GREF" ]; then
   cp "$W/release.txt" "$GOVDIR/release.txt" && echo "$GREF" > "$GOVDIR/governor.ref" && rm -rf "$W" &&
+    echo "$FRESH_T $(date +%s)" > "$GOVDIR/fresh.seen" &&
     podman tag "$GREF" "$GOV_IMAGE" >> "$LOG" 2>&1 || fail "ANI's governor could not be put in place."
 else
   # Development checkout (no signed release named): built fresh on every install, so a new version gets the new governor.
@@ -284,7 +302,7 @@ podman run --rm -v "$VOLUME:/models" -e VER="$AGE_VER" -e SHA_AMD64="$AGE_SHA_AM
 podman volume create "$MEMORY" >/dev/null 2>&1 || true
 OLD=$(old_volume); [ -n "$OLD" ] && OLD="-v $OLD:/old:ro"
 # shellcheck disable=SC2086
-podman run --rm $OLD -v "$VOLUME:/models" -e FILE="$FILE" -e URL="$URL" -e SHA="$SHA" -e SIZE="$SIZE" \
+podman run --rm $OLD -v "$VOLUME:/models" -e FILE="$FILE" -e URL="$URL" -e SHA="$SHA" -e SIZE="$SIZE" -e MORE="$MORE" \
   "$HELPER" sh /models/get_model.sh 2>> "$LOG" \
   || fail "The AI model could not be downloaded. Start ANI again and it carries on from where it stopped."
 
