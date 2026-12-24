@@ -4,7 +4,8 @@
 #
 #   ani-permissions show                    what ANI is allowed to do, which folders it may read, and its box
 #   ani-permissions allow internet          ANI may use the internet (off until the person allows it)
-#   ani-permissions revoke internet         ANI may not use the internet
+#   ani-permissions revoke internet         ANI may not use the internet; also takes back any internet permission
+#                                           the person gave ANI in the chat (once / standing, grants.py)
 #   ani-permissions allow voice             ANI may hear and speak (off until the person allows it)
 #   ani-permissions revoke voice            ANI may not hear or speak
 #   ani-permissions allow files FOLDER      ANI may read FOLDER (read-only); give it once per folder
@@ -22,6 +23,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 CONF=${ANI_PERMISSIONS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions}
 LOG=${ANI_PERMISSIONS_LOG:-$(dirname "$CONF")/permissions.log}
 POD=${POD:-ani}
+MEMORY=${MEMORY:-ani-memory}
 NAMES="internet files voice computer"
 
 log() {
@@ -106,8 +108,26 @@ EOF
   echo "  model: $n, $r, $c, $p, $u"
 }
 
+# Internet permission given in the chat (grants.py) is kept in ANI's memory volume, per person. This tool only
+# reads it (show) and removes it (revoke internet): it is never run and never written from here.
+grants_file() {
+  mp=$(podman volume inspect --format '{{.Mountpoint}}' "$MEMORY" 2>/dev/null)
+  case "$mp" in /*) echo "$mp/internet-grants.json" ;; esac
+}
+chat_standing() {
+  g=$(grants_file); [ -n "$g" ] || return 1
+  podman unshare cat "$g" 2>/dev/null | grep -q '"internet": *"standing"'
+}
+clear_chat_grants() {
+  g=$(grants_file); [ -n "$g" ] || return 0
+  podman unshare rm -f "$g" 2>/dev/null || log "could not remove the internet permission given in the chat ($g)"
+}
+
 show() {
   line
+  if [ "$INTERNET" = off ] && chat_standing; then
+    echo "internet: someone gave ANI standing permission in the chat (take it back: ani-permissions revoke internet)"
+  fi
   echo "voice (hear and speak): $VOICE"
   if [ "$(files)" = on ]; then echo "Folders ANI may read:"; folders | sed 's/^/  /'; fi
   containment
@@ -137,7 +157,7 @@ act=$1; what=${2:-}; arg=${3:-}
 
 case "$act $what" in
   "allow internet") INTERNET=on; FILES=$(files); folders | write ;;
-  "revoke internet") INTERNET=off; FILES=$(files); folders | write ;;
+  "revoke internet") INTERNET=off; FILES=$(files); folders | write; clear_chat_grants ;;
   "allow voice") VOICE=on; FILES=$(files); folders | write ;;
   "revoke voice") VOICE=off; FILES=$(files); folders | write ;;
   "allow files")

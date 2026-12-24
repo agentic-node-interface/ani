@@ -29,6 +29,9 @@ jobs:
       - name: The API is published only on loopback or this computer's own Tailscale address (test_api_bind.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_api_bind.py
+      - name: Internet permission asked in the chat (once / standing / no, applied at once; test_internet_ask.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_internet_ask.py
       - name: Giving your name is saved and confirmed (test_name_saved.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_name_saved.py

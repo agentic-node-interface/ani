@@ -187,7 +187,10 @@ def person_may(uid, tool):
     headless cycle). Live grants are read only when the tool has one; a removed person may use nothing."""
     person = registry.user(uid) if uid else None
     needs_grant = person is not None and ("*" in person.tools or tool in person.tools) and registry.GRANT_OF.get(tool)
-    caps = capabilities.live(_Gov.get().manifest) if needs_grant else {}
+    caps = {}
+    if needs_grant:                     # the person's own grant from the chat counts (grants.py), as in the chat
+        gov = _Gov.get(uid)
+        caps = gov.live() if hasattr(gov, "live") else capabilities.live(gov.manifest)
     return registry.allowed(tool, caps, person, registry.State.TESTED)
 
 
@@ -197,7 +200,7 @@ def refuse(handler, tool, why):
 
 def tools_now():
     gov = _Gov.get()
-    gov.caps = capabilities.live(gov.manifest)
+    gov.caps = gov.live() if hasattr(gov, "live") else capabilities.live(gov.manifest)
     state, nodes = situation.ani_nodes()
     caps, ns = registry.build(gov.caps, gov.mem, state, nodes, situation.NODE)
     return caps, ns
@@ -231,10 +234,16 @@ def ask(text, uid=None):
         return ("To give me a name, type it in ANI's chat window on this computer. For now I am %s."
                 % gov.ani_name()), None
     reply, lang = gov.gate(text, say=lambda _msg: None)
+    # Internet asked in the chat (grants.py): a "yes" answers the waiting query, and a note may come first.
+    text = getattr(gov, "replay", "") or text
+    note = getattr(gov, "notice", "")
     if reply is not None:
         _REQ.keep = reply
         return reply, None
     extra = gov.tool_result(text)
+    if getattr(gov, "ask_reply", ""):           # the model's tool needs the internet: the governor's question
+        _REQ.keep = gov.ask_reply
+        return gov.ask_reply, None
     block, sources = getattr(gov, "web_block", ""), list(getattr(gov, "sources", []))    # this request's, read at once
     sysmsg = gov.system(lang)
     sysmsg = dict(sysmsg, content=sysmsg["content"] + extra)
@@ -242,6 +251,8 @@ def ask(text, uid=None):
     answer = governor.ask(sent, show=False)
     if block:
         answer = governor.without_addresses(answer, sources)
+    if note:
+        answer = note + "\n" + answer
     tool = getattr(gov, "last_tool", (None, ""))
     governor.capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0], tool[1],
                          answer, False, situation.NODE, governor.LAST_PICK["messages"], governor.LAST_PICK["pick"])

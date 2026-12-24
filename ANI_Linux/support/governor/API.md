@@ -43,8 +43,10 @@ when you switch person, and after each turn typed in it) and every start of ANI 
 window, that start is the writer). Until it is moved, a turn asked over the API does not show in `/memory` or
 `ani-memory show`. One person's turns are never moved into, or read for, another person's memory. The API reads the
 memory as it is now: a fact removed with `/forget` in the chat is gone from the API's
-answers at the next question. With the internet turned off (`ani-permissions revoke internet`), web search is
-refused over the API as it is in the chat. Warning signs seen over the API are counted by `ani-events` too.
+answers at the next question. With the internet off, a question that needs it gets ANI's question back, as
+in the chat ("this one query, or standing permission?"); the next message is read as the answer (once / standing /
+no). Only the owner's answer turns it on. Over the API a standing permission cannot be saved (memory is read-only
+here), so it counts for one question and ANI says so; give standing permission in the chat window. Warning signs seen over the API are counted by `ani-events` too.
 
 ## Opening the console
 
