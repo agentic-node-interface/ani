@@ -7,7 +7,7 @@
 #   sh upgrade.sh release          prints release.txt: the "file" lines for this download, baked into the image
 #
 # Signed releases (SIGNING-V1.md, task 316a27b4): when the version file carries
-# governor=ghcr.io/phillipabell/ani-governor@sha256:<digest>, the new governor is PULLED by that digest, never built,
+# governor=ghcr.io/agentic-node-interface/ani-governor@sha256:<digest>, the new governor is PULLED by that digest, never built,
 # and Podman itself refuses it unless it carries ANI's signature (ani_trust_setup.py puts that rule in place). The file
 # list and every file's sha256 are then taken from release.txt INSIDE the signed image, not from the version file, and
 # the image's own manifest.json must name the offered version: a tampered version file can neither change a file nor
@@ -22,12 +22,12 @@
 # on the same ones. (The new run_pod.sh moves a key from Podman's secret store into the keyring at its first start.)
 # Needs, from the launcher: IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR (GOV_IMAGE optional).
 HERE=$(cd "$(dirname "$0")" && pwd)
-URL=${ANI_UPDATE_URL:-https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/latest.txt}
+URL=${ANI_UPDATE_URL:-https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/latest.txt}
 pin() { sed -n 's/^ *"'"$1"'": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$HERE/manifest.json" | head -n 1; }
 HELPER=$(pin helper)   # manifest.json images.helper: the one list, as in run_pod.sh
 GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
 POD=${POD:-ani}
-SCOPE="ghcr.io/phillipabell/ani-governor"   # the only image path ANI's signature rule covers
+SCOPE="ghcr.io/agentic-node-interface/ani-governor"   # the only image path ANI's signature rule covers
 
 version_of() { sed -n 's/.*"version": *"\([0-9][0-9.]*\)".*/\1/p' "$1" | head -n 1; }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
@@ -58,7 +58,7 @@ if [ "${1:-}" = publish ]; then
   echo "# ANI version source. The launcher fetches this file to see whether a newer ANI exists. Regenerate it with:"
   echo "#   sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt"
   echo "version=$(version_of "$HERE/manifest.json")"
-  echo "base=https://raw.githubusercontent.com/phillipabell/agentic-node-interface/main/ANI_Linux/support/"
+  echo "base=https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/"
   echo "image=$(pin model)"                    # manifest.json images.model, the pin install.sh uses too
   # The signed governor, once CI has built, pushed and signed it (ANI_GOVERNOR_REF=<SCOPE>@sha256:...).
   [ -n "${ANI_GOVERNOR_REF:-}" ] && echo "governor=$ANI_GOVERNOR_REF"

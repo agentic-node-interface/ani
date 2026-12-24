@@ -25,7 +25,7 @@ An old computer or a Raspberry Pi 5 at home works the same way (it does not help
 
 Log in to the server (`ssh USER@SERVER`) and paste this:
 
-    curl -fsSL https://github.com/phillipabell/agentic-node-interface/archive/refs/heads/main.tar.gz | tar xz && sh agentic-node-interface-main/ANI_Linux/support/server.sh
+    curl -fsSL https://github.com/agentic-node-interface/ani/archive/refs/heads/main.tar.gz | tar xz && sh ani-main/ANI_Linux/support/server.sh
 
 It installs Podman if needed, downloads the model (about 3 GB), and starts ANI as a service of your user. From then
 on ANI starts by itself whenever the server restarts. It takes 5 to 15 minutes. When it ends it tells you where
@@ -98,7 +98,7 @@ devices and `ani-pair remove NAME` takes one away.
 - **Is it running?** `systemctl --user status ani`. Its messages: `journalctl --user -u ani`.
 - **Stop it:** `systemctl --user stop ani`. **Start it:** `systemctl --user start ani`.
 - **A newer ANI:** paste the install line again. The model is not downloaded twice and ANI's memory is kept.
-- **Remove it:** `sh agentic-node-interface-main/ANI_Linux/Uninstall_ANI.sh`. It removes the service, the model,
+- **Remove it:** `sh ani-main/ANI_Linux/Uninstall_ANI.sh`. It removes the service, the model,
   ANI's memory and its key.
 - **Your key.** A server has no desktop keyring, so the key to ANI's memory is kept by Podman on the server, apart
   from the memory files. Someone who can log in to the server as you could get it. Keep your server login safe.

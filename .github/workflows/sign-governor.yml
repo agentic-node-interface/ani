@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment: release
     env:
-      REPO: ghcr.io/phillipabell/ani-governor
+      REPO: ghcr.io/agentic-node-interface/ani-governor
       PUBKEY: ANI_Linux/support/ani-release.pub
       COSIGN_VERSION: v2.4.1
     steps:

@@ -69,7 +69,7 @@ fi
 GREF=$(cat "$HERE"/governor.ref 2>/dev/null)
 if ! podman image exists "$GOV_IMAGE"; then
   case "$GREF" in
-    ghcr.io/phillipabell/ani-governor@sha256:*) { podman pull -q "$GREF" && podman tag "$GREF" "$GOV_IMAGE"; } >/dev/null || exit 1 ;;
+    ghcr.io/agentic-node-interface/ani-governor@sha256:*) { podman pull -q "$GREF" && podman tag "$GREF" "$GOV_IMAGE"; } >/dev/null || exit 1 ;;
     *) podman build -q -t "$GOV_IMAGE" -f "$HERE/Containerfile" "$HERE" >/dev/null || exit 1 ;;
   esac
 fi

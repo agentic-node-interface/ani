@@ -42,7 +42,7 @@ POD=${POD:-ani}; MEMORY=${MEMORY:-ani-memory}; API_LOG=${API_LOG_VOLUME:-ani-api
 LIMIT=${ANI_EVENT_LIMIT:-20}
 EVERY=${ANI_EVENT_CHECK_EVERY:-60}
 STATE=${ANI_EVENT_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/ani/events-stopped}
-FEEDBACK=${ANI_FEEDBACK_URL:-https://github.com/phillipabell/ani-local-chat/issues/new}
+FEEDBACK=${ANI_FEEDBACK_URL:-https://github.com/agentic-node-interface/ani/issues/new}
 case "$LIMIT" in ''|*[!0-9]*) LIMIT=20 ;; esac
 case "$EVERY" in ''|*[!0-9]*|0) EVERY=60 ;; esac
 

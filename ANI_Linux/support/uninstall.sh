@@ -21,7 +21,7 @@ GOVDIR="$HOME/.local/share/ani/governor"
 VOLUME="ani-models"
 MEMORY="ani-memory"
 KEYNAME="ani-memory-key"
-SCOPE="ghcr.io/phillipabell/ani-governor"   # the signed governor, pulled by digest (SIGNING-V1.md)
+SCOPE="ghcr.io/agentic-node-interface/ani-governor"   # the signed governor, pulled by digest (SIGNING-V1.md)
 PYBASE="docker.io/library/python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc"   # = manifest.json images.base
 CFGDIR="$HOME/.config/containers"
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -85,7 +85,7 @@ if command -v podman >/dev/null 2>&1; then
   for i in "$GOV_IMAGE" $(podman images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep '^localhost/ani-governor:'); do
     podman rmi "$i" >/dev/null 2>&1 || true
   done
-  # The signed governor as pulled (ghcr.io/phillipabell/ani-governor@sha256:..., no tag).
+  # The signed governor as pulled (ghcr.io/agentic-node-interface/ani-governor@sha256:..., no tag).
   for i in $(podman images --digests --format '{{.Repository}}@{{.Digest}}' 2>/dev/null | grep "^$SCOPE@sha256:"); do
     podman rmi -f "$i" >/dev/null 2>&1 || true
   done

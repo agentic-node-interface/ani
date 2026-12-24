@@ -27,7 +27,7 @@ import tempfile
 
 __version__ = "0.2.0"
 
-DEFAULT_SCOPE = "ghcr.io/phillipabell/ani-governor"
+DEFAULT_SCOPE = "ghcr.io/agentic-node-interface/ani-governor"
 DEFAULT_POLICY = {"default": [{"type": "insecureAcceptAnything"}]}
 STATE_NAME = "trust-state.json"
 

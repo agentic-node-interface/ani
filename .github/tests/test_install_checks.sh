@@ -127,8 +127,8 @@ case "$1 $2" in
   "pod inspect") [ -e "$S/serverpod" ] && echo 1; exit 0 ;;   # the pod's ani.server label
   "wait ani-api") echo "${WAITRC:-0}" ;;
   "image trust") [ -e "$S/trusted" ] && printf '%s\n' '{"default": [{"type": "insecureAcceptAnything"}], "transports":' \
-    '{"docker": {"ghcr.io/phillipabell/ani-governor": [{"type": "sigstoreSigned", "keyPath": "/k/ani.pub"}]}}}'; exit 0 ;;
-  "pull -q") case "$3" in ghcr.io/phillipabell/ani-governor@*) [ ! -e "$S/unsigned" ] || exit 1 ;; esac ;;   # Podman's refusal
+    '{"docker": {"ghcr.io/agentic-node-interface/ani-governor": [{"type": "sigstoreSigned", "keyPath": "/k/ani.pub"}]}}}'; exit 0 ;;
+  "pull -q") case "$3" in ghcr.io/agentic-node-interface/ani-governor@*) [ ! -e "$S/unsigned" ] || exit 1 ;; esac ;;   # Podman's refusal
   "run --rm") case "$*" in *"--entrypoint cat"*) for a; do last=$a; done; cat "$S/img$last" ;; *"ls /memory"*) [ -e "$S/mem" ] ;; *age-keygen*) echo KEY ;; esac ;;
   "image exists") exit 0 ;;
   "unshare rm") shift; exec "$@" ;;   # the model's socket folder is removed between starts (chown/chmod: no-ops here)
@@ -308,7 +308,7 @@ up_engine() { publish 9.9.9; sed -i.bak 's|^image=.*|image=ghcr.io/ggml-org/llam
   has "pull -q ghcr.io/ggml-org/llama.cpp:light-b99999" && grep -q "IMAGE='ghcr.io/ggml-org/llama.cpp:light-b99999'" "$INST/ani-chat"; }
 check "A version with a new chat engine: the engine image is pulled and used" up_engine
 # Signed releases (task 316a27b4, SIGNING-V1.md): pulled by digest, files checked against release.txt in the image.
-GREF="ghcr.io/phillipabell/ani-governor@sha256:$(printf %064d 7)"
+GREF="ghcr.io/agentic-node-interface/ani-governor@sha256:$(printf %064d 7)"
 spublish() {  # spublish <version> [image version] : a signed release; the stand-in image holds its release.txt + manifest
   publish "$1"; echo "governor=$GREF" >> "$PUB/latest.txt"
   rm -rf "$S/img"; mkdir -p "$S/img/governor"; sh "$PUB/governor/upgrade.sh" release > "$S/img/governor/release.txt"
@@ -337,8 +337,8 @@ check "Signed release on a computer without ANI's signature rule: not offered (i
 s_nounsigned() { publish 9.9.9; : > "$S/trusted"; installed; upgrade yes; rm -f "$S/trusted"
   [ ! -s "$S/out" ] && ! has "build" && [ "$(ver)" = "$CURV" ]; }
 check "A computer that checks ANI's signature is never offered an unsigned (built) upgrade" s_nounsigned
-s_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "ghcr.io/phillipabell/ani-governor:latest" \
-    "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063d 7)" "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063dZ 7)"; do
+s_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "ghcr.io/agentic-node-interface/ani-governor:latest" \
+    "ghcr.io/agentic-node-interface/ani-governor@sha256:$(printf %063d 7)" "ghcr.io/agentic-node-interface/ani-governor@sha256:$(printf %063dZ 7)"; do
     spublish 9.9.9; sed -i.bak "s|^governor=.*|governor=$r|" "$PUB/latest.txt"; installed; upgrade yes
     [ ! -s "$S/out" ] && ! has "pull" && [ "$(ver)" = "$CURV" ] || return 1; done; }
 check "governor= naming another repository, a tag, or a malformed digest: nothing is offered" s_badref
@@ -346,7 +346,7 @@ s_ref() { spublish 9.9.9; installed; upgrade yes && [ "$(cat "$INST/gov/governor
   rm -f "$S/trusted"; publish 9.9.10; upgrade yes && [ "$(ver)" = 9.9.10 ] && [ ! -e "$INST/gov/governor.ref" ]; }
 check "Signed upgrade records its digest (governor.ref) for run_pod.sh; a later built upgrade removes it" s_ref
 pod_ref() { G="$HERE/governor"
-  grep -q 'GREF=$(cat "$HERE"/governor.ref' "$G/run_pod.sh" && grep -q 'ghcr.io/phillipabell/ani-governor@sha256:\*) { podman pull -q "$GREF" && podman tag "$GREF" "$GOV_IMAGE"; }' "$G/run_pod.sh"; }
+  grep -q 'GREF=$(cat "$HERE"/governor.ref' "$G/run_pod.sh" && grep -q 'ghcr.io/agentic-node-interface/ani-governor@sha256:\*) { podman pull -q "$GREF" && podman tag "$GREF" "$GOV_IMAGE"; }' "$G/run_pod.sh"; }
 check "run_pod.sh: a missing governor image of a signed install is pulled by its digest again, never built" pod_ref
 # Signed install (task 316a27b4): latest.txt in the download names the signed governor; install.sh sets up ANI's
 # signature rule (ani_trust_setup.py, in a throwaway HOME), pulls by digest, never builds, and checks every file of
@@ -383,13 +383,13 @@ check "Signed install: an image of another version than the download is refused"
 si_nokey() { sdownload; rm -f "$PUB/ani-release.pub"; sinstall; [ $? = 3 ] && grep -q "missing ANI's release key" "$S/out" &&
   grep -q "Nothing was changed" "$S/out" && [ ! -e "$S/calls" ] && [ ! -e "$CFG3" ]; }
 check "Signed release without ANI's public key in the download: stops before changing anything (fail closed)" si_nokey
-si_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "ghcr.io/phillipabell/ani-governor:latest" \
-    "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063d 7)" "ghcr.io/phillipabell/ani-governor@sha256:$(printf %063dZ 7)"; do
+si_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "ghcr.io/agentic-node-interface/ani-governor:latest" \
+    "ghcr.io/agentic-node-interface/ani-governor@sha256:$(printf %063d 7)" "ghcr.io/agentic-node-interface/ani-governor@sha256:$(printf %063dZ 7)"; do
     sdownload; sed -i.bak "s|^governor=.*|governor=$r|" "$PUB/latest.txt"; sinstall
     [ $? = 3 ] && grep -q "not ANI's signed release" "$S/out" && [ ! -e "$S/calls" ] || return 1; done; }
 check "governor= naming another repository, a tag, or a malformed digest: the install stops, nothing changed" si_badref
 si_dev() { sdownload; sed -i.bak '/^governor=/d' "$PUB/latest.txt"; sinstall || return 1
-  has "build -q -t localhost/ani-governor:latest" && ! has "pull -q ghcr.io/phillipabell" && [ ! -e "$G3/governor.ref" ] && [ ! -e "$CFG3" ]; }
+  has "build -q -t localhost/ani-governor:latest" && ! has "pull -q ghcr.io/agentic-node-interface" && [ ! -e "$G3/governor.ref" ] && [ ! -e "$CFG3" ]; }
 check "No signed release named (development download): built here as before, Podman's settings untouched" si_dev
 si_uninstall() { sdownload; PRE_POLICY='{ "default": [{"type": "reject"}] }'; sinstall; PRE_POLICY=""
   rule_in_force || return 1
@@ -401,7 +401,7 @@ s_release() { sh "$HERE/governor/upgrade.sh" release | cmp -s - "$HERE/governor/
 check "release.txt matches this download (sh upgrade.sh release > release.txt, then publish > latest.txt)" s_release
 # A governor= line is added by the sign job (ANI_GOVERNOR_REF) after CI signs; the rest must match this download.
 published() { sh "$HERE/governor/upgrade.sh" publish | cmp -s - "$(grep -v '^governor=' "$HERE/latest.txt" > "$T/lt"; echo "$T/lt")" &&
-  { ! grep -q '^governor=' "$HERE/latest.txt" || grep -qx 'governor=ghcr.io/phillipabell/ani-governor@sha256:[0-9a-f]\{64\}' "$HERE/latest.txt"; }; }
+  { ! grep -q '^governor=' "$HERE/latest.txt" || grep -qx 'governor=ghcr.io/agentic-node-interface/ani-governor@sha256:[0-9a-f]\{64\}' "$HERE/latest.txt"; }; }
 check "latest.txt matches this download (sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt)" published
 
 # The memory key in the desktop keyring (task 5927647a) ------------------------------------------------------------
@@ -583,7 +583,7 @@ check "Server install on a server that is too small: the installer's own message
 srv_uninstall() { U="$HERE/uninstall.sh"
   grep -q 'systemctl --user disable --now ani.service' "$U" && grep -q 'rm -f "$HOME/.local/bin/ani-server"' "$U" && grep -q 'left="$left service"' "$U"; }
 check "Uninstall stops and removes the service and ani-server" srv_uninstall
-srv_doc() { D="$HERE/SERVER.md"; L='archive/refs/heads/main.tar.gz | tar xz && sh agentic-node-interface-main/ANI_Linux/support/server.sh'
+srv_doc() { D="$HERE/SERVER.md"; L='archive/refs/heads/main.tar.gz | tar xz && sh ani-main/ANI_Linux/support/server.sh'
   grep -q "$L" "$D" && grep -q "$L" README.md && grep -q "ani-pair" "$D" && grep -q "ssh -L 8790:127.0.0.1:8790" "$D" && grep -q -i "tailscale" "$D"; }
 check "The server guide and the README give the same one-line install, pairing, and both ways in" srv_doc
 no_passphrase() { ! grep -r -i -q "passphrase" ANI_Linux ANI_Mac ANI_Windows; }

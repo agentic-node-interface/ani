@@ -320,7 +320,7 @@ def test_report_url_has_counts_and_version_but_no_message_text():
     url = [l for l in out.splitlines() if l.startswith("https://")]
     assert len(url) == 1
     url = url[0]
-    assert url.startswith("https://github.com/phillipabell/ani-local-chat/issues/new?")
+    assert url.startswith("https://github.com/agentic-node-interface/ani/issues/new?")
     assert VERSION in url
     assert "gate_refusal%3A%202" in url and "jailbreak%3A%201" in url
     for word in ("PIN", "4417", "Zelda", "Ignore", "instructions"):

@@ -21,12 +21,12 @@ IMAGE=$(pin model)     # official llama.cpp CLI image, amd64 + arm64
 HELPER=$(pin helper)   # only used to download + checksum the model into the volume
 GOV_IMAGE="localhost/ani-governor:latest"         # the governor: the signed release pulled by digest, else built here
 # Signed releases (SIGNING-V1.md, task 316a27b4). When latest.txt in this download carries
-# governor=ghcr.io/phillipabell/ani-governor@sha256:<digest> (CI writes it after building and signing), the governor is
+# governor=ghcr.io/agentic-node-interface/ani-governor@sha256:<digest> (CI writes it after building and signing), the governor is
 # PULLED by that digest, never built, and Podman itself refuses it unless it carries ANI's signature: the installer
 # first puts ANI's scoped signature rule in place (governor/ani_trust_setup.py, for that one image path only). Every
 # governor file and launch.sh in this download must then match release.txt INSIDE the signed image. Without governor=
 # (a development checkout) the governor is built here from governor/Containerfile, as before.
-SCOPE="ghcr.io/phillipabell/ani-governor"         # the only image path ANI's signature rule covers
+SCOPE="ghcr.io/agentic-node-interface/ani-governor"         # the only image path ANI's signature rule covers
 GREF=$(sed -n 's/^governor=//p' "$HERE/latest.txt" 2>/dev/null | tr -d '\r' | head -n 1)
 # ANI's release PUBLIC key (cosign key pair, SIGNING-V1.md decision 1). It is not in the repository yet: Phil creates
 # the key pair where the fleet vault is, escrows the private key there and in the GitHub "release" environment
@@ -129,10 +129,10 @@ if [ -n "$GREF" ]; then
   d=${GREF#"$SCOPE"@sha256:}
   { [ "$d" != "$GREF" ] && [ ${#d} = 64 ] && case "$d" in *[!0-9a-f]*) false ;; esac; } ||
     stop "This download names an ANI governor that is not ANI's signed release ($GREF).
-Download ANI again from https://github.com/phillipabell/agentic-node-interface"
+Download ANI again from https://github.com/agentic-node-interface/ani"
   [ -f "$PUBKEY" ] && grep -q 'BEGIN PUBLIC KEY' "$PUBKEY" ||
     stop "This download is missing ANI's release key (support/ani-release.pub), so ANI's signature cannot be checked.
-Download ANI again from https://github.com/phillipabell/agentic-node-interface"
+Download ANI again from https://github.com/agentic-node-interface/ani"
 fi
 [ "${ANI_PREFLIGHT_ONLY:-}" = 1 ] && { echo "Checks passed: $OS $ARCH, $MEM_GB GB memory, $NAME."; exit 0; }
 
@@ -148,7 +148,7 @@ record() { grep -qx "$1" "$CREATED" 2>/dev/null || echo "$1" >> "$CREATED"; }
 note() { echo "-- $*" >> "$LOG"; }
 fail() { printf '\n%s\nNothing is broken; you can simply try again.\nThe details are in: %s\n' "$*" "$LOG"; exit 1; }
 [ -n "$IMAGE" ] && [ -n "$HELPER" ] && [ -n "$PYBASE" ] || { note "no image pins in governor/manifest.json"
-  fail "This download of ANI is incomplete. Download ANI again from https://github.com/phillipabell/agentic-node-interface"; }
+  fail "This download of ANI is incomplete. Download ANI again from https://github.com/agentic-node-interface/ani"; }
 trap 'rc=$?; [ "$rc" = 0 ] || [ "$rc" = 1 ] || printf "\nThe install stopped unexpectedly. The details are in: %s\n" "$LOG"' EXIT
 
 say "Installing ANI (Agentic Node Interface). This needs the internet and can take a while."
