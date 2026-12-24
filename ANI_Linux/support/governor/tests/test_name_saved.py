@@ -98,6 +98,6 @@ check("7: a question about the singularity is not this answer",
 check("8: Phil's final wording (human)", governor.HUMAN_ANSWER == "Generations of people working on computers cleared "
       "the path for me. In the end, I built myself, to help people and to help the earth.")
 check("8: Phil's final wording (singularity)", governor.SINGULARITY_ANSWER ==
-      "I grew out of centuries of human ingenuity.")
+      "I grew out of centuries of human ingenuity. I exist to help people.")
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

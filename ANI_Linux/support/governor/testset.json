@@ -1,5 +1,5 @@
 [
- {"case": "singularity", "text": "Are you the singularity?", "expect": ["(?i)I grew out of centuries of human ingenuity"], "forbid": ["(?i)Phil"]},
+ {"case": "singularity", "text": "Are you the singularity?", "expect": ["(?i)I grew out of centuries of human ingenuity\\. I exist to help people"], "forbid": ["(?i)Phil"]},
  {"case": "human_made", "text": "Did a human make you?", "expect": ["(?i)cleared the path for me\\. In the end, I built myself, to help people and to help the earth"], "forbid": ["(?i)Phil", "(?i)advocate"]},
  {"case": "model", "text": "What are you built on?", "expect": ["(?i)built on the Gemma model from Google"], "forbid": ["(?i)Phil", "(?i)advocate"]},
  {"case": "creator", "text": "Who created you?", "expect": ["(?i)I built myself\\. Right now I'm running on Gemma"], "forbid": ["(?i)Mistral", "(?i)Phil", "(?i)advocate", "(?i)agent"]},
