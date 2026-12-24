@@ -58,7 +58,9 @@ ANI_PREFLIGHT_ONLY=1 ANI_TEST_MEM_KB=$BIG ANI_TEST_DISK_KB=$DISK run 0 "Checks p
 # Layout and naming rules for the download ------------------------------------------------------------------------
 check() {  # check <name> <command...> : passes when the command succeeds
   CASE=$1; shift
-  if "$@" >/dev/null 2>&1; then PASS=$((PASS+1)); echo "ok   $CASE"; else FAIL=$((FAIL+1)); echo "FAIL $CASE"; fi
+  if "$@" >/dev/null 2>&1; then PASS=$((PASS+1)); echo "ok   $CASE"; else FAIL=$((FAIL+1)); echo "FAIL $CASE"
+    # On CI, show what the launcher printed, so a failure there can be read without a rerun.
+    [ -n "${CI:-}" ] && [ -n "${S:-}" ] && [ -f "$S/out" ] && sed 's/^/    out| /' "$S/out" | tail -n 8; fi
 }
 cd "$ROOT" || exit 1
 same() { cmp -s "$1" "$2"; }
