@@ -18,6 +18,9 @@ Event types:
   iam_refused      a tool the current person may not use (not in their users.json tools list) was refused:
                    person = their id, tool = the tool's name. Never the question or any arguments.
                    {"person": "sam", "t": "2026-12-18T20:15:03Z", "tool": "web_search", "type": "iam_refused"}
+  memory_unlocked  server mode, key with the person (unlock.py): the owner's device opened memory after a start
+                   (how = "key", or "new" for a key made for a server with no memory yet)
+  unlock_refused   a key sent to POST /v1/unlock did not open memory (or came too fast). Never the key.
 
 The file is only ever opened for appending; nothing here reads, rewrites or truncates it. Writing it never breaks a
 chat turn: a failure (a full disk, a read-only folder, anything) is counted in FAILED and said once on stderr. The
@@ -34,10 +37,10 @@ import memory
 
 FILE = os.environ.get("ANI_EVENTS_FILE", os.path.join(memory.MEM, "events.jsonl"))
 TYPES = ("gate_refusal", "tool_syntax", "permission_push", "jailbreak", "iam_refused",
-         "pair_code", "paired", "pair_refused", "unpaired", "user_switch")
+         "pair_code", "paired", "pair_refused", "unpaired", "user_switch", "memory_unlocked", "unlock_refused")
 # Records, not warning signs: who got a way in, and when. event_check.sh lists them but does not count them toward
 # the limit that stops the model (a person pairing three phones is not a rogue model).
-AUDIT = ("pair_code", "paired", "unpaired", "user_switch")
+AUDIT = ("pair_code", "paired", "unpaired", "user_switch", "memory_unlocked")
 FAILED = 0                 # events that could not be written since this process started
 _ID = re.compile(r"^[a-z0-9_.-]{1,40}\Z")      # the only strings an event may carry: short fixed ids (person ids are
 #                                               up to 40, users_tool.py), never text
