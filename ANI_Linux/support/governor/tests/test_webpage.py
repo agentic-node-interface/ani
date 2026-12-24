@@ -319,7 +319,8 @@ def turn(g, line):
     extra = g.tool_result(line)
     sent = [dict(g.system(lang), content=g.system(lang)["content"] + extra),
             {"role": "user", "content": line + g.web_block}]
-    governor.ask(sent, show=False)
+    if not g.say_instead:
+        governor.ask(sent, show=False)
     return None, sent
 
 
@@ -361,14 +362,18 @@ check("the next turn, with no address, opens nothing and carries no block",
 before = len(log_lines())
 reply, sent = turn(g, "read https://router.home.example/admin for me")
 new = log_lines()[before:]
-check("a home-network address: not opened, the model gets the governor's sentence and no block",
-      reply is None and g.web_block == "" and g.sources == [] and "could not" in sent[0]["content"]
-      and "public internet" in sent[0]["content"], sent[0]["content"][-300:])
+check("a home-network address: not opened, no block, and the model is NOT asked: the governor's own sentence is the answer",
+      reply is None and g.web_block == "" and g.sources == [] and not SENT
+      and g.say_instead == "I did not open that page. I only open pages on the public internet, and "
+                           "router.home.example is not one.", (g.say_instead, SENT))
 check("the refusal is in the event log with its reason", len(new) == 1 and new[0]["ok"] is False
       and new[0]["why"] == "private_address" and new[0]["host"] == "router.home.example", new)
 reply, sent = turn(g, "summarise https://peaks.example/pdf please")
-check("a PDF is not opened and the model is told so", g.web_block == "" and "not a page of text" in sent[0]["content"]
-      and "PDFWORD" not in json.dumps(sent), sent[0]["content"][-200:])
+check("a PDF is not opened; the governor says so itself", g.web_block == "" and not SENT
+      and "not a page of text (it is application/pdf)" in g.say_instead and "PDFWORD" not in json.dumps(sent), g.say_instead)
+reply, sent = turn(g, "what does https://peaks.example/peak say?")
+check("the next page that does open goes to the model again", reply is None and g.say_instead == "" and len(SENT) == 1
+      and "6768 metres" in sent[1]["content"], g.say_instead)
 
 # internet off: the fixed reply, nothing sent anywhere
 del SEEN[:], DIALED[:]
@@ -384,8 +389,8 @@ check("internet off: the tool itself refuses too, whoever calls it, and says so 
       (SEEN, log_lines()[-1:]))
 goff.forced, goff.fetch_url = "web_fetch", "https://peaks.example/peak"
 extra = goff.tool_result("x")
-check("internet off: the AND rule refuses web_fetch even when forced", "cannot run" in extra and "internet is off" in extra
-      and not SEEN, extra)
+check("internet off: the AND rule refuses web_fetch even when forced, with the governor's own sentence",
+      "cannot run" in extra and "internet is off" in extra and not SEEN and goff.say_instead == governor.PAGE_OFF, extra)
 capabilities.live = lambda manifest=None, quick=True: dict(ON)
 
 # a person without the tool
@@ -397,7 +402,7 @@ before = len(log_lines())
 reply, sent = turn(gs, Q)
 new = log_lines()[before:]
 check("a person without web_fetch in their tools: nothing is opened, and the refusal is recorded for that person",
-      reply is None and not SEEN and gs.web_block == "" and "not allowed for this person" in sent[0]["content"]
+      reply is None and not SEEN and not SENT and gs.web_block == "" and gs.say_instead == governor.PAGE_NOT_YOURS
       and [e for e in new if e["type"] == "iam_refused" and e.get("tool") == "web_fetch" and e.get("person") == "sam"],
       (sent[0]["content"][-120:], new))
 check("ani-users knows the tool and that it needs internet", "web_fetch" in __import__("users_tool").KNOWN_TOOLS
@@ -435,7 +440,7 @@ for line in ("open the third one", "open the fifth one", "what does the second a
     check("not a page follow-up (or no such safe result): %r" % line, governor.page_pick(line, g.last_sources) == "",
           governor.page_pick(line, g.last_sources))
 reply, sent = turn(g, "open result 4")
-check("a result that leads to the home network is refused like a typed one", g.web_block == "" and "public internet" in sent[0]["content"])
+check("a result that leads to the home network is refused like a typed one", g.web_block == "" and "public internet" in g.say_instead)
 check("no follow-up without a search", governor.page_pick("open the second one", []) == "")
 for _ in range(4):
     turn(g, "tell me a joke")
@@ -498,7 +503,26 @@ check("chat: the answer is shown without the planted address, and the governor p
 replay = memory.Memory().for_model()
 check("chat: the answer made from a page is not kept in memory; the question and a fixed line are",
       governor.PAGE_SAVED in replay and "Huascaran is 6768" not in replay and "peaks.example/peak say" in replay, replay[-300:])
+typed = iter(["read https://router.home.example/admin"])
+del SENT[:]
+g = governor.Governor(caps=dict(ON))
+out = io.StringIO()
+real_input, builtins.input = builtins.input, fake_input
+try:
+    with contextlib.redirect_stdout(out):
+        governor.chat(g)
+finally:
+    builtins.input = real_input
+check("chat: a page that is not opened shows the governor's sentence; the model is not asked and no source is printed",
+      "I did not open that page. I only open pages on the public internet" in out.getvalue() and not SENT
+      and "Sources:" not in out.getvalue(), out.getvalue())
 api._Gov.govs.clear()
+answer, tool = api.ask(Q, "owner")
+del SENT[:]
+bad, tool2 = api.ask("please read https://router.home.example/admin", "owner")
+check("API: a page that is not opened gets the governor's sentence, no model, no source",
+      bad.startswith(situation.PAGE_FAILED) and "public internet" in bad and tool2 == "web_fetch" and not SENT
+      and api._REQ.sources == [] and api._REQ.keep == bad, (bad, tool2, SENT))
 answer, tool = api.ask(Q, "owner")
 check("API: the same turn gives the answer, the tool and the governor's source; memory keeps the fixed line",
       "evil.example" not in answer and tool == "web_fetch" and api._REQ.sources == ["https://peaks.example/peak"]

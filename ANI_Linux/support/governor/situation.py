@@ -249,7 +249,7 @@ def web_search(query, url=None):
                                           x.get("url", "")) for i, x in enumerate(results))
 
 
-PAGE_FAILED = "I could not open that page."
+PAGE_FAILED = "I did not open that page."
 
 
 def last_page():

@@ -228,6 +228,9 @@ def ask(text, uid=None):
     sysmsg = gov.system(lang)
     sysmsg = dict(sysmsg, content=sysmsg["content"] + extra)
     sent = [sysmsg, {"role": "user", "content": text + block}]      # web results: a marked block, never the system message
+    if getattr(gov, "say_instead", ""):         # a page that was not opened: the governor's own sentence, no model
+        _REQ.keep = gov.say_instead
+        return gov.say_instead, getattr(gov, "forced", None)
     answer = governor.ask(sent, show=False)
     if block:
         answer = governor.without_addresses(answer, sources)
