@@ -5,7 +5,7 @@ $ErrorActionPreference = "Continue"
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $installer = Join-Path $root "ANI_Windows/support/install.ps1"
 $pass = 0; $fail = 0
-$vars = "ANI_TEST_OS","ANI_TEST_ARCH","ANI_TEST_EDITION","ANI_TEST_MEM_GB","ANI_TEST_DISK_GB","ANI_PREFLIGHT_ONLY"
+$vars = "ANI_TEST_OS","ANI_TEST_ARCH","ANI_TEST_EDITION","ANI_TEST_MEM_GB","ANI_TEST_DISK_GB","ANI_PREFLIGHT_ONLY","ANI_CONFIRM_ADULT"
 
 function Run-Case($name, $envs, $expRc, $expText, $extra = @()) {
   foreach ($v in $vars) { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
@@ -30,6 +30,12 @@ $e = $win.Clone(); $e.ANI_TEST_EDITION = "Microsoft Windows 11 Home"; Run-Case "
 $e = $win.Clone(); $e.ANI_TEST_MEM_GB = "4";    Run-Case "PC with 4 GB"              $e 3 "at least 8 GB"
 $e = $win.Clone(); $e.ANI_TEST_DISK_GB = "3";   Run-Case "Too little disk"           $e 3 "Free some space"
 $e = $win.Clone(); $e.ANI_PREFLIGHT_ONLY = "1"; Run-Case "Windows 11 Pro 16 GB passes" $e 0 "Checks passed"
+# 18 or older (2026-12-24, task e4e794b8): "no" stops before anything changes and records nothing. A throwaway
+# LOCALAPPDATA, so the answer file of whoever runs the tests is never touched.
+$keepLad = $env:LOCALAPPDATA; $env:LOCALAPPDATA = Join-Path ([IO.Path]::GetTempPath()) ("ani-adult-" + [guid]::NewGuid())
+$e = $win.Clone(); $e.ANI_CONFIRM_ADULT = "no"; Run-Case "18+: no stops the install, nothing changed" $e 3 "adults only (18 or older)"
+if (Test-Path (Join-Path $env:LOCALAPPDATA "ANI/adult-confirmed")) { $fail++; "FAIL 18+: no was recorded" } else { $pass++; "ok   18+: no is not recorded" }
+Remove-Item -Recurse -Force $env:LOCALAPPDATA -ErrorAction SilentlyContinue; $env:LOCALAPPDATA = $keepLad
 foreach ($v in $vars) { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
 # The PowerShell scripts must at least parse.
 foreach ($f in "install.ps1", "uninstall.ps1", "launch.ps1") {
@@ -39,6 +45,8 @@ foreach ($f in "install.ps1", "uninstall.ps1", "launch.ps1") {
 }
 
 # ANI's memory: the launcher and the key. Stand-ins for podman and cmd record what the launcher asks for.
+# The 18+ question (2026-12-24) is answered yes for the launcher cases below.
+$env:ANI_CONFIRM_ADULT = "yes"
 $launcher = Join-Path $root "ANI_Windows/support/launch.ps1"
 function global:podman {
   $a = $args -join " "; $global:calls += "podman $a"

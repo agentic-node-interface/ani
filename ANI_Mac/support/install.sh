@@ -88,6 +88,31 @@ fi
 URL="https://huggingface.co/$REPO/resolve/$REV/$FILE"
 [ "${ANI_PREFLIGHT_ONLY:-}" = 1 ] && { echo "Checks passed: $OS $ARCH, $MEM_GB GB memory, $NAME."; exit 0; }
 
+# 18 or older (Phil, 2026-12-24): ANI is for adults. Asked once, before anything changes, with a plain yes or no; no
+# ID check. The answer is kept on this computer only (ADULT_FILE), never sent anywhere; the launcher asks again only
+# when that file is missing. With no keyboard to ask on (a script, a CI run) ANI_CONFIRM_ADULT=yes says it instead.
+ADULT_FILE="$DEST/.config/ani/adult-confirmed"
+adult_check() {
+  [ -f "$ADULT_FILE" ] && return 0
+  how=env; ans=${ANI_CONFIRM_ADULT:-}
+  if [ -z "$ans" ]; then
+    how=asked; tty=${ANI_TEST_TTY:-/dev/tty}
+    if ( : < "$tty" ) 2>/dev/null; then  # a subshell: a failed redirection on ":" would end the script
+      printf '\nANI is for adults only.\nAre you 18 or older? Type yes or no, then Enter: ' >> "$tty" 2>/dev/null || true
+      IFS= read -r ans < "$tty" || ans=""
+    fi
+  fi
+  case "$ans" in
+    y|Y|yes|Yes|YES) ;;
+    "") stop "ANI is for adults only, and the question \"Are you 18 or older?\" could not be asked here (no keyboard).
+Run this again in a terminal. In a script, set ANI_CONFIRM_ADULT=yes, which says that you are 18 or older." ;;
+    *) stop "ANI is for adults only (18 or older), so it was not installed." ;;
+  esac
+  mkdir -p "$(dirname "$ADULT_FILE")" &&
+    printf 'confirmed=yes\nwhen=%s\nhow=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$how" > "$ADULT_FILE"
+}
+adult_check
+
 # From here on things change. The screen gets a few plain lines; everything else goes to the log.
 if [ -n "${ANI_TEST_DEST:-}" ]; then LOGDIR="$DEST/state"
 elif [ "$OS" = "Darwin" ]; then LOGDIR="$HOME/Library/Logs/ANI"; else LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/ani"; fi

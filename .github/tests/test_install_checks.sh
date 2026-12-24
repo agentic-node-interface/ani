@@ -6,6 +6,8 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE="$ROOT/ANI_Linux/support"
 PASS=0; FAIL=0
+# The 18+ question (2026-12-24) is answered yes for every case; the cases for the question itself set their own.
+export ANI_CONFIRM_ADULT=yes
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/home"
 # Fake tools: any call means the installer went past its checks.
@@ -360,7 +362,9 @@ sdownload() {  # sdownload [image version] : this version as a signed download i
 sinstall() {  # runs the download's install.sh against the stand-in podman; HOME and DEST are $H3; output in $S/out
   rm -rf "$H3"; mkdir -p "$H3"; rm -f "$S/calls"
   [ -n "${PRE_POLICY:-}" ] && mkdir -p "$CFG3" && printf '%s' "$PRE_POLICY" > "$CFG3/policy.json"
+  [ -n "${PRE_ADULT:-}" ] && mkdir -p "$H3/.config/ani" && echo confirmed=yes > "$H3/.config/ani/adult-confirmed"
   HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" ANI_TEST_DEST="$H3" ANI_TEST_UNAME_S=Linux ANI_TEST_UNAME_M=x86_64 \
+    ANI_CONFIRM_ADULT="${ADULT-yes}" ANI_TEST_TTY="${TTYF:-$T/no-tty}" \
     ANI_TEST_MEM_KB=$BIG ANI_TEST_DISK_KB=$DISK ANI_TEST_BOARD= sh "$PUB/install.sh" < /dev/null > "$S/out" 2>&1
 }
 rule_in_force() { python3 "$HERE/governor/ani_trust_setup.py" check --config-dir "$CFG3" --pubkey "$PUB/ani-release.pub" >/dev/null; }
@@ -397,6 +401,37 @@ si_uninstall() { sdownload; PRE_POLICY='{ "default": [{"type": "reject"}] }'; si
   [ "$(cat "$CFG3/policy.json")" = '{ "default": [{"type": "reject"}] }' ] && [ "$(ls -A "$CFG3")" = policy.json ] &&
   [ ! -e "$G3" ] && grep -q "signature rule" "$S/out"; }
 check "Uninstall puts the person's Podman settings back exactly (their own policy.json byte for byte)" si_uninstall
+# 18 or older (Phil 2026-12-24, task e4e794b8): asked once before anything changes, the answer kept on this computer.
+AF3="$H3/.config/ani/adult-confirmed"
+adult_install() {  # adult_install <answer typed, or "-" for no keyboard> : sinstall with the question really asked
+  rm -f "$S/tty"; TTYF=""; [ "$1" = - ] || { printf '%s\n' "$1" > "$S/tty"; TTYF="$S/tty"; }
+  sdownload; sed -i.bak '/^governor=/d' "$PUB/latest.txt"; ADULT=""; sinstall; rc=$?; ADULT=yes; TTYF=""; return $rc; }
+ad_yes() { adult_install yes || return 1
+  grep -q "Are you 18 or older?" "$S/tty" && grep -qx confirmed=yes "$AF3" && grep -qx how=asked "$AF3" &&
+  grep -q "^when=20" "$AF3" && grep -q "Ready. ANI is installed." "$S/out"; }
+check "18+: the installer asks 'Are you 18 or older?'; yes installs and keeps the answer on this computer" ad_yes
+ad_no() { adult_install no; [ $? = 3 ] && grep -q "adults only (18 or older), so it was not installed" "$S/out" &&
+  grep -q "Nothing was changed" "$S/out" && [ ! -e "$S/calls" ] && [ ! -e "$AF3" ] && [ ! -e "$G3" ]; }
+check "18+: no stops the install before anything changes, and nothing is recorded" ad_no
+ad_nokbd() { adult_install -; [ $? = 3 ] && grep -q "could not be asked here" "$S/out" && grep -q ANI_CONFIRM_ADULT=yes "$S/out" &&
+  [ ! -e "$S/calls" ] && [ ! -e "$AF3" ]; }
+check "18+: with no keyboard to ask on, the install stops (never assumed yes) and says how a script answers it" ad_nokbd
+ad_env() { sdownload; sed -i.bak '/^governor=/d' "$PUB/latest.txt"; sinstall && grep -qx how=env "$AF3"; }
+check "18+: ANI_CONFIRM_ADULT=yes answers for a script, recorded as such" ad_env
+ad_once() { PRE_ADULT=1; adult_install -; rc=$?; PRE_ADULT=""; [ "$rc" = 0 ] && [ ! -e "$S/tty" ] && grep -q "Ready. ANI is installed." "$S/out"; }
+check "18+: asked once; an install again (or an upgrade) with the answer kept does not ask again" ad_once
+ad_launch() {  # an install from before the question: the launcher asks once, before any pod starts
+  H5="$T/home5"; rm -rf "$H5" "$S/calls"; mkdir -p "$H5"
+  for a in no - yes; do rm -f "$S/tty"; TT="$T/no-tty"; [ "$a" = - ] || { printf '%s\n' "$a" > "$S/tty"; TT="$S/tty"; }
+    HOME="$H5" ANI_CONFIRM_ADULT= ANI_TEST_TTY="$TT" S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf VOLUME=ani-models \
+      MEMORY=ani-memory KEYNAME=ani-memory-key DBUS_SESSION_BUS_ADDRESS=unix:path=/test GOVDIR="$HERE/governor" \
+      sh "$HERE/launch.sh" </dev/null >"$S/out" 2>&1; rc=$?
+    case "$a" in
+      no) [ "$rc" = 3 ] && grep -q "adults only (18 or older)" "$S/out" && [ ! -e "$S/calls" ] && [ ! -e "$H5/.config/ani/adult-confirmed" ] || return 1 ;;
+      -) [ "$rc" = 3 ] && grep -q "Open ANI once in a terminal" "$S/out" && [ ! -e "$S/calls" ] || return 1 ;;
+      yes) grep -q "Are you 18 or older?" "$S/tty" && grep -qx how=asked "$H5/.config/ani/adult-confirmed" && has "pod create" || return 1 ;;
+    esac; done; }
+check "18+: an install from before the question is asked once by the launcher; no or no keyboard opens nothing" ad_launch
 s_release() { sh "$HERE/governor/upgrade.sh" release | cmp -s - "$HERE/governor/release.txt"; }
 check "release.txt matches this download (sh upgrade.sh release > release.txt, then publish > latest.txt)" s_release
 # A governor= line is added by the sign job (ANI_GOVERNOR_REF) after CI signs; the rest must match this download.

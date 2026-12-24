@@ -6,6 +6,19 @@
 # apart from the memory volume. Nothing of this is written to your own folders.
 param([string]$Image, [string]$Model, [string]$Volume = "ani-models", [string]$Memory = "ani-memory",
       [string]$KeyName = "ani-memory-key", [Parameter(ValueFromRemainingArguments = $true)]$Rest)
+# 18 or older (Phil, 2026-12-24): the installer asks once and keeps the answer on this PC; an install from before that
+# question is asked here, once, before the chat opens. ANI_CONFIRM_ADULT=yes answers it for a script.
+$AdultFile = Join-Path (Join-Path $env:LOCALAPPDATA "ANI") "adult-confirmed"
+if (-not (Test-Path $AdultFile) -and "$env:ANI_CONFIRM_ADULT" -ne "yes") {
+  $ans = ""
+  if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    Write-Host "`nANI is for adults only."; $ans = "$(Read-Host 'Are you 18 or older? Type yes or no, then Enter')".Trim()
+  }
+  if (-not $ans) { Write-Host "ANI is for adults only. Open ANI once in a window you can type in to answer `"Are you 18 or older?`"."; exit 3 }
+  if ($ans -notmatch '^(y|yes)$') { Write-Host "ANI is for adults only (18 or older)."; exit 3 }
+  New-Item -ItemType Directory -Force (Split-Path $AdultFile) | Out-Null
+  "confirmed=yes`nwhen=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))`nhow=asked" | Out-File -Encoding ascii $AdultFile
+}
 $env:CONTAINERS_MACHINE_PROVIDER = "hyperv"
 podman machine start *> $null
 

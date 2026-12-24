@@ -60,6 +60,8 @@ and how to connect a phone (Android or iPhone): [ANI_Linux/support/SERVER.md](AN
 
 ## Requirements
 
+- **18 or older.** ANI is for adults. The installer asks "Are you 18 or older?" once, before it changes anything,
+  and keeps the answer on your computer only. There is no ID check.
 - **A working internet connection** during the install, to download the model. After that, none is needed.
 - **Windows 11 Pro, Enterprise or Education** (not Home), 8 GB memory, 12 GB free disk.
 - **Mac**: 8 GB memory, 6 GB free disk.
