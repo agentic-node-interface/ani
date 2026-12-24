@@ -536,9 +536,17 @@ check "Server mode: labelled pod on loopback, model boxed with three slots, API 
 srv_chat_same() { launch yes yes && has "pod create --name ani -p 127.0.0.1:8790:8790" && has "model.gguf -c 4096" &&
   ! has "label ani.server=1" && ! has "restart on-failure" && ! has "wait ani-api"; }
 check "Chat mode is unchanged by server mode (loopback API, one slot, no label, no restart rule)" srv_chat_same
-srv_bind() { server ANI_API_BIND=100.64.0.5 && has "pod create --name ani --label ani.server=1 -p 100.64.0.5:8790:8790" &&
+srv_bind() {  # task 9735f868: plain HTTP, so only loopback or this computer's OWN Tailscale address is ever published
+  mkdir -p "$T/ownbin"; printf '#!/bin/sh\n[ "$1" = ip ] && echo 100.64.0.5\n' > "$T/ownbin/tailscale"; chmod +x "$T/ownbin/tailscale"
+  server ANI_API_BIND=100.64.0.5 PATH="$T/ownbin:$T/lbin:$PATH" && has "pod create --name ani --label ani.server=1 -p 100.64.0.5:8790:8790" &&
+  server ANI_API_BIND=100.64.0.6 PATH="$T/ownbin:$T/lbin:$PATH" && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" &&
+  grep -q "not this computer's own Tailscale address" "$S/out" &&
+  server ANI_API_BIND=192.168.1.20 && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" &&
+  server ANI_API_BIND=0.0.0.0 && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" &&
+  server ANI_API_LAN=1 && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790" && grep -q "ANI_API_LAN is no longer used" "$S/out" &&
+  ( export ANI_API_LAN=1; launch yes yes ) && has "pod create --name ani -p 127.0.0.1:8790:8790" && ! has "pod create --name ani -p 8790:8790" &&
   server ANI_API_BIND='0.0.0.0;x' && has "pod create --name ani --label ani.server=1 -p 127.0.0.1:8790:8790"; }
-check "Server mode: ANI_API_BIND names the address; anything that is not an address falls back to loopback" srv_bind
+check "Server mode: ANI_API_BIND takes only loopback or this computer's own Tailscale address; the home network, a public address, ANI_API_LAN=1 and a non-address all fall back to loopback (chat mode too)" srv_bind
 srv_auto() {  # auto: the host's Tailscale address only when an interface really holds it (stand-in tailscale and ip)
   mkdir -p "$T/tsbin"
   printf '#!/bin/sh\n[ "$1 $2" = "ip -4" ] && echo 100.64.0.9\n' > "$T/tsbin/tailscale"

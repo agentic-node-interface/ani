@@ -15,8 +15,9 @@
 #   ANI_SERVER=1                     server mode (SERVER.md): no chat window. The model, the API and its page run
 #                                    until stopped; the `ani-server` program and its systemd user unit start it so.
 #   ANI_API_BIND=ADDRESS             the address the API is published on (default 127.0.0.1). "auto" (server mode):
-#                                    this computer's own Tailscale address when it has one, else 127.0.0.1. Never a
-#                                    public address unless the person names one.
+#                                    this computer's own Tailscale address when it has one, else 127.0.0.1. Only
+#                                    loopback or this computer's own Tailscale address is accepted: never the home
+#                                    network, never a public address (plain HTTP; see api_bind below).
 # The governor and API containers run with a read-only root, no capabilities and no-new-privileges. They stay the
 # container's root user, which rootless Podman maps to the person's own unprivileged account with zero capabilities
 # here: that keeps their existing memory volume readable without changing its owner (decision, task 839e2355).
@@ -122,9 +123,20 @@ fi
 # The address the API is published on. auto: the host's own Tailscale address, waited for at boot (tailscaled may
 # come up after this). With userspace Tailscale no interface holds that address and Tailscale hands inbound tailnet
 # connections to 127.0.0.1 itself, so loopback is right there too. No Tailscale, or not signed in: loopback.
+#
+# Only two kinds of address are ever published (Phil 2026-12-24, task 9735f868: a person on another computer must
+# never get at ANI's memory; the person's own paired devices may): this computer's loopback, and this computer's
+# own Tailscale address. The API is plain HTTP, so on any other address (the home network, a public one) every
+# question, every answer made from memory and the paired program's token would cross the network readable by
+# other computers on it. Tailscale and an ssh tunnel encrypt the way in. ANI_API_LAN=1 (plain HTTP on the home
+# network, earlier versions) is therefore gone, and an ANI_API_BIND that is neither kind is refused, loudly.
+ts_own() { command -v tailscale >/dev/null 2>&1 && tailscale ip 2>/dev/null | grep -qxF "$1"; }
 api_bind() {
   b=${ANI_API_BIND:-127.0.0.1}
-  [ "${ANI_API_LAN:-0}" = 1 ] && [ -z "${ANI_API_BIND:-}" ] && b=""
+  [ "${ANI_API_LAN:-0}" = 1 ] && {
+    echo "ANI: ANI_API_LAN is no longer used. A home network is not encrypted, so another computer on it could read" >&2
+    echo "     your chats with ANI. ANI's page stays on this computer. To reach it from your own phone or computer," >&2
+    echo "     use Tailscale or an ssh tunnel (SERVER.md)." >&2; }
   if [ "$b" = auto ]; then
     b=127.0.0.1
     if command -v tailscale >/dev/null 2>&1; then
@@ -133,10 +145,16 @@ api_bind() {
         ts=$(tailscale ip -4 2>/dev/null | head -n 1); [ -n "$ts" ] && break
         i=$((i+1)); sleep 5
       done
-      [ -n "$ts" ] && ip -4 addr 2>/dev/null | grep -q "inet $ts/" && b=$ts
+      [ -n "$ts" ] && ip -4 addr 2>/dev/null | grep -q "inet $ts/" && { b=$ts; printf '%s' "$b"; return; }
     fi
   fi
-  case "$b" in *[!0-9a-fA-F.:]*) echo "ANI: '$b' is not an address (ANI_API_BIND); using 127.0.0.1." >&2; b=127.0.0.1 ;; esac
+  case "$b" in *[!0-9a-fA-F.:]*|"") echo "ANI: '$b' is not an address (ANI_API_BIND); using 127.0.0.1." >&2; b=127.0.0.1 ;; esac
+  case "$b" in
+  127.*|::1) ;;
+  *) ts_own "$b" || {
+       echo "ANI: $b is not this computer's own Tailscale address (ANI_API_BIND), so ANI's page is not opened there:" >&2
+       echo "     other computers on that network could read your chats. Using 127.0.0.1." >&2; b=127.0.0.1; } ;;
+  esac
   printf '%s' "$b"
 }
 # Server mode: three cached slots, one per kind of model call the governor makes for a message (tool pick, intent,
@@ -201,8 +219,8 @@ while :; do
   KEY=""; OLD=""
   podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   # shellcheck disable=SC2086
-  # The API is on this computer's loopback only, unless ANI_API_LAN=1 opens it to the home network (every call but
-  # /v1/version and /v1/pair still needs a paired client's token, see PAIRING.md).
+  # The API is on this computer's loopback, or on its own Tailscale address (api_bind above); every call but
+  # /v1/version and /v1/pair still needs a paired client's token, see PAIRING.md.
   API_BIND=$(api_bind); [ -n "$API_BIND" ] && API_BIND="$API_BIND:"
   API_PORT=""; [ "${ANI_API:-1}" = 1 ] && [ -z "$NET" ] && API_PORT="-p ${API_BIND}${ANI_API_PORT:-8790}:8790"
   LABEL=""; RESTART=""

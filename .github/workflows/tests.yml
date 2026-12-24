@@ -26,6 +26,9 @@ jobs:
       - name: ANI governor (/forget WORDS lists matches, removes them only after a typed yes, day logs untouched)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_forget.py
+      - name: The API is published only on loopback or this computer's own Tailscale address (test_api_bind.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_api_bind.py
       - name: Giving your name is saved and confirmed (test_name_saved.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_name_saved.py
