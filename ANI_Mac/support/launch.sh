@@ -4,6 +4,24 @@
 # The chat container has no network. It gets two things: the AI model (read-only) and ANI's memory volume.
 # The memory is encrypted with a key that ANI makes for itself the first time; the key is kept as a Podman secret,
 # apart from the memory volume. Nothing of this is written to your own folders.
+# 18 or older (Phil, 2026-12-24): ANI is for adults. The installer asks once and keeps the answer on this computer
+# only; an install from before that question is asked here, once, before the chat opens. ANI_CONFIRM_ADULT=yes
+# answers it for a script (nothing is written then).
+AF="${HOME:-}/.config/ani/adult-confirmed"
+if [ ! -f "$AF" ] && [ "${ANI_CONFIRM_ADULT:-}" != yes ]; then
+  a=""; tty=${ANI_TEST_TTY:-/dev/tty}
+  if ( : < "$tty" ) 2>/dev/null; then  # a subshell: a failed redirection on ":" would end the script
+    printf '\nANI is for adults only.\nAre you 18 or older? Type yes or no, then Enter: ' >> "$tty" 2>/dev/null || true
+    IFS= read -r a < "$tty" || a=""
+  fi
+  case "$a" in
+    y|Y|yes|Yes|YES) mkdir -p "$(dirname "$AF")" &&
+      printf 'confirmed=yes\nwhen=%s\nhow=asked\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$AF" ;;
+    "") echo "ANI is for adults only. Open ANI once in a terminal to answer \"Are you 18 or older?\"."; exit 3 ;;
+    *) echo "ANI is for adults only (18 or older)."; exit 3 ;;
+  esac
+fi
+# The Mac's Podman VM starts only after the 18+ answer: a "no" (or no keyboard) starts nothing.
 [ "$(uname -s)" = "Darwin" ] && podman machine start >/dev/null 2>&1
 
 # Your local time zone as a plain offset, so saved times (kept in UTC) can be shown in local time.
