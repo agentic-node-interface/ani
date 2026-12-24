@@ -13,15 +13,20 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0
 check() { if eval "$2" >/dev/null 2>&1; then PASS=$((PASS+1)); echo "ok   $1"; else FAIL=$((FAIL+1)); echo "FAIL $1"; fi; }
 IMG="ghcr.io/stefanprodan/podinfo@sha256:862ca45e61b32392f7941a1bdfdbe5ff8b6899070135f1bdca1c287d0057fc94"
-variant() {  # variant NAME SCOPE IDENTITY ISSUER : a copy of ani_verify.sh with another fixed signer, beside manifest.json
-  mkdir -p "$T/$1"; cp "$G/manifest.json" "$T/$1/"
-  awk -v s="$2" -v i="$3" -v o="$4" '
+variant() {  # variant NAME SCOPE IDENTITY ISSUER [REPO TRIGGER] : a copy of ani_verify.sh with another fixed signer
+  mkdir -p "$T/$1"; cp "$G/manifest.json" "$T/$1/"   # no REPO: no GitHub pins (the file fixture is not GitHub-signed)
+  awk -v s="$2" -v i="$3" -v o="$4" -v r="${5:-}" -v t="${6:-}" '
     /^SCOPE=/ { print "SCOPE=\"" s "\""; next }
+    /^REPO=/ { print "REPO=\"" r "\""; next }
+    /^TRIGGER=/ { print "TRIGGER=\"" t "\""; next }
+    /^PINS=/ && r == "" { print "PINS="; next }
     /^IDENTITY=/ { print "IDENTITY=\047" i "\047"; next }
     /^ISSUER=/ { print "ISSUER=\"" o "\""; next } { print }' "$G/ani_verify.sh" > "$T/$1/ani_verify.sh"
 }
 GH="https://token.actions.githubusercontent.com"
-variant img ghcr.io/stefanprodan/podinfo '^https://github\\.com/stefanprodan/podinfo/\\.github/workflows/release\\.yml@refs/tags/[0-9]+(\\.[0-9]+)*$' "$GH"
+variant img ghcr.io/stefanprodan/podinfo '^https://github\\.com/stefanprodan/podinfo/\\.github/workflows/release\\.yml@refs/tags/[0-9]+(\\.[0-9]+)*$' "$GH" stefanprodan/podinfo push
+variant imgrepo ghcr.io/stefanprodan/podinfo '^https://github\\.com/stefanprodan/podinfo/\\.github/workflows/release\\.yml@refs/tags/[0-9]+(\\.[0-9]+)*$' "$GH" agentic-node-interface/ani push
+variant imgtrig ghcr.io/stefanprodan/podinfo '^https://github\\.com/stefanprodan/podinfo/\\.github/workflows/release\\.yml@refs/tags/[0-9]+(\\.[0-9]+)*$' "$GH" stefanprodan/podinfo workflow_call
 variant imgani ghcr.io/stefanprodan/podinfo "$(sh "$G/ani_verify.sh" identity | sed 's/\\/\\\\/g')" "$GH"
 variant imgissuer ghcr.io/stefanprodan/podinfo '^https://github\\.com/stefanprodan/podinfo/\\.github/workflows/release\\.yml@refs/tags/[0-9]+(\\.[0-9]+)*$' "https://accounts.google.com"
 variant file x '^keyless@projectsigstore\\.iam\\.gserviceaccount\\.com$' "https://accounts.google.com"
@@ -30,6 +35,8 @@ cp "$FX/signed-by-someone-else.txt" "$T/changed.txt"; echo "one more line" >> "$
 check "image signed by its GitHub release workflow on a tag: accepted when that workflow is the fixed signer" \
   'sh "$T/img/ani_verify.sh" image "$IMG"'
 check "the same image when ANI's release workflow is the fixed signer: refused" '! sh "$T/imgani/ani_verify.sh" image "$IMG"'
+check "the same image, right workflow but the job ran in another repository: refused" '! sh "$T/imgrepo/ani_verify.sh" image "$IMG"'
+check "the same image, right workflow but another trigger (workflow_call): refused" '! sh "$T/imgtrig/ani_verify.sh" image "$IMG"'
 check "the same image, right workflow but another issuer: refused" '! sh "$T/imgissuer/ani_verify.sh" image "$IMG"'
 check "the real ani_verify.sh refuses an image that is not ANI's governor" '! sh "$G/ani_verify.sh" image "$IMG"'
 check "an ANI governor digest that nobody signed: refused" \

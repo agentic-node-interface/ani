@@ -316,7 +316,7 @@ spublish() {  # spublish <version> [image version] : a signed release; the stand
   rm -f "$S/unsigned" "$S/badfile"
 }
 COSIGN=$(sed -n 's/^ *"cosign": *"\([^"]*@sha256:[0-9a-f]\{64\}\)".*/\1/p' "$HERE/governor/manifest.json" | head -n 1)
-IDFLAGS="--certificate-identity-regexp $(sh "$HERE/governor/ani_verify.sh" identity) --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+IDFLAGS="--certificate-identity-regexp $(sh "$HERE/governor/ani_verify.sh" identity) --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-repository=agentic-node-interface/ani --certificate-github-workflow-trigger=push"
 # The pinned cosign checked latest.txt, then the digest, with ANI's release job as the only signer, before the pull.
 verified_first() {
   b=$(grep -n -F -- " $COSIGN verify-blob --bundle /in/bundle $IDFLAGS /in/blob" "$S/calls" | head -n 1 | cut -d: -f1)
@@ -366,6 +366,9 @@ check "Signed upgrade records its digest (governor.ref) for run_pod.sh and then 
 signer() {
   id=$(sh "$HERE/governor/ani_verify.sh" identity); W="https://github.com/agentic-node-interface/ani/.github/workflows/sign-governor.yml"
   [ -f "$ROOT/.github/workflows/sign-governor.yml" ] && [ "$(sh "$HERE/governor/ani_verify.sh" issuer)" = "https://token.actions.githubusercontent.com" ] &&
+  # The job's repository and trigger are pinned too, and the workflow can never be called from another repository.
+  grep -qx 'REPO="agentic-node-interface/ani"' "$HERE/governor/ani_verify.sh" && grep -qx 'TRIGGER="push"' "$HERE/governor/ani_verify.sh" &&
+  [ "$(grep -c ' \$PINS ' "$HERE/governor/ani_verify.sh")" = 2 ] && ! grep -q workflow_call "$ROOT/.github/workflows/sign-governor.yml" &&
   for ok in "$W@refs/tags/v0.3.0" "$W@refs/tags/v12.0"; do printf '%s\n' "$ok" | grep -qE "$id" || return 1; done
   for bad in "$W@refs/heads/main" "$W@refs/tags/v1.0-rc1" "$W@refs/tags/v1.0 x" "x$W@refs/tags/v1.0" "$W@refs/pull/3/merge" \
       "https://github.com/agentic-node-interface/ani-fork/.github/workflows/sign-governor.yml@refs/tags/v1.0" \
@@ -379,7 +382,7 @@ signer() {
   ! sh "$HERE/governor/ani_verify.sh" image "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" 2>/dev/null &&
   ! S="$S" PATH="$T/lbin:$PATH" sh "$HERE/governor/ani_verify.sh" blob "$T/none" "$T/none" 2>/dev/null
 }
-check "ani_verify.sh: the only signer accepted is ANI's release workflow on a version tag (no branch, fork, look-alike or other workflow)" signer
+check "ani_verify.sh: the only signer accepted is ANI's release workflow on a version tag, run in ANI's repository by a tag push (no branch, fork, look-alike, other workflow or workflow_call)" signer
 pod_ref() { G="$HERE/governor"
   grep -q 'GREF=$(cat "$HERE"/governor.ref' "$G/run_pod.sh" && grep -q 'ghcr.io/agentic-node-interface/ani-governor@sha256:\*) { podman pull -q "$GREF" && podman tag "$GREF" "$GOV_IMAGE"; }' "$G/run_pod.sh"; }
 check "run_pod.sh: a missing governor image of a signed install is pulled by its digest again, never built" pod_ref

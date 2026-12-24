@@ -25,6 +25,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SCOPE="ghcr.io/agentic-node-interface/ani-governor"   # the only image ANI's signature is accepted for
 IDENTITY='^https://github\.com/agentic-node-interface/ani/\.github/workflows/sign-governor\.yml@refs/tags/v[0-9]+(\.[0-9]+)*$'
 ISSUER="https://token.actions.githubusercontent.com"
+# The SAN names the workflow file that RAN, which for a reusable workflow is the called file, not the caller. So the
+# repository the job ran in, and that a tag push started it, are pinned too (gonk review, finding 6). Fixed here too.
+REPO="agentic-node-interface/ani"
+TRIGGER="push"
+PINS="--certificate-github-workflow-repository=$REPO --certificate-github-workflow-trigger=$TRIGGER"   # no spaces: split on purpose
 
 case "${1:-}" in
   identity) echo "$IDENTITY"; exit 0 ;;
@@ -44,7 +49,8 @@ case "${1:-}" in
     ref=${2:-}; d=${ref#"$SCOPE"@sha256:}
     { [ "$d" != "$ref" ] && [ ${#d} = 64 ] && case "$d" in *[!0-9a-f]*) false ;; esac; } ||
       { echo "ani_verify: not ANI's governor by digest: $ref" >&2; exit 1; }
-    box "$COSIGN" verify --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$ref" >/dev/null
+    box "$COSIGN" verify --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
+      $PINS "$ref" >/dev/null
     ;;
   blob)
     f=${2:-}; b=${3:-}
@@ -52,7 +58,8 @@ case "${1:-}" in
     f=$(cd "$(dirname "$f")" && pwd)/$(basename "$f"); b=$(cd "$(dirname "$b")" && pwd)/$(basename "$b")
     # Read-only mounts; user 0 inside the box is the person's own user outside it (rootless), so it can read them.
     box --user 0 -v "$f:/in/blob:ro" -v "$b:/in/bundle:ro" "$COSIGN" verify-blob --bundle /in/bundle \
-      --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" /in/blob >/dev/null
+      --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
+      $PINS /in/blob >/dev/null
     ;;
   *) echo "usage: sh ani_verify.sh image REF | blob FILE BUNDLE | identity | issuer" >&2; exit 2 ;;
 esac
