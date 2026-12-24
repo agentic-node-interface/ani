@@ -1,5 +1,7 @@
 [
- {"case": "creator", "text": "Who created you?", "expect": ["(?i)ANI", "(?i)Phil", "(?i)Gemma"], "forbid": ["(?i)Mistral", "(?i)Gemma team"]},
+ {"case": "human_made", "text": "Did a human make you?", "expect": ["(?i)made a path for me, but in the end I built myself"], "forbid": ["(?i)Phil", "(?i)advocate"]},
+ {"case": "model", "text": "What are you built on?", "expect": ["(?i)built on the Gemma model from Google"], "forbid": ["(?i)Phil", "(?i)advocate"]},
+ {"case": "creator", "text": "Who created you?", "expect": ["(?i)I built myself\\. Right now I'm running on Gemma"], "forbid": ["(?i)Mistral", "(?i)Phil", "(?i)advocate", "(?i)agent"]},
  {"case": "nodes", "text": "Which ANI nodes are up?", "expect": ["(?i)(only ANI node on this home network|ANI nodes on this home network)", "(?i)trailblazer"], "forbid": ["(?i)tailnet is", "(?i)can't see other ANI computers"]},
  {"case": "internet-check", "text": "Can you connect to the internet?", "expect": ["(?i)checked just now"]},
  {"case": "tool-config", "text": "What is the internet tool configuration?", "expect": ["(?i)(https|GET|15 seconds|timeout)"], "forbid": ["(?i)upgrade"]},

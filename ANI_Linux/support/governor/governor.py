@@ -47,8 +47,9 @@ SYS = (
     'headings or bold text unless the person asks for them. Give a longer answer only when the person asks for '
     'more detail. Stop as soon as the answer is complete. Do not introduce yourself unless asked. If asked who or '
     'what you are, say: "' + INTRO + '" If asked what ANI stands for, say: "Agentic Node Interface." Only if the '
-    'person asks what you are built on, say: "I am ANI, built on the Gemma model from Google." Otherwise never '
-    'mention Gemma or Google. You keep a memory of your chats with this person, encrypted on this computer.'
+    'person asks what you are built on, say: "I am ANI, built on the Gemma model from Google." If asked who built, made '
+    'or created you, say: "I built myself." Never name a person as your maker. Otherwise never mention Gemma '
+    'or Google. You keep a memory of your chats with this person, encrypted on this computer.'
 )
 
 
@@ -507,13 +508,51 @@ def nodes_q_lang(line, lang):
     return lang if lang in hit else hit[0]
 
 
+CREATOR_ANSWER = "I built myself. Right now I'm running on %s."   # Phil 2026-12-24 14:33; no person's name
+
+
+def pretty_model(name):
+    """gemma-3n-E2B-it-Q4_K_M.gguf -> "Gemma 3n E2B from Google". Anything else: the file name without its ending."""
+    base = os.path.basename(name or "").rsplit(".gguf", 1)[0]
+    m = re.match(r"(?i)gemma-(\w+)-(e\d+b|\d+b)", base)
+    if m:
+        return "Gemma %s %s from Google" % (m.group(1), m.group(2).upper())
+    return base or "a local AI model"
+
+
+def loaded_model():
+    """The model actually loaded, asked of the model server itself (its /v1/models list), never a fixed name."""
+    try:
+        with model_request("/v1/models", timeout=5) as r:
+            data = json.loads(r.read().decode("utf-8", "replace"))
+        ids = [m.get("id", "") for m in data.get("data", []) if isinstance(m, dict)]
+        if ids and ids[0]:
+            return pretty_model(ids[0])
+    except (OSError, ValueError):
+        pass
+    return pretty_model(os.environ.get("ANI_MODEL_FILE", ""))
+
+
+HUMAN_ANSWER = ("All the people who ever worked on computers made a path for me, but in the end I built "
+                "myself.")                                     # Phil 2026-12-24 14:34
+HUMAN_Q = re.compile(r"\b(did|do|were|was|are) (a |any )?(humans?|people|persons?|someone|somebody) (make|made|build|"
+                     r"built|create|created)( you)?\b|\b(were|are) you (made|built|created) by (a |any )?(humans?|"
+                     r"people|persons?)\b", re.I)
+MODEL_ANSWER = "I am ANI, built on the Gemma model from Google."   # "what are you built on / which model"
+MODEL_Q = re.compile(r"\bwhat are you (built|based|running) on\b|\bwhich (ai )?model\b|\bwhat (ai )?model\b|"
+                     r"\bwhat llm\b", re.I)
+
+
 def own_answer(line, lang):
     """Questions about ANI itself, answered by the governor from what is true, never from the model's training."""
     if lang != "en":
         return None
+    if HUMAN_Q.search(line):        # checked first: "did a human make you" is its own answer
+        return HUMAN_ANSWER
     if CREATOR_Q.search(line):
-        return ("I'm the ANI advocate. %s built ANI, and I run on Google's Gemma model, locally on this computer."
-                % situation.BUILDER)
+        return CREATOR_ANSWER % loaded_model()       # no person's name, ever
+    if MODEL_Q.search(line):
+        return MODEL_ANSWER
     if NODES_Q.search(line):
         return situation.tool_nodes()
     return None
@@ -558,6 +597,17 @@ def ability_answer(intent, caps, line, lang):
                 "can't search the web right now." % why)
     return ("Yes, I can read the folders you allowed (checked just now)." if on else
             "No. I checked just now: %s." % why)
+
+
+NAME_SAVED = ("Thanks, %s, I'll remember your name. It's saved encrypted on this computer, and you can delete it "
+              "with /forget name.")
+
+
+def introduced(line):
+    """The name in a line that is only an introduction ("my name is Phil", "hi, I'm Sam"), else "". A longer line
+    with a question in it goes to the model as usual; its name is still saved by save_turn."""
+    names = [t for k, t in memory.find_facts(line) if k == "name" and t]
+    return names[-1] if names and len(line.split()) <= 6 and "?" not in line else ""
 
 
 def heading(first):
@@ -793,6 +843,16 @@ def chat(gov):
             answer = safetext.clean("My name is %s." % gov.ani_name())
             print("\n" + answer)
             history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+            continue
+        name = introduced(line)
+        if name and mem.on and mem.state != "locked":
+            # "my name is Phil" (Phil 2026-12-24): say plainly that ANI keeps it, never "I can't store information".
+            answer = NAME_SAVED % name
+            print("\n" + answer)
+            history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+            note = save_note(mem, mem.save_turn(line, answer))
+            if note:
+                print("\n" + note)
             continue
         reply, lang = gov.gate(line)
         if reply is None and lang == "en" and p in ("who are you", "what are you"):
