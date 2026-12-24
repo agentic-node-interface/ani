@@ -647,8 +647,26 @@ def show_link(url, line=True):
         print("Or scan this with your phone:\n" + q)
 
 
+HELD_NOTE = ("Note: I could not save this to my memory yet. I am holding this chat and will save it as soon as my "
+             "memory works. If ANI closes before then, this chat will not be remembered.")
+SAVED_NOTE = "Note: my memory works again. This chat is saved."
+
+
+def save_note(mem, saved):
+    """What to tell the person after a turn (task 3a525ec4): once when turns start being held, once when they are
+    all on disk again, nothing otherwise. A memory that said at the start it cannot remember (locked, or never set
+    up) has told the person already, so it says nothing more unless it starts working."""
+    was = getattr(mem, "told_held", not mem.could_save_at_start)
+    mem.told_held = bool(mem.held)
+    if mem.held and not was:
+        return HELD_NOTE
+    if saved and was and mem.on:
+        return SAVED_NOTE
+    return ""
+
+
 def chat(gov):
-    mem, history = gov.mem, []
+    mem, history, waiting = gov.mem, [], []
     if mem.can_save:                        # ANI's own record (plan item 6): made once, by the chat window only
         try:
             identity.first_run(version=gov.manifest.get("version"))
@@ -723,6 +741,8 @@ def chat(gov):
             before = gov.user
             print("\n" + gov.switch_user(name))
             if gov.user is not before:          # a new person: their own memory, and none of the last person's chat
+                if mem.held and not mem.flush():        # the last person's unsaved turns are kept and tried again
+                    waiting.append(mem)
                 mem, history = gov.mem, []
                 if mem.state == "known" and mem.name():
                     print("Hi %s, good to see you again." % mem.name())
@@ -747,6 +767,8 @@ def chat(gov):
                 return 0
             if plain(sure) == "yes":
                 mem.set_aside()
+                mem.state = "first"             # nothing of the old memory is in the way now: what was said in
+                mem.flush()                     # this chat while it was locked starts the new memory
                 print("\nStarting again with a new memory...")
                 return RESTART
             print("\nNothing was changed.")
@@ -795,13 +817,15 @@ def chat(gov):
                 return 1
             print()
         history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
-        try:
-            # An answer made from website text is not saved: saved, it would be given back to the model in later
-            # chats, and whatever a website slipped into it would stay (task 5cfc1051). The question is kept.
-            mem.save_turn(line, WEB_SAVED if getattr(gov, "web_block", "") else answer)
-        except OSError:
-            mem.can_save = False
-            print("\nNote: I could not save this to my memory, so the rest of this chat will not be remembered.")
+        # An answer made from website text is not saved: saved, it would be given back to the model in later
+        # chats, and whatever a website slipped into it would stay (task 5cfc1051). The question is kept.
+        saved = mem.save_turn(line, WEB_SAVED if getattr(gov, "web_block", "") else answer)
+        note = save_note(mem, saved)
+        if note:
+            print("\n" + note)
+        for other in [m for m in waiting if m is not mem]:      # someone who spoke earlier: theirs is written too
+            if other.flush():
+                waiting.remove(other)
 
 
 def main():

@@ -317,6 +317,9 @@ class Memory:
         self.recent_day = None     # most recent day found at start
         self.recent = []           # its lines, as they were at start
         self.asked = []            # (day, lines) of older days the person asked to see
+        self.could_save_at_start = self.can_save   # False: the chat window said at the start it cannot remember
+        self.held = []             # (you, ani, time) said but not on disk yet; written as soon as memory works
+        self.facts_unwritten = False   # facts learned from a held turn, known for this chat, not on disk yet
         files = self.files()
         if not files:
             self.state = "first"
@@ -333,7 +336,7 @@ class Memory:
             self.state = "known"
         except OSError:
             self.state = "locked"
-            self.can_save = False
+            self.can_save = self.could_save_at_start = False
 
     def path(self, name):
         return os.path.join(self.dir, name + ".age")
@@ -359,34 +362,72 @@ class Memory:
         names = [parse(l)[2] for l in self.facts if parse(l)[1] == "name"]
         return names[-1] if names else ""
 
-    def save_turn(self, you, ani):
-        """Adds what was just said to today's file and any new facts to the facts file."""
-        if not self.can_save:
-            return
-        t = now_utc()
-        day = t.strftime("%Y-%m-%d")
-        lines = self.read_day(day) + [entry("YOU", you, t), entry("ANI", ani, t)]
-        self.days[day] = lines
-        os.makedirs(self.dir, mode=0o700, exist_ok=True)
-        encrypt_to(self.path(day + ".log"), "\n".join(lines) + "\n")
-        self._learn(you, t)
+    def writable(self):
+        """Can this memory be written right NOW? Looked up each time, so a key or volume that turns up in the middle
+        of a chat is used. A locked memory is never written (its files are left exactly as they are)."""
+        return self.state != "locked" and os.path.isdir(MEM) and os.path.isfile(KEY) and os.path.exists(AGE)
 
-    def _learn(self, you, t):
-        """New facts in what the person said (find_facts) join facts.age. Shared by save_turn and attach."""
+    def save_turn(self, you, ani):
+        """Adds what was just said to today's file and any new facts to the facts file. Never drops a turn silently
+        (Phil, DECISIONS 2026-12-23: "never leave a memory on the table"; task 3a525ec4): a turn that cannot be
+        written now (no key, locked, a failed write) is HELD in this process with its own time and written, in
+        order, the next time anything can be saved. Readable text still exists only in RAM, never on disk. Facts
+        in a held turn are known for the rest of this chat at once. Returns True when everything said so far is on
+        disk, False while something is held, so the caller can tell the person. Never raises for a failed write.
+        Memory switched off (no memory volume when ANI started) holds nothing."""
+        if not self.on:
+            return False
+        t = now_utc()
+        self.held.append((you, ani, t))
+        if self._learn(you, t, write=False):
+            self.facts_unwritten = True
+        return self.flush()
+
+    def flush(self):
+        """Writes every held turn, oldest first, then the facts. True when nothing is left to write. A failure
+        leaves the unwritten turns held; a turn leaves the held list only after its day file is on disk."""
+        if not self.held and not self.facts_unwritten:
+            return True
+        if not self.writable():
+            return False
+        try:
+            os.makedirs(self.dir, mode=0o700, exist_ok=True)
+            while self.held:
+                you, ani, t = self.held[0]
+                day = t.strftime("%Y-%m-%d")
+                lines = self.read_day(day) + [entry("YOU", you, t), entry("ANI", ani, t)]
+                encrypt_to(self.path(day + ".log"), "\n".join(lines) + "\n")
+                self.days[day] = lines          # only after the file is written: a retry never doubles a line
+                self.held.pop(0)
+            if self.facts_unwritten:
+                encrypt_to(self.path("facts"), "\n".join(self.facts) + "\n")
+                self.facts_unwritten = False
+        except OSError:
+            return False
+        self.can_save = True
+        return True
+
+    def _learn(self, you, t, write=True):
+        """New facts in what the person said (find_facts) join the facts, and facts.age unless write is False.
+        Shared by save_turn and attach. Returns True when the facts changed."""
         new = find_facts(you)
-        if new:
-            for kind, text in new:
-                if kind == "name":          # a new name replaces the old one; an empty one means "not my name"
-                    self.facts = [l for l in self.facts if parse(l)[1] != "name"]
-                    if not text:
-                        continue
-                elif any(parse(l)[2].lower() == text.lower() for l in self.facts):
+        if not new:
+            return False
+        before = list(self.facts)
+        for kind, text in new:
+            if kind == "name":          # a new name replaces the old one; an empty one means "not my name"
+                self.facts = [l for l in self.facts if parse(l)[1] != "name"]
+                if not text:
                     continue
-                self.facts.append("%s | %s | %s" % (stamp(t), kind, text))
-            names = [l for l in self.facts if parse(l)[1] == "name"]
-            notes = [l for l in self.facts if parse(l)[1] != "name"][-(MAX_FACTS - 1):]
-            self.facts = names + notes
+            elif any(parse(l)[2].lower() == text.lower() for l in self.facts):
+                continue
+            self.facts.append("%s | %s | %s" % (stamp(t), kind, text))
+        names = [l for l in self.facts if parse(l)[1] == "name"]
+        notes = [l for l in self.facts if parse(l)[1] != "name"][-(MAX_FACTS - 1):]
+        self.facts = names + notes
+        if write:
             encrypt_to(self.path("facts"), "\n".join(self.facts) + "\n")
+        return self.facts != before
 
     def attach(self, lines, pending=None):
         """Wake-up rule, second half (DECISIONS 2026-12-23 18:57, task f836944a): the speaker of these "speaker

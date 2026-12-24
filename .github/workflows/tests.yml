@@ -61,6 +61,12 @@ jobs:
       - name: Phone page (only one of the pair and ask boxes shows, fits the visible height)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_chat_page.py
+      - name: Wake-up rule (heard before the speaker is known is saved at once, attached to the person after)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_unresolved.py
+      - name: A turn is never dropped silently (held when memory cannot be written, written when it can)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_save_turn_held.py
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
         if: runner.os == 'Windows'
         shell: bash
