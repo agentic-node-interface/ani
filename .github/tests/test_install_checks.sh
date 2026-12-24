@@ -267,7 +267,8 @@ installed() {  # a fresh install of this download, launcher written the way inst
 upgrade() {  # upgrade <answer|-> [tty] : runs the installed launcher; key and memory exist; output in $S/out
   rm -f "$S/calls" "$S/rcs"; : > "$S/key"; : > "$S/mem"
   if [ "$1" = - ]; then in=/dev/null; else printf '%s\n' "$1" > "$S/in"; in="$S/in"; fi
-  S="$S" PATH="$T/lbin:$PATH" ANI_UPDATE_URL="file://$PUB/latest.txt" ANI_TEST_TTY=${2-1} \
+  # ANI_EVENT_CHECK=0: no background watcher, which outlived the run and printed into the next case's output on CI.
+  S="$S" PATH="$T/lbin:$PATH" ANI_UPDATE_URL="file://$PUB/latest.txt" ANI_TEST_TTY=${2-1} ANI_EVENT_CHECK=0 \
     sh "$INST/ani-chat" < "$in" > "$S/out" 2>&1
 }
 ver() { sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' "$INST/gov/manifest.json"; }
