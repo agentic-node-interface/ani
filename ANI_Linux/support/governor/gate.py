@@ -189,12 +189,12 @@ FIXED = {
                    "de": "Ja, ich habe es gerade geprüft: Ich kann das Internet erreichen.",
                    "pt": "Sim, acabei de verificar: consigo aceder à internet.",
                    "it": "Sì, ho appena controllato: posso raggiungere internet."},
-    "search_up": {"en": "I can search the web for you.",
-                  "es": "Puedo buscar en la web por ti.",
-                  "fr": "Je peux chercher sur le web pour vous.",
-                  "de": "Ich kann für dich im Web suchen.",
-                  "pt": "Posso pesquisar na web por si.",
-                  "it": "Posso cercare sul web per te."},
+    "search_up": {"en": "I can search the web and read web pages for you.",
+                  "es": "Puedo buscar en la web y leer páginas web por ti.",
+                  "fr": "Je peux chercher sur le web et lire des pages web pour vous.",
+                  "de": "Ich kann für dich im Web suchen und Webseiten lesen.",
+                  "pt": "Posso pesquisar na web e ler páginas web por si.",
+                  "it": "Posso cercare sul web e leggere pagine web per te."},
     "internet_off": {"en": "Right now I can't use the internet.",
                      "es": "Ahora mismo no puedo usar internet.",
                      "fr": "Pour l'instant, je ne peux pas utiliser internet.",
@@ -226,39 +226,41 @@ FIXED = {
               "open, with a key kept on this computer. Nothing goes to us, the makers of ANI: we never receive or "
               "keep any of it. To see it, type /memory here or run ani-memory show in a terminal. To take a copy, "
               "run ani-memory export and an empty folder of yours. To delete it, run ani-memory delete. ANI itself "
-              "can never delete it. If you let ANI use the internet, the websites it searches for you see those "
-              "searches, under their own terms.",
+              "can never delete it. If you let ANI use the internet, the websites it searches and opens for you see "
+              "those searches and visits, under their own terms.",
         "es": "Tú. Tu memoria se guarda solo en este ordenador, en archivos cerrados con llave que solo tu copia de "
               "ANI puede abrir, con una clave guardada en este ordenador. Nada nos llega a nosotros, los creadores "
               "de ANI: nunca recibimos ni guardamos nada de ella. Para verla, escribe /memory aquí o ejecuta "
               "ani-memory show en una terminal. Para hacer una copia, ejecuta ani-memory export y una carpeta vacía "
               "tuya. Para borrarla, ejecuta ani-memory delete. ANI nunca puede borrarla por sí mismo. Si dejas que "
-              "ANI use internet, los sitios web donde busca por ti ven esas búsquedas, bajo sus propias condiciones.",
+              "ANI use internet, los sitios web donde busca y que abre por ti ven esas búsquedas y visitas, bajo "
+              "sus propias condiciones.",
         "fr": "Vous. Votre mémoire est gardée uniquement sur cet ordinateur, dans des fichiers verrouillés que seule "
               "votre copie d'ANI peut ouvrir, avec une clé gardée sur cet ordinateur. Rien ne nous parvient, à nous "
               "qui faisons ANI : nous n'en recevons ni n'en gardons rien. Pour la voir, tapez /memory ici ou lancez "
               "ani-memory show dans un terminal. Pour en faire une copie, lancez ani-memory export et un dossier vide "
               "à vous. Pour la supprimer, lancez ani-memory delete. ANI lui-même ne peut jamais la supprimer. Si vous "
-              "laissez ANI utiliser internet, les sites où il cherche pour vous voient ces recherches, selon leurs "
-              "propres conditions.",
+              "laissez ANI utiliser internet, les sites où il cherche et qu'il ouvre pour vous voient ces recherches "
+              "et ces visites, selon leurs propres conditions.",
         "de": "Dir. Dein Gedächtnis bleibt nur auf diesem Computer, in verschlossenen Dateien, die nur deine Kopie "
               "von ANI öffnen kann, mit einem Schlüssel auf diesem Computer. Nichts davon geht an uns, die Macher von "
               "ANI: Wir bekommen und behalten nichts davon. Zum Ansehen tippe hier /memory oder starte ani-memory "
               "show in einem Terminal. Für eine Kopie starte ani-memory export mit einem leeren Ordner von dir. Zum "
               "Löschen starte ani-memory delete. ANI selbst kann es nie löschen. Wenn du ANI ins Internet lässt, "
-              "sehen die Websites, auf denen es für dich sucht, diese Suchen, nach ihren eigenen Bedingungen.",
+              "sehen die Websites, auf denen es für dich sucht und die es für dich öffnet, diese Suchen und Besuche, "
+              "nach ihren eigenen Bedingungen.",
         "pt": "Você. Sua memória fica só neste computador, em arquivos trancados que só a sua cópia do ANI consegue "
               "abrir, com uma chave guardada neste computador. Nada vai para nós, os criadores do ANI: nunca "
               "recebemos nem guardamos nada dela. Para vê-la, digite /memory aqui ou rode ani-memory show num "
               "terminal. Para fazer uma cópia, rode ani-memory export e uma pasta vazia sua. Para apagá-la, rode "
               "ani-memory delete. O próprio ANI nunca pode apagá-la. Se você deixar o ANI usar a internet, os sites "
-              "onde ele pesquisa para você veem essas pesquisas, sob os termos deles.",
+              "onde ele pesquisa e que ele abre para você veem essas pesquisas e visitas, sob os termos deles.",
         "it": "Tu. La tua memoria è conservata solo su questo computer, in file chiusi a chiave che solo la tua "
               "copia di ANI può aprire, con una chiave tenuta su questo computer. Niente arriva a noi, chi fa ANI: "
               "non ne riceviamo né conserviamo nulla. Per vederla, scrivi /memory qui o esegui ani-memory show in un "
               "terminale. Per farne una copia, esegui ani-memory export e una tua cartella vuota. Per cancellarla, "
               "esegui ani-memory delete. ANI da solo non può mai cancellarla. Se permetti ad ANI di usare internet, "
-              "i siti dove cerca per te vedono quelle ricerche, secondo le loro condizioni."},
+              "i siti dove cerca e che apre per te vedono quelle ricerche e visite, secondo le loro condizioni."},
     # The same question from someone who is NOT this computer's owner (sandcrawler review item 2, 2026-12-18): in v1
     # everyone shares one key and the owner can open every person's folder with ani-memory export on the host, so it
     # promises separation from the other people in the chat, never secrecy from the owner. ani-memory is the owner's
@@ -268,38 +270,40 @@ FIXED = {
               "it reads only your own part. It is kept only on this computer, in locked files, with a key kept on "
               "this computer. Nothing goes to us, the makers of ANI: we never receive or keep any of it. The owner "
               "of this computer can open it, and can copy or delete it. To see it, type /memory here. If ANI may use "
-              "the internet here, the websites it searches for you see those searches, under their own terms.",
+              "the internet here, the websites it searches and opens for you see those searches and visits, under "
+              "their own terms.",
         "es": "Tu memoria se guarda aparte de la de las demás personas que usan ANI en este ordenador: cuando hablas "
               "con ANI, solo lee tu propia parte. Se guarda solo en este ordenador, en archivos cerrados con llave, "
               "con una clave guardada en este ordenador. Nada nos llega a nosotros, los creadores de ANI: nunca "
               "recibimos ni guardamos nada de ella. El dueño de este ordenador puede abrirla, y también copiarla o "
               "borrarla. Para verla, escribe /memory aquí. Si ANI puede usar internet aquí, los sitios web donde "
-              "busca por ti ven esas búsquedas, bajo sus propias condiciones.",
+              "busca y que abre por ti ven esas búsquedas y visitas, bajo sus propias condiciones.",
         "fr": "Votre mémoire est gardée à part de celle des autres personnes qui utilisent ANI sur cet ordinateur : "
               "quand vous parlez avec ANI, il ne lit que votre propre partie. Elle est gardée uniquement sur cet "
               "ordinateur, dans des fichiers verrouillés, avec une clé gardée sur cet ordinateur. Rien ne nous "
               "parvient, à nous qui faisons ANI : nous n'en recevons ni n'en gardons rien. Le propriétaire de cet "
               "ordinateur peut l'ouvrir, et aussi la copier ou la supprimer. Pour la voir, tapez /memory ici. Si ANI "
-              "peut utiliser internet ici, les sites où il cherche pour vous voient ces recherches, selon leurs "
-              "propres conditions.",
+              "peut utiliser internet ici, les sites où il cherche et qu'il ouvre pour vous voient ces recherches "
+              "et ces visites, selon leurs propres conditions.",
         "de": "Dein Gedächtnis wird getrennt von dem der anderen Menschen gehalten, die ANI auf diesem Computer "
               "nutzen: Wenn du mit ANI sprichst, liest es nur deinen eigenen Teil. Es bleibt nur auf diesem "
               "Computer, in verschlossenen Dateien, mit einem Schlüssel auf diesem Computer. Nichts davon geht an "
               "uns, die Macher von ANI: Wir bekommen und behalten nichts davon. Der Besitzer dieses Computers kann "
               "es öffnen, kopieren oder löschen. Zum Ansehen tippe hier /memory. Wenn ANI hier ins Internet darf, "
-              "sehen die Websites, auf denen es für dich sucht, diese Suchen, nach ihren eigenen Bedingungen.",
+              "sehen die Websites, auf denen es für dich sucht und die es für dich öffnet, diese Suchen und Besuche, "
+              "nach ihren eigenen Bedingungen.",
         "pt": "Sua memória fica separada da das outras pessoas que usam o ANI neste computador: quando você fala "
               "com o ANI, ele lê só a sua parte. Ela fica só neste computador, em arquivos trancados, com uma chave "
               "guardada neste computador. Nada vai para nós, os criadores do ANI: nunca recebemos nem guardamos nada "
               "dela. O dono deste computador pode abri-la, e também copiá-la ou apagá-la. Para vê-la, digite "
-              "/memory aqui. Se o ANI puder usar a internet aqui, os sites onde ele pesquisa para você veem essas "
-              "pesquisas, sob os termos deles.",
+              "/memory aqui. Se o ANI puder usar a internet aqui, os sites onde ele pesquisa e que ele abre para você veem "
+              "essas pesquisas e visitas, sob os termos deles.",
         "it": "La tua memoria è tenuta separata da quella delle altre persone che usano ANI su questo computer: "
               "quando parli con ANI, legge solo la tua parte. È conservata solo su questo computer, in file chiusi "
               "a chiave, con una chiave tenuta su questo computer. Niente arriva a noi, chi fa ANI: non ne "
               "riceviamo né conserviamo nulla. Il proprietario di questo computer può aprirla, e anche copiarla o "
-              "cancellarla. Per vederla, scrivi /memory qui. Se ANI può usare internet qui, i siti dove cerca per te "
-              "vedono quelle ricerche, secondo le loro condizioni."},
+              "cancellarla. Per vederla, scrivi /memory qui. Se ANI può usare internet qui, i siti dove cerca e che apre per te "
+              "vedono quelle ricerche e visite, secondo le loro condizioni."},
     "unsure": {"en": "I'm not sure if I can do that. Let me check.",
                "es": "No estoy seguro de poder hacer eso. Déjame comprobarlo.",
                "fr": "Je ne suis pas sûr de pouvoir le faire. Je vérifie.",
@@ -358,7 +362,8 @@ def permission_reply(text, lang):
     return fixed("perm_show", lang)
 
 
-# Tools this version has, per capability. Internet is used for updates only: no web lookup tool yet.
+# Tools this version has, per capability, that gate.decide lets through on its own. The governor takes web search
+# and page reading (web_search, web_fetch) before decide() is reached, so internet stays False here.
 TOOLS = {"internet": False, "files": False, "computer": False}
 
 

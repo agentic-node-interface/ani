@@ -66,6 +66,7 @@ KNOWN = (
     ("tailscale", "link", "situation.tailnet_status"),
     ("nodes", "link", "situation.ani_nodes"),
     ("web_search", "tool", ""),      # absent until a search backend exists (plan: SearXNG in the pod)
+    ("web_fetch", "tool", "capabilities.check_internet"),   # read one public page (webpage.py)
 )
 
 
@@ -159,6 +160,10 @@ def build(caps, mem, ts_state, ani_nodes, this_node, previous=None):
             c.live = c.enabled and situation.search_ready()
             c.reason = ("SearXNG in the pod" + ("" if c.live else ", not answering")) if c.enabled else \
                 "internet is off on this computer"
+        elif name == "web_fetch":
+            c.enabled, c.reason = bool((caps.get("internet") or (False,))[0]), (caps.get("internet") or (False, ""))[1]
+            c.live = c.enabled                              # the internet check that just ran is its verify tool
+            c.reason = ("reads public pages; " + c.reason) if c.enabled else "internet is off on this computer"
         elif name in ("tailscale", "nodes"):
             c.enabled = ts_state != "not connected (no Tailscale in this pod)"
             c.live = ani_nodes is not None
@@ -243,7 +248,7 @@ OWNER = "owner"
 #   2. the tool is in that person's tools list in users.json ("*" = every tool);
 #   3. the tool's state is ready: State.TESTED or State.USED.
 # No one, the owner included, gets past a machine grant that is off; users.json can only narrow, never widen.
-GRANT_OF = {"web_search": "internet", "tailscale": "internet", "internet": "internet", "files": "files",
+GRANT_OF = {"web_search": "internet", "web_fetch": "internet", "tailscale": "internet", "internet": "internet", "files": "files",
             "computer": "computer"}
 
 

@@ -89,7 +89,7 @@ devices and `ani-pair remove NAME` takes one away.
 - **Speed.** The first answer after a start can take a minute or two. After that, a server with one Arm core
   answers a short question in about 10 to 15 seconds. More cores are faster.
 - **Memory of your chats.** ANI remembers what you ask through the page: your name, what you told it to remember
-  and where you left off, for each paired person separately. An answer made from a web search is not kept, only
+  and where you left off, for each paired person separately. An answer made from a web search or a web page is not kept, only
   your question. To look at your memory or remove a fact, chat in a terminal on the server:
   `systemctl --user stop ani`, then `~/.local/bin/ani-chat` (`/memory`, `/forget WORDS`), and afterwards
   `systemctl --user start ani`.

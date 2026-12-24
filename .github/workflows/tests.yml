@@ -76,6 +76,9 @@ jobs:
       - name: Phone and API questions are remembered (handed to the one writer, tagged for the person, never dropped)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_api_remembers.py
+      - name: ANI reads web pages (public https pages only, limits, readable text, marked block, event log; no internet needed)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_webpage.py
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
         if: runner.os == 'Windows'
         shell: bash

@@ -1,5 +1,5 @@
 # The internet tool. Draft defaults 2026-12-14: Phil reviews this one first.
-meaning = "Reach the internet, checked live. Fetching pages for the person comes in a later version."
+meaning = "Reach the internet, checked live. With it on, ANI can search the web (web_search) and read public web pages (web_fetch)."
 verify_tool = "capabilities.check_internet"
 
 [config]

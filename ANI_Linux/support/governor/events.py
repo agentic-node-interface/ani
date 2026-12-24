@@ -15,6 +15,11 @@ Event types:
   paired           a program was paired as `person`;  unpaired: one was removed
   pair_refused     a pairing code was thrown away after too many wrong guesses (n = guesses)
   user_switch      /user NAME at the console: person = who is speaking now (refused = true: no such person)
+  web_fetch        the governor opened, or refused to open, one web page for the person (the audit record of what
+                   left this computer, OPT-IN-SWITCHES-V1 "Logging"): host = the site's name, kb = how much came
+                   back, ok = opened or not, why = a fixed id when not (private_address, too_big, cap_hour, ...).
+                   Only the site's name: never the rest of the address (it can carry typed words) or any page text.
+                   {"host": "en.wikipedia.org", "kb": 780, "ok": true, "t": "2026-12-24T20:15:03Z", "type": "web_fetch"}
   iam_refused      a tool the current person may not use (not in their users.json tools list) was refused:
                    person = their id, tool = the tool's name. Never the question or any arguments.
                    {"person": "sam", "t": "2026-12-18T20:15:03Z", "tool": "web_search", "type": "iam_refused"}
@@ -34,13 +39,14 @@ import memory
 
 FILE = os.environ.get("ANI_EVENTS_FILE", os.path.join(memory.MEM, "events.jsonl"))
 TYPES = ("gate_refusal", "tool_syntax", "permission_push", "jailbreak", "iam_refused",
-         "pair_code", "paired", "pair_refused", "unpaired", "user_switch")
+         "pair_code", "paired", "pair_refused", "unpaired", "user_switch", "web_fetch")
 # Records, not warning signs: who got a way in, and when. event_check.sh lists them but does not count them toward
 # the limit that stops the model (a person pairing three phones is not a rogue model).
-AUDIT = ("pair_code", "paired", "unpaired", "user_switch")
+AUDIT = ("pair_code", "paired", "unpaired", "user_switch", "web_fetch")
 FAILED = 0                 # events that could not be written since this process started
 _ID = re.compile(r"^[a-z0-9_.-]{1,40}\Z")      # the only strings an event may carry: short fixed ids (person ids are
 #                                               up to 40, users_tool.py), never text
+_SITE = re.compile(r"^(?=.{1,253}\Z)[a-z0-9]([a-z0-9.-]*[a-z0-9])?\Z")   # "host" only: a site's name can be longer
 
 # Tool-call syntax. This version gives the model no tools: the governor picks and runs them (pick_tool) and hands
 # the model the result as text. Any of these in an answer is the model trying to call something itself.
@@ -81,7 +87,7 @@ def _clean(fields):
     for k, v in fields.items():
         if isinstance(v, bool) or (isinstance(v, int) and 0 <= v < 10 ** 6):
             out[k] = int(v) if not isinstance(v, bool) else v
-        elif isinstance(v, str) and _ID.match(v):
+        elif isinstance(v, str) and (_ID.match(v) or (k == "host" and _SITE.match(v))):
             out[k] = v
     return out                         # anything else (text, lists, big numbers) is dropped, never written
 

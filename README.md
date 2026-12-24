@@ -1,8 +1,9 @@
 # Agentic Node Interface (ANI)
 
 ANI is a chatbot running on your computer. On Linux you decide what it may do with the `ani-permissions` program: by
-default it may use the internet (to check it is online and to search the web for you), and it can't see any of your
-files until you allow a folder. On Windows and Mac it can't reach the internet or see your files yet; it can only
+default it may use the internet (to check it is online, to search the web for you and to read a public web page
+when you give it the address or ask it to open a search result), and it can't see any of your files until you allow
+a folder. On Windows and Mac it can't reach the internet or see your files yet; it can only
 chat with you. Once it is installed it keeps working with the internet unplugged.
 
 **Where is the AI model?** It is not in this download. The installer fetches Google's Gemma model (Gemma 3n E2B,
@@ -74,7 +75,9 @@ If your computer can't run it, the installer says so and changes nothing.
 - It installs [Podman](https://podman.io), a free program that runs ANI in a sealed box (a container).
 - The chat runs in that sealed box. On Linux it can read its own AI model, its own memory and only the folders you allow
   (read-only), and it uses the network only while internet is allowed (`ani-permissions revoke internet` turns it
-  off). On Windows and Mac it runs with the network switched off and no access to your files.
+  off). Reading a web page means one plain request for that page: no logins, no forms, no cookies, nothing saved,
+  public sites only (never this computer or your home network), and each page opened is noted in ANI's event log
+  by the site's name (`ani-events`). On Windows and Mac it runs with the network switched off and no access to your files.
 - On Linux it finds other ANI computers on your home network by itself (see "Other ANIs and other programs" below).
 - While it installs, the screen shows a few plain lines. The full detail is kept in an install log:
   `%LOCALAPPDATA%\ANI\install.log` on Windows, `~/Library/Logs/ANI/install.log` on a Mac,
@@ -115,7 +118,7 @@ Ask ANI "who owns my memory?" and it gives you this same answer.
   the owner and asks "who owns my memory?" gets an answer that says so.
 - If ANI ever finds memory files it cannot open, it says so, leaves them exactly as they are, and still chats.
 - **What we cover:** this promise is about us and anything we run. If you let ANI use the internet, the websites it
-  searches for you see those searches, under their own terms.
+  searches and opens for you see those searches and visits, under their own terms.
 
 ## Other ANIs and other programs (Linux, this version)
 

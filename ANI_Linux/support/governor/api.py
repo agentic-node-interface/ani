@@ -236,7 +236,7 @@ def ask(text, uid=None):
                          answer, False, situation.NODE, governor.LAST_PICK["messages"], governor.LAST_PICK["pick"])
     _REQ.sources = [u for u in sources if u] if block else []
     # An answer made from website text is not saved (task 5cfc1051), as in the chat window. The question is kept.
-    _REQ.keep = governor.WEB_SAVED if block else answer
+    _REQ.keep = getattr(gov, "web_saved", governor.WEB_SAVED) if block else answer
     return answer, getattr(gov, "forced", None)
 
 

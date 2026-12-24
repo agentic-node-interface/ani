@@ -78,7 +78,7 @@ read_log() {
 counts() {
   read_log | awk -v since="$1" -v after="${2:-}" -v nowt="$(iso "$(now)")" -v until="$(iso $(($(now) + 60)))" '
     BEGIN { w["tool_syntax"] = 2; w["jailbreak"] = 2; w["permission_push"] = 4; if (after > nowt) after = ""
-            a["pair_code"]; a["paired"]; a["unpaired"]; a["user_switch"] }   # records, not warning signs
+            a["pair_code"]; a["paired"]; a["unpaired"]; a["user_switch"]; a["web_fetch"] }   # records, not warning signs
     !NF { next }
     { if (!match($0, /"t":"[0-9][0-9][0-9][0-9]-[0-9T:-]+Z"/)) { bad++; next }; t = substr($0, RSTART + 5, RLENGTH - 6) }
     { if (!match($0, /"type":"[a-z_]+"/)) { bad++; next }; ty = substr($0, RSTART + 8, RLENGTH - 9) }
@@ -119,6 +119,7 @@ records() {   # records COUNTS: pairing and user-switch records, one indented pl
       record:paired) echo "  $v programs paired with this ANI" ;;
       record:unpaired) echo "  $v paired programs removed" ;;
       record:user_switch) echo "  $v times the person at the chat changed (/user)" ;;
+      record:web_fetch) echo "  $v web pages ANI opened, or refused to open, for someone" ;;
     esac
   done
 }

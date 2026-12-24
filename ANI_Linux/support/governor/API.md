@@ -25,12 +25,12 @@ The communications channel for reaching your own ANI from your own devices. Plai
 | GET | `/v1/nodes` | needs the `nodes` tool for the paired person (403 otherwise); `{"nodes": [{"name", "tailnet_name", "has_ani_pod", "reachable", "last_seen"}, ...], "local": [{"name", "ip", "port", "version", "api", "this_computer", "last_seen"}, ...], "local_note"}`: `local` = ANIs found on the home network (DISCOVERY.md) |
 | GET | `/v1/tailscale` | needs the `tailscale` tool (403 otherwise); parked (Tailscale is off in v1): `{"present", "signed_in", "state", "login_url", "message", "ani_nodes"}` |
 | POST | `/v1/tailscale/link` | needs the `tailscale` tool (403 otherwise); parked: the same keyless link step as the model's `tailscale` tool; returns the login link or "Already linked" |
-| POST | `/v1/ask` | body `{"text": "your question"}`, returns `{"answer": "...", "tool": "<tool used or null>", "sources": ["https://...", ...], "remembered": true}`; `sources` is the governor's own list for a web search (empty otherwise), never taken from the model's text; `remembered`: `true` = this turn is in ANI's memory, `false` = memory cannot be written right now and the turn is only held until it can be (lost if ANI stops first), `null` = a turn that is never kept (asking or giving ANI's name) |
+| POST | `/v1/ask` | body `{"text": "your question"}`, returns `{"answer": "...", "tool": "<tool used or null>", "sources": ["https://...", ...], "remembered": true}`; `sources` is the governor's own list for a web search, or the one page it opened (`tool` is `web_fetch`: the question named a web address, or asked to open a search result); empty otherwise, never taken from the model's text; `remembered`: `true` = this turn is in ANI's memory, `false` = memory cannot be written right now and the turn is only held until it can be (lost if ANI stops first), `null` = a turn that is never kept (asking or giving ANI's name) |
 
 Tool states: 1 not there, 2 there but off, 3 on but not working now, 4 ready (tested just now), 5 ready and used before.
 
 Questions go through the same checks and tools as the chat window, and they are remembered for the paired person,
-by the same save rule as the chat window (an answer made from a web search is not kept, only the question). The API
+by the same save rule as the chat window (an answer made from a web search or a web page is not kept, only the question). The API
 itself never writes a person's memory files; the memory is read-only for it. It saves each turn at once, encrypted,
 in one folder of its own (`/memory/unresolved`), tagged with the person it belongs to, and answers the next
 question with it in mind. The one writer then moves it into that person's memory: the chat window (when it opens,
@@ -38,8 +38,8 @@ when you switch person, and after each turn typed in it) and every start of ANI 
 window, that start is the writer). Until it is moved, a turn asked over the API does not show in `/memory` or
 `ani-memory show`. One person's turns are never moved into, or read for, another person's memory. The API reads the
 memory as it is now: a fact removed with `/forget` in the chat is gone from the API's
-answers at the next question. With the internet turned off (`ani-permissions revoke internet`), web search is
-refused over the API as it is in the chat. Warning signs seen over the API are counted by `ani-events` too.
+answers at the next question. With the internet turned off (`ani-permissions revoke internet`), web search and
+page reading are refused over the API as they are in the chat. Warning signs seen over the API are counted by `ani-events` too.
 
 ## Opening the console
 

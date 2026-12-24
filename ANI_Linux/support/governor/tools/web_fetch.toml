@@ -1,0 +1,13 @@
+meaning = "Open one public web page (an address the person gives, or a search result) and read its text."
+verify_tool = "capabilities.check_internet"
+
+[config]
+method = "GET over https only: no forms, no logins, no cookies, nothing saved"
+destinations = "public sites only: never this computer, the home network or the tailnet"
+kinds = "pages of text (HTML or plain text); no PDFs, pictures or downloads"
+max_bytes = 2000000
+timeout_s = 15
+max_chars = 4000                   # how much of the page's text the model is given
+per_hour = 60
+per_day = 300
+# The limits can be lowered here. A number above the built-in one is ignored (webpage.py DEFAULTS).

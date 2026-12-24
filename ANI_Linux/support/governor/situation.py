@@ -202,7 +202,10 @@ def tool_memory(mem):
         facts, "" if facts == 1 else "s")
 
 
-TOOLS = ("none", "time", "nodes", "reach", "memory", "registry", "config", "web_search", "tailscale")
+TOOLS = ("none", "time", "nodes", "reach", "memory", "registry", "config", "web_search", "tailscale", "web_fetch")
+# What the model may name in the tool-pick pass. web_fetch is never the model's to pick: the governor opens a page
+# only for an address the person typed or one of its own search results (governor.Governor.gate).
+PICKABLE = tuple(t for t in TOOLS if t != "web_fetch")
 SEARCH_URL = os.environ.get("ANI_SEARCH_URL", "http://127.0.0.1:8888")
 BUILDER = os.environ.get("ANI_BUILDER", "Phil")
 
@@ -244,6 +247,40 @@ def web_search(query, url=None):
                         "url": str(x.get("url") or "")} for x in results]
     return " ".join("[%d] %s: %s (%s)" % (i + 1, x.get("title", "").strip(), (x.get("content") or "").strip()[:200],
                                           x.get("url", "")) for i, x in enumerate(results))
+
+
+PAGE_FAILED = "I could not open that page."
+
+
+def last_page():
+    """The page this thread just opened ({"url", "host", "title", "text", "cut"}), handed over once, or None."""
+    got, _SEARCH.page = getattr(_SEARCH, "page", None), None
+    return got
+
+
+def web_fetch(url, caps=None):
+    """Opens one public web page through webpage.py and keeps it for last_page(). Returns one plain sentence. Every
+    try is one line in the event log: the site's name, how much came back, opened or refused. Refused outright
+    when internet is off, whoever calls it."""
+    import events
+    import registry
+    import webpage
+    _SEARCH.page = None
+    if caps is not None and not (caps.get("internet") or (False,))[0]:
+        events.record("web_fetch", ok=False, why="internet_off")
+        return PAGE_FAILED + " Internet is off on this computer."
+    host = ""
+    try:
+        host = webpage.parse(url)[0]
+        page = webpage.fetch(url, registry.config_for("web_fetch"))
+    except webpage.Refused as e:
+        events.record("web_fetch", host=host, ok=False, why=e.why)
+        return "%s %s" % (PAGE_FAILED, e)
+    events.record("web_fetch", host=page["host"], ok=True, kb=(page["bytes"] + 1023) // 1024)
+    _SEARCH.page = page
+    return "Opened %s." % page["url"]
+
+
 REGISTRY = os.environ.get("ANI_REGISTRY", "/memory/registry.json")
 
 
@@ -272,7 +309,7 @@ def tool_config(line):
     return "Configuration of the %s tool: %s." % (names[0], "; ".join("%s = %s" % kv for kv in cfg.items()))
 
 
-USE_OF = {"tailscale": "tailscale", "web_search": "web_search", "time": "situation", "reach": "situation", "registry": "situation", "nodes": "nodes", "memory": "memory"}
+USE_OF = {"tailscale": "tailscale", "web_search": "web_search", "web_fetch": "web_fetch", "time": "situation", "reach": "situation", "registry": "situation", "nodes": "nodes", "memory": "memory"}
 
 
 def run_tool(name, caps, mem, line=""):
@@ -299,6 +336,8 @@ def run_tool(name, caps, mem, line=""):
             return web_search(line) if search_ready() else "Web search is not working right now."
         if name == "tailscale":
             return tool_tailscale()
+        if name == "web_fetch":
+            return web_fetch(line, caps)        # line is the address the governor chose, never the model's text
     except Exception as exc:      # a broken tool must say so, never stop the chat
         return "The %s check did not work just now (%s)." % (name, type(exc).__name__)
     return ""

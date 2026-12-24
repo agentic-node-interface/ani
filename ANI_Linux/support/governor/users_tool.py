@@ -10,8 +10,8 @@ network-less container on the memory volume, so this is the one code path that c
 Rules (plan review, sandcrawler 3 and threepio 3):
 - The name becomes a safe id (lowercase, spaces to "-", [a-z0-9][a-z0-9_-]{0,39}); the typed name is kept as "name".
   "owner", ".", "..", slashes and a name that matches someone already there (Sam / sam / SAM) are refused.
-- The owner cannot be removed. Only known tool names are accepted, and only tools this ANI may use at all: web_search
-  and tailscale need internet on (ani-permissions allow internet first).
+- The owner cannot be removed. Only known tool names are accepted, and only tools this ANI may use at all: web_search,
+  web_fetch and tailscale need internet on (ani-permissions allow internet first).
 - users.json is written whole to a temporary file and renamed into place (0600), so a running ANI never reads half a
   file. Memory folders are only ever inside the memory volume (memory.folder checks it).
 - Remove keeps the memory folder unless "delete" is typed (or --delete given): anything else keeps it. What they
@@ -33,7 +33,7 @@ import situation
 
 DEFAULT_TOOLS = ["time", "memory", "registry"]
 KNOWN_TOOLS = [t for t in situation.TOOLS if t != "none"]
-NEEDS_INTERNET = ("web_search", "tailscale")
+NEEDS_INTERNET = ("web_search", "web_fetch", "tailscale")
 
 
 def fail(msg):
