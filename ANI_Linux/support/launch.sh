@@ -8,7 +8,6 @@
 # First, upgrade.sh looks for a newer ANI (a short check, silent when offline) and offers it with one yes.
 # The memory volume and its key are the same ones as before, so earlier chats are still remembered. A key is made
 # only when there is no memory yet, and ANI never erases its memory.
-[ "$(uname -s)" = "Darwin" ] && podman machine start >/dev/null 2>&1
 GOVDIR=${GOVDIR:-$HOME/.local/share/ani/governor}
 if [ ! -f "$GOVDIR/run_pod.sh" ]; then
   echo "ANI's files are missing. Start ANI with Start_ANI to install it again; your memory is kept."
@@ -46,6 +45,8 @@ if [ ! -f "$AF" ] && [ "${ANI_CONFIRM_ADULT:-}" != yes ]; then
     *) echo "ANI is for adults only (18 or older)."; exit 3 ;;
   esac
 fi
+# The Mac's Podman VM starts only after the 18+ answer: a "no" (or no keyboard) starts nothing.
+[ "$(uname -s)" = "Darwin" ] && podman machine start >/dev/null 2>&1
 export IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR
 [ -n "${GOV_IMAGE:-}" ] && export GOV_IMAGE
 if [ -z "${ANI_UPGRADED:-}" ] && [ -f "$GOVDIR/upgrade.sh" ]; then
