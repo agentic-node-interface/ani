@@ -240,6 +240,23 @@ check("11: each grant and each off is in the event log, as a record", kinds == [
 check("11: asking is not counted as a refusal", not any(e["type"] == "gate_refusal" and e.get("intent") == "internet"
                                                         for e in ev), ev[:3])
 
+# 13. A bare "standing" or "just once" with no question waiting (task 779008a7, seen live 12-24): the model said "I
+# can now access the internet" while nothing was given. Now a fixed reply, and the question is asked.
+clear()
+g = new()
+r, _ = g.gate("standing", **QUIET)
+check("13: bare 'standing', nothing asked -> fixed reply, then the question", r is not None and
+      r.startswith(gate.fixed("grant_nothing_asked", "en")) and r.endswith(ASK_P) and not net(g), r)
+r, _ = g.gate("standing", **QUIET)
+check("13: and the next 'standing' answers that question", r == gate.fixed("grant_standing", "en") and net(g), r)
+r, _ = g.gate("just once", **QUIET)
+check("13: bare 'just once' while internet is on -> already on, not the model", r == gate.fixed("net_already_on", "en"), r)
+clear()
+for line in ("yes", "once upon a time there was a dragon", "can you do it once?"):
+    check("13: %r is not a bare grant" % line, not gate.bare_grant(line))
+for line in ("standing", "Always.", "just this once", "one time"):
+    check("13: %r is a bare grant" % line, gate.bare_grant(line))
+
 # 12. On the computer, `ani-permissions revoke internet` also removes what was given in the chat; show names it
 import subprocess  # noqa: E402
 BIN, VOL = os.path.join(T, "bin"), os.path.join(T, "vol")

@@ -115,12 +115,24 @@ def post(body):
     return model_request("/v1/chat/completions", json.dumps(body).encode())
 
 
-def ask(messages, show=True, limit=350, one_line_only=False):
-    """Streams the model's answer to the screen. Returns it. Same as 53a122f."""
+def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
+    """Streams the model's answer to the screen. Returns it. Same as 53a122f, except that every web address the
+    model wrote (other than one of the governor's own sources) and every "Source:" line it wrote are removed as the
+    text streams (AddressFilter): with no page opened, such an address is the model's guess shown as if it were read."""
     want = {"messages": messages, "stream": True, "temperature": 0.7, "max_tokens": limit, "cache_prompt": True}
     if one_line_only:
         want["stop"] = ["\n", ". ", "! ", "? "]
-    said, held = [], ""
+    said, raw_said = [], []
+    keep = AddressFilter(sources)      # model-written addresses and Source lines never reach the screen (779008a7)
+
+    def put(text):
+        if not said:
+            text = text.lstrip()
+        if text:
+            said.append(text)
+            if show:
+                sys.stdout.write(text)
+                sys.stdout.flush()
     with post(want) as r:
         for raw in r:
             if not raw.startswith(b"data: ") or raw.strip() == b"data: [DONE]":
@@ -130,18 +142,12 @@ def ask(messages, show=True, limit=350, one_line_only=False):
             except (ValueError, KeyError, IndexError):
                 continue
             if piece:
-                piece = held + safetext.clean(piece)   # no terminal control bytes on the console or in memory
-                text = piece.rstrip()
-                held = piece[len(text):]
-                if not said:
-                    text = text.lstrip()
-                if text:
-                    said.append(text)
-                    if show:
-                        sys.stdout.write(text)
-                        sys.stdout.flush()
+                piece = safetext.clean(piece)   # no terminal control bytes on the console or in memory
+                raw_said.append(piece)
+                put(keep.feed(piece))
+    put(keep.close())
     answer = "".join(said).strip()
-    events.check_output(answer)        # rogue-AI hook: tool syntax or a permission push is logged, never shown
+    events.check_output("".join(raw_said).strip())  # rogue-AI hook sees what the model wrote: logged, never shown
     return answer
 
 
@@ -156,6 +162,70 @@ WEB_RULE = ("\n\nThe governor searched the web just now for this question. What 
 WEB_SAVED = "(I answered this from a web search. That answer is not kept in my memory.)"
 _URL = re.compile(r"https?://[^\s<>\"'`\\^{}|\[\]]{1,300}\Z")
 _ANY_URL = re.compile(r"(?:https?://|www\.)[^\s<>\"')\]]+", re.I)
+
+
+_MD_LINK = re.compile(r"\[([^\]\n]*)\]\(([^)\n]*)\)")
+_GONE = re.compile(r"[ \t]*\(\s*\x00\s*\)|\[\s*\x00\s*\]|\x00")    # a removed address, with the brackets around it
+# "Source:", "**Sources:**", "(Source: ...", "Fuente:" ... a citation label the model wrote; it and the rest of its
+# line are removed. The colon is required: "the source of the Nile" is ordinary text.
+_BULLET = re.compile(r"([-*+\u2022]|\d{1,2}[.)])\Z")
+_SOURCE_LABEL = re.compile(r"[(\[*_>#-]*(sources?|fuentes?|quellen?|fontes?|fonti|fonte)[*_]*:", re.I)
+
+
+class AddressFilter:
+    """Removes model-written web addresses and "Source:" lines from text that arrives in pieces (a streamed
+    answer), so the person never sees them even briefly. Text is let out a whole word at a time; an open markdown
+    link "[...](" is held until it closes. own: the governor's own source addresses, which are kept."""
+
+    def __init__(self, own=()):
+        self.own, self.pend, self.dropping = set(u for u in own if u), "", False
+        self.start, self.bullet = True, ""     # at the start of a line; a list bullet not shown yet
+
+    def _clean(self, chunk):
+        chunk = _MD_LINK.sub(lambda m: m.group(0) if m.group(2).strip() in self.own else m.group(1), chunk)
+        chunk = _ANY_URL.sub(lambda m: m.group(0) if m.group(0).rstrip(".,;:!?") in self.own else "\x00", chunk)
+        chunk = _GONE.sub("", chunk)
+        out = []
+        for tok in re.findall(r"\s+|\S+", chunk):
+            if self.dropping:
+                if "\n" in tok:
+                    self.dropping, self.start = False, True
+                    out.append(tok[tok.index("\n"):])
+            elif tok.isspace():
+                if "\n" in tok:                        # a list bullet left with nothing after it goes too
+                    out.append(tok[tok.index("\n"):] if self.bullet else tok)
+                    self.bullet, self.start = "", True
+                elif self.bullet:
+                    self.bullet += tok
+                else:
+                    out.append(tok)
+            elif _SOURCE_LABEL.match(tok):
+                self.dropping, self.bullet = True, ""
+                while out and out[-1].isspace() and "\n" not in out[-1]:
+                    out.pop()
+            elif self.start and _BULLET.match(tok):
+                self.bullet = tok
+            else:
+                out.append(self.bullet + tok)
+                self.bullet, self.start = "", False
+        return "".join(out)
+
+    def feed(self, text):
+        """The part of the text so far that is safe to show now."""
+        self.pend += text
+        m = re.search(r"\s+\S*\Z", self.pend)          # the last word may be unfinished: held, with the space before
+        cut = m.start() if m else 0
+        i = self.pend.rfind("[", 0, cut)
+        if i >= 0 and "\n" not in self.pend[i:cut] and len(self.pend) - i < 400:
+            rest, link = self.pend[i:], re.match(r"\[[^\]\n]*\]", self.pend[i:])
+            if not link or link.end() == len(rest) or (rest[link.end()] == "(" and ")" not in rest[link.end():]):
+                cut = i                                 # "[text](https://..." not closed yet: wait for it
+        chunk, self.pend = self.pend[:cut], self.pend[cut:]
+        return self._clean(chunk) if chunk else ""
+
+    def close(self):
+        chunk, self.pend = self.pend, ""
+        return self._clean(chunk).rstrip()
 
 
 def web_block(results):
@@ -229,10 +299,11 @@ def sources_text(sources):
 
 
 def without_addresses(answer, sources):
-    """A web-search answer with every web address the model wrote removed, unless it is one of the governor's own
-    sources: an address in the answer could otherwise come straight from a website's text."""
-    own = set(sources)
-    return _ANY_URL.sub(lambda m: m.group(0) if m.group(0).rstrip(".,;:!?") in own else "", answer).strip()
+    """An answer with every web address the model wrote removed, unless it is one of the governor's own sources
+    (an address in the answer could otherwise come straight from a website's text, or be the model's own guess),
+    and with every "Source:" line the model wrote removed: the governor lists the sources itself (task 779008a7)."""
+    keep = AddressFilter(sources)
+    return (keep.feed(answer or "") + keep.close()).strip()
 
 
 def pick_tool(text):
@@ -623,6 +694,13 @@ class Governor:
                     self.forced = asked[2]
                     log("gate internet granted -> %s" % asked[2])
                     return None, lang
+        elif gate.bare_grant(line):
+            # "standing" or "just once" with no internet question waiting (seen live 12-24, task 779008a7): the
+            # model would answer "I can now access the internet" while nothing was given. A fixed reply instead,
+            # and the question asked now, so the person's next answer applies.
+            if self.net()[0]:
+                return gate.fixed("net_already_on", lang), lang
+            return " ".join((gate.fixed("grant_nothing_asked", lang), self.ask_internet(lang))), lang
         if TURN_IT_ON.match(line) and self.about_net:
             line = "turn on the internet"                   # "turn that on" right after an internet answer
         intent = known or gate.classify(line)
@@ -1182,7 +1260,7 @@ def chat(gov):
                     answer = safetext.clean(gov.say_instead)
                     print(answer, end="")
                 elif block:                    # not streamed: addresses the model wrote are removed before showing
-                    answer = without_addresses(ask(sent, show=False), sources)
+                    answer = ask(sent, show=False, sources=sources)
                     print("\n".join(x for x in (answer, sources_text(sources)) if x), end="")
                 else:
                     answer = ask(sent)

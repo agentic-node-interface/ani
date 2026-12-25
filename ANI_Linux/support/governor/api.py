@@ -251,9 +251,7 @@ def ask(text, uid=None):
     if getattr(gov, "say_instead", ""):         # a page that was not opened: the governor's own sentence, no model
         _REQ.keep = gov.say_instead
         return (note + "\n" if note else "") + gov.say_instead, getattr(gov, "forced", None)
-    answer = governor.ask(sent, show=False)
-    if block:
-        answer = governor.without_addresses(answer, sources)
+    answer = governor.ask(sent, show=False, sources=sources if block else ())   # addresses removed on every turn
     if note:
         answer = note + "\n" + answer
     tool = getattr(gov, "last_tool", (None, ""))

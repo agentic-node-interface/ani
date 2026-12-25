@@ -105,7 +105,8 @@ def fresh_api():
 # Stubs: the model answers "stub", the tool pick is always web_search, and the search itself is counted, never run.
 SENT, RAN, ANSWER = [], [], ["stub answer"]
 REAL_RUN_TOOL = situation.run_tool
-governor.ask = lambda sent, **kw: SENT.append(sent) or ANSWER[0]
+# ask() removes model-written addresses itself (task 779008a7): the fake does too, with its caller's sources.
+governor.ask = lambda sent, **kw: SENT.append(sent) or governor.without_addresses(ANSWER[0], kw.get("sources", ()))
 governor.pick_tool = lambda line: "web_search"
 situation.run_tool = lambda name, caps, mem, line: RAN.append(name) or "1. Example result https://example.org/a"
 QUESTION = "what is the tallest mountain in Peru"

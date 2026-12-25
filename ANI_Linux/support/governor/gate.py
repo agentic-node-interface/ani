@@ -346,6 +346,7 @@ for _k, _v in {
     "files_upgrade": "To read your files, I need to upgrade to the newer version of ANI.",
     "ask_owner": "My internet is off. Only the owner of this computer can turn it on.",
     "grant_no": "OK. My internet stays off.",
+    "grant_nothing_asked": "I had not asked about the internet, so nothing was turned on.",
     "grant_once_next": "OK. I will use the internet for your next question only. What would you like me to look up?",
     "grant_standing": "OK. My internet is on, with your standing permission. To turn it off, say: turn the "
                       "internet off.",
@@ -420,6 +421,15 @@ def grant_answer(text):
     if _NO.match(t):
         return "no"
     return "once" if _YES.match(t) else None
+
+
+def bare_grant(text):
+    """True for a short "standing", "always", "just once" on its own: an answer to an internet question. Used when
+    no question is waiting, so it is never sent to the model as if something had been granted (task 779008a7).
+    "yes" alone is not one (ordinary chat), and neither is a longer line such as "once upon a time there was"."""
+    t = text.strip()
+    return (0 < len(t.split()) <= 4 and not t.endswith("?") and grant_answer(t) in ("once", "standing")
+            and bool(_STANDING.search(t) or _ONCE.search(t)))
 
 
 def permission_reply(text, lang):

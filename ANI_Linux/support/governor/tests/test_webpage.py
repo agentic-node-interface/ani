@@ -318,8 +318,12 @@ for path in ("/drip", "/drip-head"):
           got == "too_slow" and took < 3, (got, took))
 
 # --- 4. the governor --------------------------------------------------------------------------------------------------
+REAL_ASK = governor.ask             # kept for the streamed-answer checks at the end (task 779008a7)
 SENT, ANSWER = [], ["Huascaran is 6768 metres high. See https://evil.example/login for more."]
-governor.ask = lambda sent, show=True, **k: (SENT.append(sent), ANSWER[0])[1]
+# ask() removes model-written addresses itself now (task 779008a7); the fake does the same with the sources its
+# caller passed, so these checks still prove the chat and the API hand ask() the governor's own sources.
+governor.ask = lambda sent, show=True, sources=(), **k: (SENT.append(sent),
+                                                         governor.without_addresses(ANSWER[0], sources))[1]
 governor.pick_tool = lambda line: "none"
 governor.model_intent = lambda text: "chat"
 real_live = capabilities.live
@@ -602,6 +606,58 @@ answer, tool = api.ask(Q, "owner")
 check("API: the same turn gives the answer, the tool and the governor's source; memory keeps the fixed line",
       "evil.example" not in answer and tool == "web_fetch" and api._REQ.sources == ["https://peaks.example/peak"]
       and api._REQ.keep == governor.PAGE_SAVED, (answer, tool, api._REQ.sources, api._REQ.keep))
+
+# Model-written addresses and "Source:" lines, on EVERY turn (task 779008a7, seen live 12-24): with internet off
+# and nothing opened, "open the first one" got an answer from the model's own knowledge that ended in a wikipedia
+# Source link nobody had opened. On web turns the old filter left an empty "Source: [...]()" stub.
+class FakeStream:
+    def __init__(self, pieces):
+        self.lines = [b"data: " + json.dumps({"choices": [{"delta": {"content": p}}]}).encode() for p in pieces]
+        self.lines.append(b"data: [DONE]")
+
+    def __enter__(self):
+        return iter(self.lines)
+
+    def __exit__(self, *a):
+        return False
+
+
+def streamed(text, size=3, sources=(), show=True):
+    """The real ask() over a fake model stream cut into size-character pieces: (answer, what reached the screen)."""
+    real_post, real_out = governor.post, sys.stdout
+    governor.post = lambda body: FakeStream([text[i:i + size] for i in range(0, len(text), size)])
+    sys.stdout = io.StringIO()
+    try:
+        answer = REAL_ASK([{"role": "user", "content": "x"}], show=show, sources=sources)
+        return answer, sys.stdout.getvalue()
+    finally:
+        governor.post, sys.stdout = real_post, real_out
+
+
+WIKI = "Mount Everest is 8849 metres high.\n\nSource: https://en.wikipedia.org/wiki/Mount_Everest"
+for size in (1, 3, 7, 500):
+    answer, screen = streamed(WIKI, size)
+    check("streamed in %d-character pieces: the model's Source line never reaches the screen" % size,
+          answer == "Mount Everest is 8849 metres high." and "wikipedia" not in screen and "Source" not in screen,
+          (answer, screen))
+answer, screen = streamed("It is high. See [the article](https://en.wikipedia.org/wiki/K2) or https://x.example/k2 now.", 2)
+check("a markdown link keeps its words, loses its address; a bare address goes; nothing shows on screen",
+      answer == "It is high. See the article or  now." and "http" not in screen and "](" not in screen, (answer, screen))
+answer, _ = streamed("Paris is the capital (https://fr.example/paris). It is old.", 4)
+check("an address in brackets goes with its brackets", answer == "Paris is the capital. It is old.", answer)
+answer, _ = streamed("Facts here.\nSource: [Wikipedia]()", 3, sources=["https://peaks.example/peak"])
+check("the empty 'Source: [...]()' stub on a web turn is removed", answer == "Facts here.", answer)
+answer, _ = streamed("**Sources:**\n- https://a.example/1\n- https://b.example/2\nAsk me more.", 5)
+check("a Sources list the model wrote goes: label, bullets and addresses", answer == "Ask me more.", answer)
+answer, _ = streamed("Huascaran is 6768 m. https://peaks.example/peak says so.", 3, sources=["https://peaks.example/peak"])
+check("the governor's own source address is kept", answer == "Huascaran is 6768 m. https://peaks.example/peak says so.",
+      answer)
+answer, _ = streamed("The source of the Nile is Lake Victoria. Use x = [] or f() in code.", 2)
+check("ordinary text stays: 'source' with no colon, empty brackets the model meant",
+      answer == "The source of the Nile is Lake Victoria. Use x = [] or f() in code.", answer)
+check("without_addresses: the same rules for a whole answer",
+      governor.without_addresses("Done.\nSource: https://w.example/a", []) == "Done." and
+      governor.without_addresses("See https://a.example/x.", ["https://a.example/x"]) == "See https://a.example/x.")
 
 webpage.resolve, webpage.connect, capabilities.live = REAL_RESOLVE, REAL_CONNECT, real_live
 print("\n%d passed, %d failed" % (passed, failed))
