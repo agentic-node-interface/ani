@@ -47,6 +47,11 @@
 # sets its own. They are read at every start: internet on/off goes to the governor as ANI_PERMISSIONS, and each
 # folder the person allowed is mounted read-only into the governor at /files/<name>. When ani-permissions changes
 # them while the chat is open, it stops the governor, and the loop below starts ANI again with the new settings.
+#
+# Restarting by itself (Phil 2026-12-24, task 1aa8882e; selfrestart.py and upgrade.sh): while the chat is open,
+# `upgrade.sh watch` looks for a newer ANI and tells the governor through a folder it can only read. When the person
+# says yes, the governor closes with 44 and the loop below upgrades (upgrade.sh checks everything itself) or starts
+# the same version again. Needs ANI_LAUNCHER, set by launch.sh; without it there is no watcher. Not in server mode.
 HERE=$(cd "$(dirname "$0")" && pwd)
 POD=${POD:-ani}
 GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
@@ -174,13 +179,17 @@ api_bind() {
 # answer), so a small server re-reads no fixed prompt text: about 10 s a message on one Arm core instead of 90.
 MODEL_ARGS="-c 4096"; [ "$SERVER" = 1 ] && MODEL_ARGS="-c 12288 -np 3 --swa-full"
 MODEL_ARGS=${ANI_MODEL_ARGS:-$MODEL_ARGS}
-RUN=""; WATCH=""; AW=""; UNLOCK=""
+RUN=""; WATCH=""; LOOK=""; AW=""; UNLOCK=""
 cleanup() { trap "" HUP INT TERM   # a second signal must not cut the clean-up short
+  [ -n "$LOOK" ] && { kill "$LOOK" 2>/dev/null; proven; }
   [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; [ -n "$AW" ] && kill "$AW" 2>/dev/null
   podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   podman rm -f "$POD-discovery" >/dev/null 2>&1   # one name per call: Podman 4.9 removes nothing if one is missing
   [ -n "$RUN" ] && { podman unshare rm -rf "$RUN/model" 2>/dev/null; rm -f "$RUN/key" "$RUN/searxng.yml" "$RUN/api.rc"
+    [ -d "$RUN/restart" ] && rm -rf "$RUN/restart"
     rm -f "$RUN/unlock/key" "$RUN/unlock/key.try"; rmdir "$RUN/unlock" "$RUN" 2>/dev/null; }; }
+# The version just installed can chat: the one before it is no longer needed to come back (upgrade.sh trial).
+proven() { [ -f "$RUN/restart/out/ready" ] && rm -f "$HERE.previous/unproven" "$RUN/restart/out/ready"; return 0; }
 mkrun() { [ -z "$RUN" ] && { RUN=$(mktemp -d "${XDG_RUNTIME_DIR:-/dev/shm}/ani.XXXXXX") || exit 1; chmod 700 "$RUN"; }; return 0; }
 # One ANI per computer (Phil 2026-12-24, "it keeps going away"): a second start used to force-remove the running
 # pod below, which closed the open chat window without a word. Now a second start says so and leaves it alone.
@@ -356,7 +365,7 @@ while :; do
   # The API's memory mount is read-only, so its events and log went nowhere (task 48853b78): every refusal and
   # jailbreak count over the API was lost and ani-events saw the console only. It gets one small folder of its own
   # to append to; event_check.sh counts that file together with the console's.
-  APILOG="-v ${API_LOG_VOLUME:-ani-api-log}:/apilog -e ANI_EVENTS_FILE=/apilog/events.jsonl -e ANI_LOG=/apilog/governor-api.log"
+  APILOG="-v ${API_LOG_VOLUME:-ani-api-log}:/apilog -e ANI_EVENTS_FILE=/apilog/events.jsonl -e ANI_LOG=/apilog/governor-api.log -e ANI_BUSY_FILE=/apilog/busy"
   # Phone questions are remembered (task 91321124). The API never writes a person's memory files: /memory stays
   # read-only for it. It saves each turn in /memory/unresolved, the ONE folder it may write, and the one writer moves
   # it into the person's day file: the chat window while it is open, and this pass at every start (in server mode
@@ -390,6 +399,16 @@ while :; do
     POD="$POD" MEMORY="$MEMORY" GOV_IMAGE="$GOV_IMAGE" sh "$HERE/event_check.sh" watch &
     WATCH=$!
   fi
+  RMOUNT=""
+  if [ "$SERVER" = 0 ] && [ -n "${ANI_LAUNCHER:-}" ] && [ -f "$HERE/upgrade.sh" ]; then
+    # Fresh at each start: nothing asked in an earlier run counts. The governor writes only in "out", and nothing
+    # on this computer ever writes there, so a link planted in it leads nowhere.
+    rm -rf "$RUN/restart"; mkdir -p "$RUN/restart/in" "$RUN/restart/out" || exit 1
+    RMOUNT="-v $RUN/restart/in:/restart/in:ro,z -v $RUN/restart/out:/restart/out:z -e ANI_RESTART_IN=/restart/in -e ANI_RESTART_OUT=/restart/out"
+    ANI_RESTART_IN="$RUN/restart/in" ANI_RESTART_OUT="$RUN/restart/out" POD="$POD" GOV_IMAGE="$GOV_IMAGE" \
+      sh "$HERE/upgrade.sh" watch "$ANI_LAUNCHER" </dev/null >/dev/null 2>&1 3<&- &
+    LOOK=$!
+  fi
   if [ "$SERVER" = 1 ]; then
     # No chat window: the API and its page are ANI here. Warm the model's three slots in the background, so the
     # first real question is not the slow one, then stay until the API stops. The wait runs in the background
@@ -413,7 +432,7 @@ while :; do
     rc=$(head -n 1 "$RUN/api.rc" 2>/dev/null); case "$rc" in ''|*[!0-9]*) rc=1 ;; esac
   else
   exec 3<&0
-  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \
+  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \$RMOUNT \
     -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\" <&3 &"
   # In the background with the terminal as its input, then `wait`: a shell acts on a signal only between commands,
   # and podman itself outlives a closed window, so with the chat in the foreground the HUP trap never ran.
@@ -422,6 +441,22 @@ while :; do
   fi
   [ -n "$WATCH" ] && { kill "$WATCH" 2>/dev/null; WATCH=""; }
   [ -n "$AW" ] && { kill "$AW" 2>/dev/null; AW=""; }
+  [ -n "$LOOK" ] && { kill "$LOOK" 2>/dev/null; LOOK=""; proven; }
+  # 44: the person said yes to a restart, or automatic upgrades are on (selfrestart.py).
+  if [ "$rc" = 44 ]; then
+    want=""; [ -f "$RUN/restart/out/request" ] && want=$(head -c 20 "$RUN/restart/out/request" | head -n 1)
+    if [ "$want" = upgrade ] && [ -n "${ANI_LAUNCHER:-}" ]; then
+      POD="$POD" GOV_IMAGE="$GOV_IMAGE" sh "$HERE/upgrade.sh" apply "$ANI_LAUNCHER"
+      if [ $? = 10 ]; then
+        exec 3<&-; cleanup; trap - EXIT HUP INT TERM
+        ANI_UPGRADED=1 exec sh "$HERE.previous/upgrade.sh" trial "$ANI_LAUNCHER" "$@"
+      fi
+    else
+      echo "Starting ANI again..."
+      POD="$POD" sh "$HERE/upgrade.sh" quiet
+    fi
+    continue
+  fi
   # Stopped by ani-permissions after a change: start again with the new permissions.
   if [ "$rc" != 0 ] && [ "$rc" != 42 ] && [ "$(cat "$CONF" 2>/dev/null)" != "$SNAP" ]; then
     echo "Starting ANI again with the new permissions..."

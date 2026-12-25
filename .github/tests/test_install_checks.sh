@@ -395,7 +395,7 @@ s_badref() { for r in "ghcr.io/someone/ani-governor@sha256:$(printf %064d 7)" "g
     [ ! -s "$S/out" ] && ! has "pull" && [ "$(ver)" = "$CURV" ] || return 1; done; }
 check "governor= naming another repository, a tag, or a malformed digest: nothing is offered" s_badref
 s_ref() { spublish 9.9.9; installed; upgrade yes && [ "$(cat "$INST/gov/governor.ref")" = "$GREF" ] &&
-  publish 9.9.10 && upgrade yes && [ "$(ver)" = 9.9.9 ] && [ "$(cat "$INST/gov/governor.ref")" = "$GREF" ] &&
+  rm -f "$INST/gov.previous/unproven" && publish 9.9.10 && upgrade yes && [ "$(ver)" = 9.9.9 ] && [ "$(cat "$INST/gov/governor.ref")" = "$GREF" ] &&
   rm -f "$INST/gov/governor.ref" && upgrade yes && [ "$(ver)" = 9.9.10 ] && [ ! -e "$INST/gov/governor.ref" ]; }
 check "Signed upgrade records its digest (governor.ref) for run_pod.sh and then refuses a built upgrade; a built install's upgrade leaves no governor.ref" s_ref
 # The signer is fixed in ani_verify.sh: ANI's release workflow file, in ANI's repository, on a version tag only.
@@ -466,6 +466,63 @@ fresh_signer() { W="https://github.com/agentic-node-interface/ani/.github/workfl
   ! printf '%s\n' "$R@refs/tags/v1.0" | grep -qE "$FRID"
 }
 check "Freeze protection: the weekly fresh.txt signer is freshness.yml on main, started by its schedule only, and the two signers never stand in for each other" fresh_signer
+# ANI restarts itself into a new version (task 1aa8882e): upgrade.sh look / apply / watch / trial, run_pod.sh after 44.
+usr() { # usr <args> : upgrade.sh as run_pod.sh runs it, outside the launcher
+  rm -f "$S/calls"
+  S="$S" PUB="$PUB" PATH="$T/lbin:$PATH" GOVDIR="$INST/gov" IMAGE="$ENGINE" FILE=model.gguf VOLUME=ani-models MEMORY=ani-memory \
+    KEYNAME=ani-memory-key ANI_PERMISSIONS_FILE="$INST/permissions" ANI_QUIET_TRIES=0 \
+    sh "$INST/gov/upgrade.sh" "$@" < /dev/null > "$S/out" 2>&1
+}
+PREV="$INST/gov.previous"
+sr_look() { publish 9.9.9; installed; usr look "$INST/ani-chat"; [ "$(cat "$S/out")" = "9.9.9 built" ] && [ "$(ver)" = "$CURV" ] && ! has "build" || { echo "built: $(cat "$S/out")"; return 1; }
+  publish "$CURV"; usr look "$INST/ani-chat"; [ "$(cat "$S/out")" = newest ] || { echo "newest: $(cat "$S/out")"; return 1; }
+  : > "$S/offline"; usr look "$INST/ani-chat"; rm -f "$S/offline"; [ ! -s "$S/out" ] || { echo offline; return 1; }
+  spublish 9.9.9; usr look "$INST/ani-chat"; [ "$(cat "$S/out")" = "9.9.9 signed" ] && ! has "pull -q $GREF" || { echo "signed: $(cat "$S/out")"; return 1; }
+  : > "$S/badfile"; usr look "$INST/ani-chat"; rm -f "$S/badfile"; [ ! -s "$S/out" ]; }
+check "Self-restart: look says which newer version there is (signed or built), newest, or nothing when it cannot tell; installs nothing" sr_look
+sr_apply() { publish 9.9.9; installed; usr apply "$INST/ani-chat"; [ $? = 10 ] && [ "$(ver)" = 9.9.9 ] && ! grep -q "Type yes" "$S/out" &&
+  [ "$(cat "$PREV/unproven")" = 9.9.9 ] && grep -q "\"version\": *\"$CURV\"" "$PREV/manifest.json" && cmp -s "$PREV/gate.py" "$HERE/governor/gate.py" &&
+  ! has "volume rm" && ! has "secret " && [ ! -e "$INST/permissions" ]; }
+check "Self-restart: apply upgrades with no second question, keeps the version before it, touches no memory, key or permission" sr_apply
+sr_applybad() { publish 9.9.9; echo "# changed" >> "$PUB/governor/gate.py"; installed; usr apply "$INST/ani-chat"; [ $? = 0 ] && [ "$(ver)" = "$CURV" ] &&
+  grep -q "nothing was changed" "$S/out" && [ ! -e "$PREV/unproven" ] && ! has "pod rm"; }
+check "Self-restart: apply with a changed file: nothing is changed and the open pod is not stopped" sr_applybad
+sr_back() { publish 9.9.9; installed; cp "$INST/ani-chat" "$S/chat.before"; usr apply "$INST/ani-chat"
+  printf '#!/bin/sh\nexit 1\n' > "$INST/gov/run_pod.sh"                       # the new version cannot start
+  echo "123 456" > "$INST/gov/fresh.seen"
+  S="$S" PUB="$PUB" PATH="$T/lbin:$PATH" GOVDIR="$INST/gov" ANI_EVENT_CHECK=0 ANI_CONFIRM_ADULT=yes \
+    sh "$PREV/upgrade.sh" trial "$INST/ani-chat" < /dev/null > "$S/out" 2>&1
+  grep -q "could not start" "$S/out" && grep -q "is back" "$S/out" && [ "$(ver)" = "$CURV" ] && cmp -s "$INST/ani-chat" "$S/chat.before" &&
+  cmp -s "$INST/gov/run_pod.sh" "$HERE/governor/run_pod.sh" && [ ! -e "$PREV/unproven" ] && [ "$(cat "$INST/gov/fresh.seen")" = "123 456" ] &&
+  [ ! -e "$INST/gov/unproven" ] && [ ! -e "$INST/gov/launcher" ] && has "run .*--pod ani --name ani-governor" && ! has "volume rm" || { cat "$S/out"; return 1; }
+  usr look "$INST/ani-chat"; [ ! -s "$S/out" ] || return 1                    # not offered again ...
+  publish 9.9.10; usr look "$INST/ani-chat"; [ "$(cat "$S/out")" = "9.9.10 built" ]; }   # ... the next one is
+check "Self-restart: a new version that cannot start: the one before is back (files, launcher, image) and starts; that version is not offered again" sr_back
+sr_closed() { publish 9.9.9; installed; usr apply "$INST/ani-chat"
+  for r in 0 3 129 130; do printf '#!/bin/sh\nexit %s\n' $r > "$INST/gov/run_pod.sh"
+    S="$S" PATH="$T/lbin:$PATH" GOVDIR="$INST/gov" ANI_CONFIRM_ADULT=yes sh "$PREV/upgrade.sh" trial "$INST/ani-chat" < /dev/null > "$S/out" 2>&1
+    [ $? = $r ] && [ "$(ver)" = 9.9.9 ] && [ -e "$PREV/unproven" ] || return 1; done; }
+check "Self-restart: a window closed before the new version was up is not taken for a broken version" sr_closed
+sr_auto() { spublish 9.9.9; installed; printf 'upgrades=on\n' > "$INST/permissions"; chmod 600 "$INST/permissions"
+  ANI_PERMISSIONS_FILE="$INST/permissions" upgrade - ""; grep -q "automatic upgrades are on" "$S/out" && [ "$(ver)" = 9.9.9 ] || { cat "$S/out"; return 1; }
+  publish 9.9.9; installed; printf 'upgrades=on\n' > "$INST/permissions"; chmod 600 "$INST/permissions"
+  ANI_PERMISSIONS_FILE="$INST/permissions" upgrade - ""; [ "$(ver)" = "$CURV" ]; }
+check "Automatic upgrades on: a signed version is installed without asking; an unsigned one never is" sr_auto
+sr_watch() { w=$1; want=$2; mkdir -p "$S/ri" "$S/ro"; rm -f "$S/ri/"* "$S/ro/"*; : > "$S/ro/check"; : > "$S/ro/ready"; : > "$PREV.x"
+  mkdir -p "$PREV"; echo 1 > "$PREV/unproven"
+  S="$S" PUB="$PUB" PATH="$T/lbin:$PATH" GOVDIR="$INST/gov" IMAGE="$ENGINE" FILE=model.gguf ANI_PERMISSIONS_FILE="$INST/permissions" \
+    ANI_RESTART_IN="$S/ri" ANI_RESTART_OUT="$S/ro" ANI_WATCH_STEP=1 sh "$INST/gov/upgrade.sh" watch "$INST/ani-chat" </dev/null >/dev/null 2>&1 &
+  p=$!; i=0; while [ ! -f "$S/ri/checked" ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 1; done; kill $p 2>/dev/null; wait $p 2>/dev/null
+  rm -f "$PREV.x"; grep -q " $w\$" "$S/ri/checked" && [ ! -e "$PREV/unproven" ] && [ "$(cat "$S/ri/offer" 2>/dev/null | tr '\n' ' ')" = "$want" ]; }
+sr_watches() { publish 9.9.9; installed; printf 'upgrades=on\n' > "$INST/permissions"; chmod 600 "$INST/permissions"
+  sr_watch newer "version=9.9.9 auto=off " || return 1                          # built from files: always asked
+  spublish 9.9.9; installed; sr_watch newer "version=9.9.9 auto=off " || return 1   # no setting: asked
+  printf 'upgrades=on\n' > "$INST/permissions"; chmod 600 "$INST/permissions"; sr_watch newer "version=9.9.9 auto=on " || return 1
+  publish "$CURV"; installed; sr_watch newest ""; }
+check "Self-restart: the watcher tells the governor of a newer version, automatic only when signed and allowed, and notes that this one works" sr_watches
+sr_un() { grep -q 'governor.\$d' "$HERE/uninstall.sh" && grep -q 'rm -f "$GOVDIR/skip"' "$HERE/uninstall.sh"; }
+check "Uninstall removes the kept version and the skip note" sr_un
+
 # A stand-in latest.txt bundle signed NOW (notBefore = this minute), so the upgrade cases do not depend on the date.
 now_bundle() { t=$(date -u +%y%m%d%H%M%S)Z
   c=$({ printf '\060\036\027\015%s\027\015%s' "$t" "$t"; printf %s MAAwGgYKKwYBBAGDvzABDwQMDAoxNDkxODA0MDA3MBkGCisGAQQBg78wAREECwwJMzcxNTc2MzYy | base64 -d; } | base64 | tr -d '\n')

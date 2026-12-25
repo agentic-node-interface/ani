@@ -2,6 +2,11 @@
 # ANI in-place upgrade. Runs OUTSIDE the pod, from the launcher (launch.sh), before the pod starts:
 #
 #   sh upgrade.sh check LAUNCHER   looks for a newer ANI; offers it with one yes; on yes upgrades in place
+#   sh upgrade.sh look LAUNCHER    looks only: prints "<version> signed|built", "newest", or nothing (could not tell)
+#   sh upgrade.sh apply LAUNCHER   upgrades with no question: the person said yes in the chat, or automatic is on
+#   sh upgrade.sh watch LAUNCHER   while ANI is open: looks every 6 hours, tells the governor (ANI_RESTART_IN/OUT)
+#   sh upgrade.sh quiet            waits (2 minutes at most) until no question from a phone is being answered
+#   sh upgrade.sh trial LAUNCHER   starts the version just installed; if it cannot start, puts the one before it back
 #   sh upgrade.sh publish          prints the version file (latest.txt) for the files in this download
 #   sh upgrade.sh files            lists the governor's files (paths under governor/), one per line
 #   sh upgrade.sh release          prints release.txt: the "file" lines for this download, baked into the image
@@ -22,6 +27,16 @@
 # Offline, slow or broken source: nothing is said, the current version starts. Any failure before the switch leaves
 # the current version exactly as it was. ANI's memory volume and its key are never touched here: the new pod starts
 # on the same ones. (The new run_pod.sh moves a key from Podman's secret store into the keyring at its first start.)
+#
+# Restarting by itself (Phil 2026-12-24, task 1aa8882e; the governor's half is selfrestart.py). The governor only ever
+# asks; this script, outside the box, checks and installs, from the one fixed address, and believes nothing the
+# governor says but the word "upgrade" or "restart". `ani-permissions allow upgrades` (on the computer, never in the
+# chat) is standing permission for SIGNED versions only; a version built from files is always asked about.
+#
+# Going back: before the switch the files, the launcher and the image in use are kept in GOVDIR.previous (image tag
+# localhost/ani-governor:previous), with a file "unproven" that run_pod.sh removes once the new version can chat.
+# `trial` runs from that older copy, so a broken new upgrade.sh cannot stop it. A version that failed is remembered
+# in GOVDIR/skip and not offered again. A new version never gains a permission: nothing here writes the settings.
 # Needs, from the launcher: IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR (GOV_IMAGE optional).
 HERE=$(cd "$(dirname "$0")" && pwd)
 URL=https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/latest.txt   # no override (SIGNING-V1 item 6)
@@ -37,6 +52,8 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 # The governor's files, ONE list for install.sh, publish and the uninstaller: the Containerfile, every file its COPY
 # lines put in the image (a folder: each file in it), and the scripts that run outside the pod. A file added to the
 # Containerfile is published and installed with no other list to change (an upgrade whose build lacked files failed).
+PREV="${GOVDIR:-}.previous"
+PREV_IMAGE="localhost/ani-governor:previous"
 HOST_FILES="run_pod.sh server_key.sh upgrade.sh permissions.sh users.sh pair.sh memory.sh containment_check.sh event_check.sh ani_verify.sh searxng/settings.yml"
 gov_files() {
   echo Containerfile
@@ -71,8 +88,68 @@ if [ "${1:-}" = publish ]; then
   exit 0
 fi
 
-[ "${1:-}" = check ] || { echo "usage: sh upgrade.sh check LAUNCHER | publish"; exit 2; }
-LAUNCHER=$2
+# A question from a phone or another program is being answered while this file is there (api.py).
+quiet() { i=0; while [ $i -lt "${ANI_QUIET_TRIES:-60}" ] && podman exec "$POD-api" test -e /apilog/busy 2>/dev/null; do
+  i=$((i+1)); sleep 2; done; }
+if [ "${1:-}" = quiet ]; then quiet; exit 0; fi
+
+# Put the version before this one back: files, launcher, image. Memory and key are not touched.
+put_back() {
+  [ -f "$PREV/run_pod.sh" ] && [ -f "$PREV/launcher" ] || return 1
+  podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
+  bad=$(cat "$PREV/unproven" 2>/dev/null)
+  rm -rf "$GOVDIR.failed" "$GOVDIR.back"
+  cp -Rp "$PREV" "$GOVDIR.back" || { rm -rf "$GOVDIR.back"; return 1; }
+  rm -f "$GOVDIR.back/launcher" "$GOVDIR.back/unproven" "$GOVDIR.back/no-image"
+  [ ! -f "$GOVDIR/fresh.seen" ] || cp "$GOVDIR/fresh.seen" "$GOVDIR.back/fresh.seen"    # never forget a newer date
+  echo "$bad" > "$GOVDIR.back/skip"
+  cp -p "$PREV/launcher" "$LAUNCHER.new" || return 1
+  if [ -f "$PREV/no-image" ]; then podman untag "$GOV_IMAGE" >/dev/null 2>&1       # run_pod.sh makes it again
+  else podman tag "$PREV_IMAGE" "$GOV_IMAGE" >/dev/null 2>&1 || return 1; fi
+  mv "$GOVDIR" "$GOVDIR.failed" && mv "$GOVDIR.back" "$GOVDIR" && mv "$LAUNCHER.new" "$LAUNCHER" || return 1
+  rm -rf "$GOVDIR.failed"; rm -f "$PREV/unproven"
+}
+MODE=${1:-}; LAUNCHER=${2:-}
+case "$MODE" in check|look|apply|watch|trial) [ -n "$LAUNCHER" ] && [ -n "${GOVDIR:-}" ] ;; *) false ;; esac ||
+  { echo "usage: sh upgrade.sh check LAUNCHER | publish"; exit 2; }
+
+if [ "$MODE" = trial ]; then
+  shift 2
+  ANI_UPGRADED=1 ANI_TRIAL=1 "$LAUNCHER" "$@"; rc=$?
+  [ -f "$PREV/unproven" ] || exit $rc            # it started; what came after is an ordinary close
+  # Closed by the person before it was up (window, Ctrl-C), "ANI is already open", or not 18: not a broken version.
+  case $rc in 0|3|129|130|143) exit $rc ;; esac
+  printf '\nThe new version of ANI could not start.\n'
+  put_back || { echo "The version before it could not be put back either. Start ANI with Start_ANI to install it again; your memory is kept."; exit $rc; }
+  echo "The version you had before is back, and your memory is kept. Starting it."
+  unset ANI_TRIAL
+  ANI_UPGRADED=1 exec "$LAUNCHER" "$@"
+fi
+
+automatic() { [ "$(sh "$GOVDIR/permissions.sh" upgrades 2>/dev/null)" = on ]; }
+
+if [ "$MODE" = watch ]; then
+  IN=${ANI_RESTART_IN:?}; OUT=${ANI_RESTART_OUT:?}      # on this computer; the governor can only read IN
+  EVERY=${ANI_LOOK_EVERY:-21600}; next=$(( $(date +%s) + EVERY )); last=0; word=unknown
+  while sleep "${ANI_WATCH_STEP:-5}" && [ -d "$IN" ]; do
+    if [ -f "$OUT/ready" ]; then rm -f "$PREV/unproven" "$OUT/ready"; fi
+    now=$(date +%s); asked=""
+    if [ -f "$OUT/check" ]; then rm -f "$OUT/check"; asked=1; fi
+    [ -n "$asked" ] || [ "$now" -ge "$next" ] || continue
+    if [ -z "$asked" ] || [ $((now - last)) -ge 60 ]; then      # the box cannot make this computer look more often
+      got=$(sh "$GOVDIR/upgrade.sh" look "$LAUNCHER" 2>/dev/null); last=$now; next=$((now + EVERY))
+      case "$got" in
+        *" signed"|*" built")
+          auto=off; case "$got" in *" signed") automatic && auto=on ;; esac
+          word=newer; printf 'version=%s\nauto=%s\n' "${got% *}" "$auto" > "$IN/offer.new" && mv "$IN/offer.new" "$IN/offer" ;;
+        newest) word=newest; rm -f "$IN/offer" ;;
+        *) word=unknown ;;
+      esac
+    fi
+    echo "$now $$ $word" > "$IN/checked.new" && mv "$IN/checked.new" "$IN/checked"
+  done
+  exit 0
+fi
 fetch() {  # fetch URL [OUT]: short timeout, quiet
   if command -v curl >/dev/null 2>&1; then curl -fsSL --max-time 5 ${2:+-o "$2"} "$1" 2>/dev/null
   elif command -v wget >/dev/null 2>&1; then wget -q -T 5 -O "${2:--}" "$1" 2>/dev/null
@@ -88,6 +165,7 @@ NOW=$(date +%s)
 seen() { w=${1:-}; set -- $(head -n 1 "$SEEN_FILE" 2>/dev/null | tr -d '\r'); s=${1:-0}; c=${2:-0}
   case "$s$c" in *[!0-9]*) s=0; c=0 ;; esac; if [ "$w" = checked ]; then echo "$c"; else echo "$s"; fi; }
 stale() {
+  [ "$MODE" = check ] || return 0
   [ -f "$GOVDIR/governor.ref" ] && [ "$(seen)" -gt 0 ] && [ $((NOW - $(seen))) -gt 2592000 ] || return 0
   printf '\nANI could not confirm for %s days that it is the newest version. If this computer is online, something\n' \
     $(( (NOW - $(seen)) / 86400 ))
@@ -124,19 +202,28 @@ if [ -n "$GREF" ] && [ -f "$GOVDIR/governor.ref" ] && [ $((NOW - $(seen checked)
   case "$t" in ""|*[!0-9]*) ;; *)
     LATEST_OK=1; [ "$t" -gt "$(seen)" ] || t=$(seen); echo "$t $NOW" > "$SEEN_FILE" ;; esac
 fi
-[ "$NEW" != "$CUR" ] && [ "$(printf '%s\n%s\n' "$CUR" "$NEW" | sort -V | tail -n 1)" = "$NEW" ] || exit 0
+[ "$NEW" != "$CUR" ] && [ "$(printf '%s\n%s\n' "$CUR" "$NEW" | sort -V | tail -n 1)" = "$NEW" ] ||
+  { [ "$MODE" != look ] || echo newest; exit 0; }
 # A newer signed version is named: the version file must be signed by ANI's release job, or nothing is said at all.
 if [ -n "$GREF" ] && [ -z "$LATEST_OK" ]; then
   fetch "$URL.sigstore.json" "$W/latest.txt.sigstore.json" || exit 0
   sh "$VERIFY" blob "$W/latest.txt" "$W/latest.txt.sigstore.json" >/dev/null 2>&1 || exit 0
 fi
 
-# Only ask when someone is there to answer (ANI_TEST_TTY lets the tests answer on standard input).
-[ -t 0 ] || [ -n "${ANI_TEST_TTY:-}" ] || exit 0
-printf '\nA newer version of ANI is ready (%s, you have %s). Your memory is kept.\n' "$NEW" "$CUR"
-printf 'Type yes to upgrade now, or press Enter to start this version: '
-read -r answer || exit 0
-case "$(printf '%s' "$answer" | tr 'A-Z' 'a-z' | tr -d ' ')" in yes|y) ;; *) exit 0 ;; esac
+# This version was tried here and could not start: wait for the next one.
+[ "$(head -n 1 "$GOVDIR/skip" 2>/dev/null)" != "$NEW" ] || exit 0
+if [ "$MODE" = look ]; then if [ -n "$GREF" ]; then echo "$NEW signed"; else echo "$NEW built"; fi; exit 0; fi
+
+if [ "$MODE" = check ] && [ -n "$GREF" ] && automatic; then
+  printf '\nA newer version of ANI is ready (%s, you have %s), and automatic upgrades are on. Your memory is kept.\n' "$NEW" "$CUR"
+elif [ "$MODE" = check ]; then
+  # Only ask when someone is there to answer (ANI_TEST_TTY lets the tests answer on standard input).
+  [ -t 0 ] || [ -n "${ANI_TEST_TTY:-}" ] || exit 0
+  printf '\nA newer version of ANI is ready (%s, you have %s). Your memory is kept.\n' "$NEW" "$CUR"
+  printf 'Type yes to upgrade now, or press Enter to start this version: '
+  read -r answer || exit 0
+  case "$(printf '%s' "$answer" | tr 'A-Z' 'a-z' | tr -d ' ')" in yes|y) ;; *) exit 0 ;; esac
+fi
 
 no() { printf '\nThe upgrade did not work, nothing was changed. Starting the version you have.\n'; exit 0; }
 echo "Upgrading ANI. This needs the internet and can take a few minutes."
@@ -190,14 +277,25 @@ if [ -n "$m" ]; then
   podman run --rm -v "$VOLUME:/models" -e FILE="$NFILE" -e URL="$NURL" -e SHA="$NSHA" -e SIZE="$NSIZE" -e MORE="$MORE" \
     "$HELPER" sh /models/get_model.sh || no
 fi
-# 4. The switch: stop the old pod, put the new files in place, rewrite the launcher. Memory and key stay as they are.
+# 4. Keep the version in use, whole, so it can come back (put_back) if the new one cannot start.
+rm -rf "$PREV.new"
+cp -Rp "$GOVDIR" "$PREV.new" && cp -p "$LAUNCHER" "$PREV.new/launcher" && echo "$NEW" > "$PREV.new/unproven" &&
+  rm -f "$PREV.new/skip" || { rm -rf "$PREV.new"; no; }
+if podman image exists "$GOV_IMAGE" 2>/dev/null; then podman tag "$GOV_IMAGE" "$PREV_IMAGE" >/dev/null 2>&1 || { rm -rf "$PREV.new"; no; }
+else : > "$PREV.new/no-image"; fi
+trap "" HUP INT TERM     # a window closed now must not leave half of each version
+rm -rf "$PREV"; mv "$PREV.new" "$PREV" || no
+# 5. The switch: stop the old pod, put the new files in place, rewrite the launcher. Memory and key stay as they are.
+undo() { put_back && no; printf '\nThe upgrade stopped half way. Start ANI with Start_ANI to install it again; your memory is kept.\n'; exit 0; }
+[ "$MODE" = check ] || quiet
 podman pod rm -f "$POD" >/dev/null 2>&1
-podman tag "localhost/ani-governor:$NEW" "$GOV_IMAGE" >/dev/null 2>&1 || no
+podman tag "localhost/ani-governor:$NEW" "$GOV_IMAGE" >/dev/null 2>&1 || undo
 grep '^file governor/' "$W/files" | sed 's/^file governor\///; s/ .*//' >> "$W/govlist"
 while read -r f; do
-  mkdir -p "$GOVDIR/$(dirname "$f")" && cp "$W/new/governor/$f" "$GOVDIR/.new" && mv "$GOVDIR/.new" "$GOVDIR/$f"
+  mkdir -p "$GOVDIR/$(dirname "$f")" && cp "$W/new/governor/$f" "$GOVDIR/.new" && mv "$GOVDIR/.new" "$GOVDIR/$f" || undo
 done < "$W/govlist"
-cp "$W/govlist" "$GOVDIR/files.txt"   # for the uninstaller
+rm -f "$GOVDIR/skip"
+cp "$W/govlist" "$GOVDIR/files.txt" || undo   # for the uninstaller
 # The signed digest this version came from: run_pod.sh pulls that same digest again if the image is ever missing
 # (a digest cannot be moved), instead of building an unsigned one from these files. A built version has no such file.
 if [ -n "$GREF" ]; then echo "$GREF" > "$GOVDIR/governor.ref"; else rm -f "$GOVDIR/governor.ref"; fi
@@ -206,6 +304,6 @@ if [ -n "$GREF" ]; then echo "$GREF" > "$GOVDIR/governor.ref"; else rm -f "$GOVD
   echo "IMAGE='$NIMAGE'; FILE='$NFILE'; VOLUME='$VOLUME'; MEMORY='$MEMORY'; KEYNAME='$KEYNAME'"
   echo "GOV_IMAGE='$GOV_IMAGE'; GOVDIR='$GOVDIR'"
   tr -d '\r' < "$W/new/launch.sh"
-} > "$LAUNCHER.new" && chmod +x "$LAUNCHER.new" && mv "$LAUNCHER.new" "$LAUNCHER"
+} > "$LAUNCHER.new" && chmod +x "$LAUNCHER.new" && mv "$LAUNCHER.new" "$LAUNCHER" || undo
 echo "ANI is upgraded to $NEW."
 exit 10

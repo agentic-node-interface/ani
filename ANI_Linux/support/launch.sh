@@ -47,10 +47,20 @@ if [ ! -f "$AF" ] && [ "${ANI_CONFIRM_ADULT:-}" != yes ]; then
 fi
 # The Mac's Podman VM starts only after the 18+ answer: a "no" (or no keyboard) starts nothing.
 [ "$(uname -s)" = "Darwin" ] && podman machine start >/dev/null 2>&1
+case "$0" in /*) ANI_LAUNCHER=$0 ;; *) ANI_LAUNCHER=$(cd "$(dirname "$0")" && pwd)/$(basename "$0") ;; esac
+export ANI_LAUNCHER   # run_pod.sh needs it to upgrade while ANI is open (upgrade.sh)
 export IMAGE FILE VOLUME MEMORY KEYNAME GOVDIR
 [ -n "${GOV_IMAGE:-}" ] && export GOV_IMAGE
+# A version put in place last time that has not yet shown it can chat (the computer went off, say): start it with the
+# one before it ready to come back.
+P="$GOVDIR.previous"
+trial() { [ -z "${ANI_TRIAL:-}" ] && [ -f "$P/unproven" ] && [ -f "$P/upgrade.sh" ]; }
+trial && exec sh "$P/upgrade.sh" trial "$ANI_LAUNCHER" "$@"
 if [ -z "${ANI_UPGRADED:-}" ] && [ -f "$GOVDIR/upgrade.sh" ]; then
-  sh "$GOVDIR/upgrade.sh" check "$0"
-  [ $? = 10 ] && ANI_UPGRADED=1 exec "$0" "$@"     # upgraded: start again with the new launcher and pod
+  sh "$GOVDIR/upgrade.sh" check "$ANI_LAUNCHER"
+  if [ $? = 10 ]; then                             # upgraded: start again with the new launcher and pod
+    trial && exec sh "$P/upgrade.sh" trial "$ANI_LAUNCHER" "$@"
+    ANI_UPGRADED=1 exec "$ANI_LAUNCHER" "$@"
+  fi
 fi
 exec sh "$GOVDIR/run_pod.sh" "$@"

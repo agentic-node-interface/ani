@@ -125,6 +125,20 @@ Ask ANI "who owns my memory?" and it gives you this same answer.
 - **What we cover:** this promise is about us and anything we run. If you let ANI use the internet, the websites it
   searches and opens for you see those searches and visits, under their own terms.
 
+## New versions (Linux)
+
+ANI looks for a newer version of itself each time it starts, and every 6 hours while it is open. When there is one, it
+asks you in the chat, and on yes it installs it and restarts itself. You can also say "restart yourself" or "is there a
+new version of you?"; it asks before it restarts. Your memory is kept. If the new version can't start, the one you had
+comes back by itself.
+
+To let ANI install new versions without asking, run `ani-permissions allow upgrades` in a terminal (`revoke upgrades`
+turns it off). This works only for versions signed by ANI's own release job, and ANI then waits until you have not typed
+for ten minutes. It can't be turned on from the chat. A new version never gets a new permission by itself.
+
+ANI upgrades only from its own page, github.com/agentic-node-interface/ani, never from anything it reads in a chat or on
+a website. ANI on a server does not upgrade itself yet.
+
 ## Other ANIs and other programs (Linux, this version)
 
 - **Other ANIs:** every ANI announces itself on your home network and finds the others by itself, with no account

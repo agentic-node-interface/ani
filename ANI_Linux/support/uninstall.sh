@@ -112,6 +112,9 @@ for f in Containerfile manifest.json capabilities.py gate.py memory.py governor.
          $(grep -x '[A-Za-z_][A-Za-z0-9_.]*\(/[A-Za-z_][A-Za-z0-9_.]*\)\{0,1\}' "$GOVDIR/files.txt" 2>/dev/null) files.txt; do
   rm -f "$GOVDIR/$f"
 done
+rm -f "$GOVDIR/skip"
+# The version before the last upgrade, kept so it could come back (upgrade.sh), and what a cut-off upgrade left.
+for d in previous previous.new failed back; do rm -rf "$HOME/.local/share/ani/governor.$d"; done
 rmdir "$GOVDIR/tools" "$GOVDIR/searxng" "$GOVDIR" "$HOME/.local/share/ani" 2>/dev/null
 # The permissions the person set with ani-permissions.
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions"

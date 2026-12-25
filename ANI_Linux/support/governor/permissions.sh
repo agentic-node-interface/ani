@@ -8,12 +8,15 @@
 #                                           the person gave ANI in the chat (once / standing, grants.py)
 #   ani-permissions allow voice             ANI may hear and speak (off until the person allows it)
 #   ani-permissions revoke voice            ANI may not hear or speak
+#   ani-permissions allow upgrades          ANI may install its own signed new versions without asking, and restart
+#                                           itself to use them (off: it asks each time). Set here, never in the chat
+#   ani-permissions revoke upgrades         ANI asks before every upgrade
 #   ani-permissions allow files FOLDER      ANI may read FOLDER (read-only); give it once per folder
 #   ani-permissions revoke files [FOLDER]   take one folder back, or all of them
 #
 # The settings file (ANI_PERMISSIONS_FILE, default ~/.config/ani/permissions) is plain key=value text, read line by
 # line and never run. Only these keys count (SECURITY-LAYER-V1.md part 2):
-#   internet=on|off   files=on|off   voice=on|off   folder=/absolute/path (one line per folder)
+#   internet=on|off   files=on|off   voice=on|off   upgrades=on|off   folder=/absolute/path (one line per folder)
 # Anything else (another key, a bad value, a line with no "=") is ignored and written to permissions.log next to
 # the file. The file must be the person's own and mode 0600: a wider mode is set back to 0600 (and logged); a file
 # owned by someone else is not read at all (everything off, logged). Everything is OFF by default (Phil, 2026-12-18).
@@ -24,7 +27,7 @@ CONF=${ANI_PERMISSIONS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions}
 LOG=${ANI_PERMISSIONS_LOG:-$(dirname "$CONF")/permissions.log}
 POD=${POD:-ani}
 MEMORY=${MEMORY:-ani-memory}
-NAMES="internet files voice computer"
+NAMES="internet files voice upgrades computer"
 
 log() {
   msg=$(printf '%s' "$1" | tr -cd '[:print:]' | cut -c1-160)
@@ -33,7 +36,7 @@ log() {
 }
 
 # Read the settings file into INTERNET FILES VOICE FOLDERS. Text only: nothing in it is ever run.
-INTERNET=off; FILES=off; VOICE=off; FOLDERS=""
+INTERNET=off; FILES=off; VOICE=off; UPGRADES=off; FOLDERS=""
 load() {
   [ -e "$CONF" ] || return 0
   if [ ! -f "$CONF" ] || [ ! -O "$CONF" ]; then
@@ -49,9 +52,9 @@ load() {
     case "$l" in ''|'#'*) continue ;; *=*) ;; *) log "line $n: not key=value, ignored"; continue ;; esac
     k=${l%%=*}; v=${l#*=}
     case "$k" in
-      internet|files|voice)
+      internet|files|voice|upgrades)
         case "$v" in on|off) ;; *) log "line $n: $k must be on or off, ignored"; continue ;; esac
-        case "$k" in internet) INTERNET=$v ;; files) FILES=$v ;; voice) VOICE=$v ;; esac ;;
+        case "$k" in internet) INTERNET=$v ;; files) FILES=$v ;; voice) VOICE=$v ;; upgrades) UPGRADES=$v ;; esac ;;
       folder)
         case "$v" in
           /*[:,]*|/*"$(printf '\t')"*) log "line $n: folder name with a colon, comma or tab, ignored" ;;
@@ -71,7 +74,7 @@ write() {
   (umask 077; mkdir -p "$(dirname "$CONF")") || exit 1
   ( umask 077
     { echo "# ANI permissions. Change them with: ani-permissions"
-      echo "internet=$INTERNET"; echo "files=$FILES"; echo "voice=$VOICE"; sed '/^$/d; s/^/folder=/'; } > "$CONF.new" ) &&
+      echo "internet=$INTERNET"; echo "files=$FILES"; echo "voice=$VOICE"; echo "upgrades=$UPGRADES"; sed '/^$/d; s/^/folder=/'; } > "$CONF.new" ) &&
     chmod 600 "$CONF.new" && mv "$CONF.new" "$CONF"
 }
 files() { [ "$FILES" = on ] && [ -n "$(folders)" ] && echo on || echo off; }
@@ -129,6 +132,7 @@ show() {
     echo "internet: someone gave ANI standing permission in the chat (take it back: ani-permissions revoke internet)"
   fi
   echo "voice (hear and speak): $VOICE"
+  echo "upgrades without asking (signed versions only): $UPGRADES"
   if [ "$(files)" = on ]; then echo "Folders ANI may read:"; folders | sed 's/^/  /'; fi
   containment
 }
@@ -148,9 +152,10 @@ case "${1:-show}" in
   show) show; exit 0 ;;
   settings) echo "internet=$INTERNET files=$(files)"; exit 0 ;;          # for run_pod.sh
   folders) [ "$(files)" = on ] && folders; exit 0 ;;                       # for run_pod.sh
+  upgrades) echo "$UPGRADES"; exit 0 ;;                                    # for upgrade.sh
   voice) echo "$VOICE"; exit 0 ;;                                          # for the launcher (voice is not built yet)
   allow|revoke) ;;
-  *) echo "Use: ani-permissions show | allow internet | revoke internet | allow voice | revoke voice | allow files FOLDER | revoke files [FOLDER]"
+  *) echo "Use: ani-permissions show | allow internet | revoke internet | allow voice | revoke voice | allow upgrades | revoke upgrades | allow files FOLDER | revoke files [FOLDER]"
      exit 2 ;;
 esac
 act=$1; what=${2:-}; arg=${3:-}
@@ -160,6 +165,8 @@ case "$act $what" in
   "revoke internet") INTERNET=off; FILES=$(files); folders | write; clear_chat_grants ;;
   "allow voice") VOICE=on; FILES=$(files); folders | write ;;
   "revoke voice") VOICE=off; FILES=$(files); folders | write ;;
+  "allow upgrades") UPGRADES=on; FILES=$(files); folders | write ;;
+  "revoke upgrades") UPGRADES=off; FILES=$(files); folders | write ;;
   "allow files")
     [ -n "$arg" ] || { echo "Name the folder, for example: ani-permissions allow files ~/Documents"; exit 2; }
     dir=$(cd "$arg" 2>/dev/null && pwd -P) || { echo "There is no folder called $arg."; exit 1; }
@@ -189,8 +196,8 @@ case "$act $what" in
   "revoke computer") echo "ANI can't do things on your computer. It is already off." ; show; exit 0 ;;
   *) echo "ANI has no permission called '$what'. The permissions are: $NAMES"; exit 2 ;;
 esac
-load_after_write() { INTERNET=off; FILES=off; VOICE=off; FOLDERS=""; load; }
+load_after_write() { INTERNET=off; FILES=off; VOICE=off; UPGRADES=off; FOLDERS=""; load; }
 load_after_write
 show
-restart
+[ "$what" = upgrades ] || restart      # read by upgrade.sh each time it looks: no restart needed
 exit 0

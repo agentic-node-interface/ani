@@ -5,7 +5,8 @@ capability's quick-check, gates every message BEFORE the model sees it, and writ
 top of every model prompt. Nothing is parsed out of the model's answers: what the model writes is shown as is.
 (The rogue-AI hook, events.py, only counts patterns in them for its event log; it never changes or blocks one.)
 
-Exit codes for the launcher: 0 = closed, 42 = start again (after "start fresh").
+Exit codes for the launcher: 0 = closed, 42 = start again (after "start fresh"), 44 = the person said yes to a restart
+or an upgrade (selfrestart.py).
 """
 import datetime
 import http.client
@@ -27,6 +28,7 @@ import pairing
 import memory
 import registry
 import safetext
+import selfrestart
 import situation
 import webpage
 
@@ -1127,13 +1129,29 @@ def chat(gov):
             show_link(url, line=False)
     except Exception:
         pass
+    def all_saved():                        # before a restart: every turn of this chat is on disk
+        return all([not m.held or m.flush() for m in [gov.mem] + waiting])
+
+    again = selfrestart.Restarter(lambda: gov.user.id == registry.OWNER, all_saved, lambda: gov.asking is not None, log)
+    selfrestart.ready()
     while True:
         try:
-            line = input("\n> ").strip()
+            line = again.read("\n> ", input)
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
+        if line is None:                    # automatic upgrades are on and nobody has typed for a while
+            return selfrestart.RESTART_NOW
+        line = line.strip()
         if not line:
+            continue
+        said, now = again.answer(line)      # the line right after ANI's own restart question
+        if said is None:
+            said = again.command(line)      # "restart yourself", "is there a new version of you?"
+        if said is not None:
+            print("\n" + said)
+            if now:
+                return selfrestart.RESTART_NOW
             continue
         p = plain(line)
         if p in ("exit", "quit") and line.startswith("/"):

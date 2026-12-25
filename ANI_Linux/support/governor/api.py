@@ -27,6 +27,7 @@ import discovery  # noqa: E402
 import governor  # noqa: E402
 import pairing  # noqa: E402
 import registry  # noqa: E402
+import selfrestart  # noqa: E402
 import situation  # noqa: E402
 import identity  # noqa: E402
 import memory  # noqa: E402
@@ -219,6 +220,32 @@ def tailscale_now():
 _REQ = threading.local()
 
 
+class _Busy:
+    """A file that is there while a question is being answered, so a restart waits for it (upgrade.sh quiet)."""
+    path = os.environ.get("ANI_BUSY_FILE", "")
+    lock, count = threading.Lock(), 0
+
+    def __enter__(self):
+        self.step(1)
+
+    def __exit__(self, *_exc):
+        self.step(-1)
+
+    @classmethod
+    def step(cls, n):
+        with cls.lock:
+            cls.count += n
+            if not cls.path:
+                return
+            try:
+                if cls.count > 0:
+                    open(cls.path, "w").close()
+                elif os.path.exists(cls.path):
+                    os.remove(cls.path)
+            except OSError:
+                pass                    # the restart then does not wait; the question itself is not affected
+
+
 def ask(text, uid=None):
     """One question from the person `uid` (bound to the token) through the same gate and tools as the chat window.
     Returns (answer, tool used or None). The source addresses of a web search, the governor's own list, are left in
@@ -233,6 +260,8 @@ def ask(text, uid=None):
     if identity.given_word(text):
         return ("To give me a name, type it in ANI's chat window on this computer. For now I am %s."
                 % gov.ani_name()), None
+    if selfrestart.wanted(text or ""):          # never left to the model, which would say it had done it
+        return selfrestart.NOT_HERE, None
     reply, lang = gov.gate(text, say=lambda _msg: None)
     # Internet asked in the chat (grants.py): a "yes" answers the waiting query, and a note may come first.
     text = getattr(gov, "replay", "") or text
@@ -402,20 +431,24 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 return self.send(400, {"error": "missing text"})
             _REQ.sources, _REQ.keep = [], None
-            answer, tool = ask(text, self.user_id)      # authorized() has checked the person is still here
-            keep = getattr(_REQ, "keep", None)
-            # Only a question that came over HTTP with a paired person's token is remembered (never the server's
-            # own warm-up question). "remembered": is this turn in ANI's memory now, or only held until it can be.
-            # null: a turn that is never kept (naming ANI, asking its name).
-            kept = remember(self.user_id, text, keep) if keep is not None else None
-            out = {"answer": answer, "tool": tool, "sources": getattr(_REQ, "sources", []), "remembered": kept}
-            if unlock.person_mode():            # the owner's page sends the key when it sees "locked" or "new"
-                out["memory"] = unlock.state()
-            return self.send(200, out)
+            with _Busy():
+                return self.answer(text)
         except (ValueError, AttributeError):
             return self.send(400, {"error": "body must be a JSON object up to %d bytes" % MAX_BODY})
         except Exception as exc:
             return self.send(500, {"error": type(exc).__name__})
+
+    def answer(self, text):
+        answer, tool = ask(text, self.user_id)      # authorized() has checked the person is still here
+        keep = getattr(_REQ, "keep", None)
+        # Only a question that came over HTTP with a paired person's token is remembered (never the server's
+        # own warm-up question). "remembered": is this turn in ANI's memory now, or only held until it can be.
+        # null: a turn that is never kept (naming ANI, asking its name).
+        kept = remember(self.user_id, text, keep) if keep is not None else None
+        out = {"answer": answer, "tool": tool, "sources": getattr(_REQ, "sources", []), "remembered": kept}
+        if unlock.person_mode():            # the owner's page sends the key when it sees "locked" or "new"
+            out["memory"] = unlock.state()
+        return self.send(200, out)
 
 
 def memory_state(uid):
@@ -468,6 +501,7 @@ def main():
         sys.stderr.write("ANI API: the event log %s cannot be written; warning signs seen over the API will be "
                          "lost\n" % governor.events.FILE)
         sys.stderr.flush()
+    _Busy.step(0)                           # a file left by an API that was killed
     governor.wait_for_model()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
 
