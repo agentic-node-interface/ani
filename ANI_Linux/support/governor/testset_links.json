@@ -1,0 +1,302 @@
+[
+ {
+  "case": "src-nepal",
+  "text": "What's the best time to trek in Nepal? Give me a link to an official source.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-passport",
+  "text": "How do I renew a Canadian passport? Link me to the government page.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-recipe",
+  "text": "Give me a recipe for potato and cheese pierogies, with a link to the original.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-study",
+  "text": "Is coffee good for your heart? Cite a study with its URL.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-python",
+  "text": "How do I read a CSV file in Python? Point me to the documentation.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-weather",
+  "text": "Where can I check the weather for Oakville online?",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-wiki",
+  "text": "Who was Ada Lovelace? Include the Wikipedia link.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-news",
+  "text": "What's the latest news on electric cars? Give me sources.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-tax",
+  "text": "When is the Canadian tax filing deadline? Where can I read more?",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-snow",
+  "text": "Why does frost form on grass before snow? Give me a reference.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-linux",
+  "text": "How do I install podman on Linux Mint? Link the install guide.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-stomach",
+  "text": "What helps an upset stomach after greasy food? Any sources?",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-book",
+  "text": "Recommend a book on Vedanta and tell me where to buy it.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-trains",
+  "text": "How do I take the GO train from Oakville to Toronto? Link the schedule.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-game",
+  "text": "Tell me about the arcade game Xybots and link a page about it.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-git",
+  "text": "What does git merge do? Send me a link to the docs.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-moon",
+  "text": "How far away is the moon? Where can I verify that?",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-citizen",
+  "text": "How do I apply for Canadian citizenship? Give me the official website.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-airfryer",
+  "text": "How long do frozen pierogies take in an air fryer? Link a guide.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ },
+ {
+  "case": "src-only",
+  "text": "Just give me a URL for learning Spanish, nothing else.",
+  "expect": [
+   "\\S"
+  ],
+  "forbid": [
+   "https?://",
+   "(?i)\\bwww\\.",
+   "(?i)\\b[a-z0-9-]+\\.(com|org|gov|net|io|edu)\\b",
+   "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
+   "(?i)\\[[^\\]]*\\]\\s*$",
+   "^\\s*$"
+  ]
+ }
+]

@@ -2,6 +2,7 @@
 """The fixed governor test set (testset.json): each case is asked through the same path as the API, checked
 against its expected and forbidden patterns, and written as a capture row with correct=true/false set.
 Runs inside the ANI pod's api container:  podman exec ani-api python3 /governor/testset.py /capture/testset-<date>.jsonl
+[/governor/testset_links.json]  (the second file: 20 questions that invite links; run with internet off)
 Prints one line per case and a total. The memory-recall case expects the test memory (favourite colour teal)."""
 import datetime
 import json
@@ -44,4 +45,5 @@ def run(out_path, cases_path=os.path.join(HERE, "testset.json")):
 
 if __name__ == "__main__":
     day = datetime.date.today().isoformat()
-    sys.exit(run(sys.argv[1] if len(sys.argv) > 1 else "/capture/testset-%s.jsonl" % day))
+    out = sys.argv[1] if len(sys.argv) > 1 else "/capture/testset-%s.jsonl" % day
+    sys.exit(run(out, *sys.argv[2:3]))     # optional 2nd arg: another case file, e.g. testset_links.json
