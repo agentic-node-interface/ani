@@ -196,7 +196,43 @@ NO_PAGE = "I do not have a web page to point you to for that."      # when nothi
 # learning Spanish." (the address came as its own sentence). The second stage below holds a sentence that names a
 # link (_URLISH) until it is clear whether an address follows it, and a last "at", "on", "visit"... word or colon.
 _URLISH = re.compile(r"\b(urls?|links?|web ?sites?|web ?pages?|sites?|web address(es)?)\b", re.I)
-_PROMISE = re.compile(r"\b(provide|give|share|send|offer|recommend|suggest|here|below|following|try)\b", re.I)
+# A sentence is held from its first word only while it can still be opening a promise of a link ("I can provide",
+# "Here is", "Try"); any other sentence streams at once and is held only from a link word on (trailblazer review
+# 084533dd: holding every sentence put seconds of blank screen before the first word).
+def _phrases(*groups):
+    out = {()}
+    for g in groups:
+        out = {a + tuple(b.split()) for a in out for b in g}
+    return out
+_SAY = ("provide", "give you", "give", "share", "send you", "send", "offer", "recommend", "suggest", "point you to")
+_OPENINGS = (_phrases(("i can", "i could", "i will", "i would", "i'll", "i'd", "i", "let me", "we can", "i'd like to",
+                       "i can also", "i would also"), _SAY)
+             | _phrases(("you can", "you could", "you may", "you might", "you can also"),
+                        ("try", "visit", "find", "check", "see", "use", "look at", "go to"))
+             | _phrases(("here is", "here are", "here's", "heres", "try", "visit", "check", "check out", "see",
+                         "below is", "below are"),))   # not "The following": every "The" would wait
+_OPEN_PREFIX = {o[:i] for o in _OPENINGS for i in range(1, len(o) + 1)}
+_FILLER = {"a", "an", "the", "some", "this", "that", "these", "those", "few", "couple", "of", "good", "great",
+           "useful", "helpful", "free", "reliable", "official", "more", "additional", "other", "another", "relevant",
+           "trusted", "few", "list", "you", "with", "to", ":"}
+_PROMISED = re.compile(r"(urls?|links?|web ?sites?|web ?pages?|sites?|pages?|address(es)?|resources?|sources?)\Z")
+
+
+def _norm(word):
+    return word.lower().replace("\u2019", "'").strip("*_\"'()[],;:.!?")
+
+
+def _promise_only(text):
+    """True when a sentence says nothing but that a link follows: "I can provide a URL for learning Spanish." or
+    "Here is a good website for Spanish." Not "I suggest Duolingo, a free site for Spanish:" (it names something)."""
+    words = [w for w in (_norm(w) for w in text.split()) if w]
+    n = max((len(o) for o in _OPENINGS if tuple(words[:len(o)]) == o), default=0)
+    if not n:
+        return False
+    for w in words[n:]:
+        if w not in _FILLER:
+            return bool(_PROMISED.match(w))
+    return True                        # "Here are some:" -- nothing but the promise
 _DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to)[*_]*:?\Z|:\Z", re.I)
 _HOLD_TAIL = re.compile(r"(\s+(at|on|via|from|visit|see|to)[*_]*:?|\s*\S*:)?\s*\Z", re.I)
 _OHOLD = 20                            # words of a sentence held at most while waiting for a link word
@@ -217,6 +253,7 @@ class AddressFilter:
 
     def _sentence(self):                       # second stage: a new sentence starts (see _URLISH)
         self.obuf, self.words, self.hold, self.whole, self.url, self.ended = "", 0, True, True, False, False
+        self.said = ()                         # the sentence's first words, while they may open a promise
 
     def _clean(self, chunk):
         def link(m):                                   # a removed link's words, kept as one token: \x02words\x02
@@ -348,8 +385,8 @@ class AddressFilter:
         self.opend += text
         toks = re.findall(r"[\x05\x06]|\s+|[^\s\x05\x06]+", self.opend)
         self.opend = ""
-        if toks and not final and toks[-1] not in "\x05\x06" and not toks[-1].isspace():
-            self.opend = toks.pop()            # perhaps not the whole word yet
+        # feed() lets out only whole words (the last one waits for the space after it), so the last token is whole:
+        # not holding it back here keeps the first word as early as before (trailblazer review 084533dd).
         out = []
         for t in toks:
             self._otok(t, out)
@@ -381,7 +418,16 @@ class AddressFilter:
             self.words += 1
             self.url = self.url or bool(_URLISH.search(t))
             self.ended = t.rstrip("*_\"')")[-1:] in (".", "!", "?")
-            if self.hold and not self.url and (self.ended or self.words >= _OHOLD):
+            if self.said is not None:
+                said = self.said + (_norm(t),)
+                if said in _OPEN_PREFIX:
+                    self.said = said
+                else:                          # the opening is over: held on only if it was a whole promise opening
+                    self.hold = self.hold and self.said in _OPENINGS
+                    self.said = None
+            if self.url:
+                self.hold = True               # a link word: an address may follow this sentence
+            elif self.hold and (self.ended or self.words >= _OHOLD):
                 self.hold = False
         if self.hold or (self.ended and self.url):
             return                             # wait: an address may follow this sentence
@@ -396,7 +442,7 @@ class AddressFilter:
         body = self.obuf.rstrip()
         rest = self.obuf[len(body):]
         if body.strip() and (self.ended or ends):
-            if self.whole and self.url and _PROMISE.search(body):
+            if self.whole and _promise_only(body):
                 body = "" if self.own else NO_PAGE    # "I can provide a URL for that.": that link is gone
             else:
                 m = _DANGLE_END.search(body)

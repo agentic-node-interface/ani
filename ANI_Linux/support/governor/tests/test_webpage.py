@@ -720,6 +720,45 @@ for text, want in (
         answer, screen = streamed(text, size)
         check("no link left pointing at nothing, %d-character pieces: %r" % (size, text[:45]),
               answer == want and screen.strip() == want, (answer, screen))
+# trailblazer review 084533dd: a sentence that says something keeps its words when its address goes (only the
+# dangling end is trimmed), and NO_PAGE is only for a sentence that is nothing but the promise of a link.
+for text, want in (
+        ("I suggest Duolingo, a free site for Spanish: https://www.duolingo.com",
+         "I suggest Duolingo, a free site for Spanish."),
+        ("Try Duolingo, a free website with short daily lessons. https://www.duolingo.com",
+         "Try Duolingo, a free website with short daily lessons."),
+        ("Give the form to the clerk, or use the website at https://a.example/form.",
+         "Give the form to the clerk, or use the website."),
+        ("Here is a link to the CRA page: https://www.canada.ca", governor.NO_PAGE),
+        ("I'd recommend this website: https://a.example/x", governor.NO_PAGE),
+        ("I think the best site is Duolingo. https://www.duolingo.com", "I think the best site is Duolingo.")):
+    for size in (1, 3, 500):
+        answer, screen = streamed(text, size)
+        check("a sentence that says something keeps its words, %d-character pieces: %r" % (size, text[:45]),
+              answer == want and screen.strip() == want, (answer, screen))
+
+
+def first_text(text, size=1):
+    """How many characters of the model's text came in before the first text was let out."""
+    f, n = governor.AddressFilter(), 0
+    for i in range(0, len(text), size):
+        n += len(text[i:i + size])
+        if f.feed(text[i:i + size]):
+            return n
+    return None
+
+
+PLAIN = ("The Seine runs through Paris and into the English Channel, and it has been the heart of the city for "
+         "more than two thousand years now.")
+check("a plain sentence streams at once, not held to its end (first text by 8 characters)",
+      first_text(PLAIN) is not None and first_text(PLAIN) <= 8, first_text(PLAIN))
+check("a sentence opening with I streams after its second word", (first_text("I think " + PLAIN) or 99) <= 12,
+      first_text("I think " + PLAIN))
+check("a promise opening is held until the link is clear",
+      (first_text("I can provide a URL for learning Spanish. More.") or 99) > 40,
+      first_text("I can provide a URL for learning Spanish. More."))
+check("a plain sentence is held from its link word on, not before",
+      first_text("The Seine runs through Paris, and the city website has maps.") <= 8)
 answer, _ = streamed("Here's a source: https://a.example/x", 3, sources=["https://peaks.example/peak"])
 check("on a web turn the governor's own source list follows, so nothing is added", answer == "", answer)
 check("without_addresses: the same rules for a whole answer",
