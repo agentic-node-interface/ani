@@ -655,6 +655,25 @@ check("the governor's own source address is kept", answer == "Huascaran is 6768 
 answer, _ = streamed("The source of the Nile is Lake Victoria. Use x = [] or f() in code.", 2)
 check("ordinary text stays: 'source' with no colon, empty brackets the model meant",
       answer == "The source of the Nile is Lake Victoria. Use x = [] or f() in code.", answer)
+# "Here's a source: <address>" left "Here's a" hanging (task bb857034).
+for text, want in (
+        ("Everest is 8849 m high. Here's a source: https://a.example/x", "Everest is 8849 m high."),
+        ("Everest is high.\n\nHere\u2019s a link: https://a.example/x", "Everest is high."),
+        ("Everest is high.\nHere is a link:\nhttps://a.example/x\nAsk me more.", "Everest is high.\n\nAsk me more."),
+        ("Everest is high.\n- Here is a helpful source: [Wiki](https://a.example/x)", "Everest is high."),
+        ("Es alto. Aqu\u00ed tienes una fuente: https://a.example/x", "Es alto."),
+        ("Here's a source: https://a.example/x", governor.NO_PAGE),
+        ("Source: https://a.example/x", governor.NO_PAGE),
+        ("Here is Paris (source: https://a.example/x)", "Here is Paris"),
+        ("Here's a list:\n- one\n- two\nHere is the answer: 42.", "Here's a list:\n- one\n- two\nHere is the answer: 42."),
+        ("Here is a short poem about the sea and the sky. Here", "Here is a short poem about the sea and the sky. Here"),
+        ("Here's a joke:\n\nWhy not?  Here we go!", "Here's a joke:\n\nWhy not?  Here we go!")):
+    for size in (1, 3, 500):
+        answer, screen = streamed(text, size)
+        check("no hanging opening, %d-character pieces: %r" % (size, text[:45]),
+              answer == want and screen.strip() == want, (answer, screen))
+answer, _ = streamed("Here's a source: https://a.example/x", 3, sources=["https://peaks.example/peak"])
+check("on a web turn the governor's own source list follows, so nothing is added", answer == "", answer)
 check("without_addresses: the same rules for a whole answer",
       governor.without_addresses("Done.\nSource: https://w.example/a", []) == "Done." and
       governor.without_addresses("See https://a.example/x.", ["https://a.example/x"]) == "See https://a.example/x.")

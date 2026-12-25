@@ -148,6 +148,8 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
                 raw_said.append(piece)
                 put(keep.feed(piece))
     put(keep.close())
+    if not said and not sources and not one_line_only and "".join(raw_said).strip():
+        put(NO_PAGE)                   # the whole answer was a made-up address: never a blank reply
     answer = "".join(said).strip()
     events.check_output("".join(raw_said).strip())  # rogue-AI hook sees what the model wrote: logged, never shown
     return answer
@@ -172,6 +174,12 @@ _GONE = re.compile(r"[ \t]*\(\s*\x00\s*\)|\[\s*\x00\s*\]|\x00")    # a removed a
 # line are removed. The colon is required: "the source of the Nile" is ordinary text.
 _BULLET = re.compile(r"([-*+\u2022]|\d{1,2}[.)])\Z")
 _SOURCE_LABEL = re.compile(r"[(\[*_>#-]*(sources?|fuentes?|quellen?|fontes?|fonti|fonte)[*_]*:", re.I)
+# "Here's a source: https://...": with the address gone, "Here's a" would be left hanging (task bb857034). A sentence
+# that opens like this is held until it is clear that it says something else.
+_LEAD = re.compile(r"[*_]*(here(['\u2019]s)?|aqu\u00ed|hier|voici|ecco|aqui)\Z", re.I)
+_LEAD_WORD = re.compile(r"[^\W\d_]+(['\u2019-][^\W\d_]+)*:?")
+_LEAD_MAX = 6                          # words held at most
+NO_PAGE = "I do not have a web page to point you to for that."      # when nothing else was in the answer
 
 
 class AddressFilter:
@@ -182,34 +190,59 @@ class AddressFilter:
     def __init__(self, own=()):
         self.own, self.pend, self.dropping = set(u for u in own if u), "", False
         self.start, self.bullet = True, ""     # at the start of a line; a list bullet not shown yet
+        self.held, self.sentence = "", True    # the opening of a "Here's a source" sentence; at a sentence start
 
     def _clean(self, chunk):
         chunk = _MD_LINK.sub(lambda m: m.group(0) if m.group(2).strip() in self.own else m.group(1), chunk)
         chunk = _ANY_URL.sub(lambda m: m.group(0) if m.group(0).rstrip(".,;:!?") in self.own else "\x00", chunk)
+        chunk = re.sub(r"(?<!\S)\x00(?!\S)", "\x01", chunk)      # an address standing alone: seen by the loop below
         chunk = _GONE.sub("", chunk)
         out = []
+
+        def release():
+            if self.held:
+                out.append(self.held)
+                self.held = ""
         for tok in re.findall(r"\s+|\S+", chunk):
             if self.dropping:
                 if "\n" in tok:
                     self.dropping, self.start = False, True
                     out.append(tok[tok.index("\n"):])
+            elif tok == "\x01":                        # a removed address, and the "Here's a link:" before it
+                self.held = ""
+            elif self.held and tok.isspace() and ("\n" not in tok or self.held.rstrip().endswith(":")):
+                self.held += tok
+                self.start = self.start or "\n" in tok
             elif tok.isspace():
+                release()
                 if "\n" in tok:                        # a list bullet left with nothing after it goes too
                     out.append(tok[tok.index("\n"):] if self.bullet else tok)
-                    self.bullet, self.start = "", True
+                    self.bullet, self.start, self.sentence = "", True, True
                 elif self.bullet:
                     self.bullet += tok
                 else:
                     out.append(tok)
             elif _SOURCE_LABEL.match(tok):
+                if tok[0] in "([":                     # "Here is Paris (source: ...": the words before it stay
+                    release()
+                self.held = ""
                 self.dropping, self.bullet = True, ""
                 while out and out[-1].isspace() and "\n" not in out[-1]:
                     out.pop()
             elif self.start and _BULLET.match(tok):
+                release()                              # "Here's a list:" and its first line: ordinary text
                 self.bullet = tok
             else:
-                out.append(self.bullet + tok)
+                if self.held and (self.held.rstrip().endswith(":") or not _LEAD_WORD.fullmatch(tok)
+                                  or len(self.held.split()) >= _LEAD_MAX):
+                    release()
+                    out.append(self.bullet + tok)
+                elif self.held or (self.sentence and _LEAD.match(tok)):
+                    self.held += self.bullet + tok
+                else:
+                    out.append(self.bullet + tok)
                 self.bullet, self.start = "", False
+                self.sentence = tok.rstrip("*_\"')")[-1:] in (".", "!", "?")
         return "".join(out)
 
     def feed(self, text):
@@ -227,7 +260,9 @@ class AddressFilter:
 
     def close(self):
         chunk, self.pend = self.pend, ""
-        return self._clean(chunk).rstrip()
+        text = self._clean(chunk)
+        text, self.held = text + self.held, ""
+        return text.rstrip()
 
 
 def web_block(results):
