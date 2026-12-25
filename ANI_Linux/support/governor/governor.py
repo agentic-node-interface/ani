@@ -189,6 +189,8 @@ _POINT_END = re.compile(r"\b(at|on|here|visit|see|check|out|to|via|from|in|the|t
                         r"information|details|website|site|page|link|article|source|guide)[*_]*[,:]?\s*\Z", re.I)
 _LINK_WORDS = re.compile(r"\b(links?|articles?|sources?|pages?|web ?sites?|sites?|guides?|here|this|more|details)\b", re.I)
 _TAIL_WORD = re.compile(r"[a-z\u00df-\u00f6\u00f8-\u00ff]+(['\u2019-][^\W\d_]+)*[.!?]?")
+_CONJ = re.compile(r"(and|or|but|then|so)", re.I)   # a word after an address that starts a new clause
+_MORE = re.compile(r"(more|others?|similar|many|so\s*on|the\s*like)", re.I)   # "<address> and more": still a pointer
 _TAIL_MAX = 6                          # "... for more details.": words after the address that go with it
 NO_PAGE = "I do not have a web page to point you to for that."      # when nothing else was in the answer
 # After an address is removed, the sentence before it can still be left pointing at nothing (threepio link test,
@@ -280,21 +282,32 @@ class AddressFilter:
                 self.held = ""
         for tok in re.findall(r"\s+|\S+", chunk):
             if self.tail:
-                shown, words = self.tail
+                shown, words = self.tail[:2]
                 if tok.isspace() and "\n" not in tok:
-                    self.tail[0] += tok
+                    if len(self.tail) < 3:
+                        self.tail[0] += tok
                     continue
-                if _TAIL_WORD.fullmatch(tok) and words < _TAIL_MAX:      # "... for more details."
-                    self.tail = None if tok[-1] in ".!?" else [shown + tok, words + 1]
-                    self.sentence = True
+                if not words and _CONJ.fullmatch(tok):  # "...forms at <address> and": wait for the word after it
+                    self.tail = [shown, 0, tok]
                     continue
-                if tok[0] == "\x01":                   # "Visit https://... and https://...": the second one goes too
-                    self.tail = None if tok[-1] == "\x04" else [shown, 0]
-                    continue
-                self.tail, self.sentence = None, True
-                if not tok.isspace() and (words or not tok[0].isupper()):
-                    out.append(shown)                  # it says more after all: only the address goes
-                    self.sentence = False
+                if len(self.tail) > 2 and tok[0] != "\x01" and not _MORE.fullmatch(tok.strip("*_.,;:!?")):   # "... and bring photos.": a new clause, shown
+                    body = shown.rstrip()
+                    out.append(body + "\x06 " + self.tail[2] + " ")   # the second stage trims the "at" before it
+                    self.tail, self.sentence = None, False
+                else:
+                    if len(self.tail) > 2:              # "Visit <address> and <address>": "and" goes too
+                        self.tail = self.tail[:2]
+                    if _TAIL_WORD.fullmatch(tok) and words < _TAIL_MAX:      # "... for more details."
+                        self.tail = None if tok[-1] in ".!?" else [shown + tok, words + 1]
+                        self.sentence = True
+                        continue
+                    if tok[0] == "\x01":               # "Visit https://... and https://...": the second one goes too
+                        self.tail = None if tok[-1] == "\x04" else [shown, 0]
+                        continue
+                    self.tail, self.sentence = None, True
+                    if not tok.isspace() and (words or not tok[0].isupper()):
+                        out.append(shown)              # it says more after all: only the address goes
+                        self.sentence = False
             mark = tok.strip("*_\"'(.,;:!?)")
             if "\x02" in tok:                          # a removed link: its words, unless they only point at it
                 label = tok.replace("\x02", "").replace("\x03", " ")
@@ -406,7 +419,7 @@ class AddressFilter:
                 self.obuf += t
                 self.mark_end = self.mark_end or "\n" in t
                 return
-            self._resolve(out, self.mark_end or t in "\x05\x06" or t[0].isupper())
+            self._resolve(out, self.mark_end or t in "\x05\x06" or t[0].isupper(), t)
         if t in "\x05\x06":
             self.mark, self.mark_end = True, t == "\x05"
             return
@@ -439,7 +452,7 @@ class AddressFilter:
             out.append(self.obuf[:m.start()])
             self.obuf, self.whole = self.obuf[m.start():], False
 
-    def _resolve(self, out, ends):
+    def _resolve(self, out, ends, nxt=""):
         """An address was removed after the words in obuf. ends: nothing more of that sentence came."""
         self.mark = False
         body = self.obuf.rstrip()
@@ -451,6 +464,10 @@ class AddressFilter:
                 m = _DANGLE_END.search(body)
                 if m:
                     body = body[:m.start()].rstrip(" ,;") + "."
+        elif body.strip() and _CONJ.fullmatch(nxt):     # "forms at <address> and bring": "forms and bring"
+            m = _DANGLE_END.search(body)
+            if m and not body.endswith(":"):
+                body = body[:m.start()]
         out.append(body + rest)
         if self.ended or ends:
             self._sentence()

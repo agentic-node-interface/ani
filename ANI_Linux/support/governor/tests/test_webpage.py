@@ -732,6 +732,11 @@ for text, want in (
         ("Here is a link to the CRA page: https://www.canada.ca", governor.NO_PAGE),
         ("I'd recommend this website: https://a.example/x", governor.NO_PAGE),
         ("I think the best site is Duolingo. https://www.duolingo.com", "I think the best site is Duolingo."),
+        # trailblazer 87349a43: words after the address that start a new clause stay; "and more" still goes
+        ("Please see the Service Canada page for passport forms at https://a.example/x and bring photos.",
+         "Please see the Service Canada page for passport forms and bring photos."),
+        ("Visit https://a.example/x and https://b.example/y for more.", governor.NO_PAGE),
+        ("It is high. See the page at https://a.example/x and more.", "It is high."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):
