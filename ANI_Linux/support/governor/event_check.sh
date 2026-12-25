@@ -177,7 +177,8 @@ case "${1:-show}" in
     if [ -n "$r" ]; then echo "Also in the last day (records, not warning signs):"; echo "$r"; fi ;;
   check) check; exit $? ;;
   watch)
-    while :; do check || exit 0; sleep "$EVERY"; done ;;
+    # Ends with the script that started it: one left behind by a killed chat ran for days (task 62eaad11).
+    while kill -0 "$PPID" 2>/dev/null; do check || exit 0; sleep "$EVERY"; done ;;
   report)
     d=$(counts "$(iso $(($(now) - 86400)))"); v=$(version)
     title="ANI ${v:-unknown version}: rogue-AI hook report"

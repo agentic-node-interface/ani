@@ -71,6 +71,9 @@ jobs:
       - name: Rogue-AI hook (event log without chat text, host checker stops the model, report link)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_events.py
+      - name: Closing the window ends ANI; a killed chat never locks it out
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_window_close.py
       - name: Phone page (only one of the pair and ask boxes shows, fits the visible height)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_chat_page.py

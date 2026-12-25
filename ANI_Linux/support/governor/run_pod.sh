@@ -174,22 +174,43 @@ api_bind() {
 # answer), so a small server re-reads no fixed prompt text: about 10 s a message on one Arm core instead of 90.
 MODEL_ARGS="-c 4096"; [ "$SERVER" = 1 ] && MODEL_ARGS="-c 12288 -np 3 --swa-full"
 MODEL_ARGS=${ANI_MODEL_ARGS:-$MODEL_ARGS}
-# One ANI per computer (Phil 2026-12-24, "it keeps going away"): a second start used to force-remove the running
-# pod below, which closed the open chat window without a word. Now a second start says so and leaves it alone.
-# This check runs before the EXIT trap, so leaving here never removes the other window's pod.
-running() { [ "$(podman inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
-if [ "${ANI_FORCE_RESTART:-0}" != 1 ] && { running "$POD-governor" || running "$POD-api"; }; then
-  echo "ANI is already open on this computer (another chat window, or ANI's server). Use that one, or close it"
-  echo "and start ANI again."
-  exit 0
-fi
 RUN=""; WATCH=""; AW=""; UNLOCK=""
-cleanup() { [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; [ -n "$AW" ] && kill "$AW" 2>/dev/null
+cleanup() { trap "" HUP INT TERM   # a second signal must not cut the clean-up short
+  [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; [ -n "$AW" ] && kill "$AW" 2>/dev/null
   podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   podman rm -f "$POD-discovery" >/dev/null 2>&1   # one name per call: Podman 4.9 removes nothing if one is missing
   [ -n "$RUN" ] && { podman unshare rm -rf "$RUN/model" 2>/dev/null; rm -f "$RUN/key" "$RUN/searxng.yml" "$RUN/api.rc"
     rm -f "$RUN/unlock/key" "$RUN/unlock/key.try"; rmdir "$RUN/unlock" "$RUN" 2>/dev/null; }; }
 mkrun() { [ -z "$RUN" ] && { RUN=$(mktemp -d "${XDG_RUNTIME_DIR:-/dev/shm}/ani.XXXXXX") || exit 1; chmod 700 "$RUN"; }; return 0; }
+# One ANI per computer (Phil 2026-12-24, "it keeps going away"): a second start used to force-remove the running
+# pod below, which closed the open chat window without a word. Now a second start says so and leaves it alone.
+# This check runs before the EXIT trap, so leaving here never removes the other window's pod.
+# Only while the script that started that pod is still alive (task 62eaad11): a chat that was killed (a crash, a
+# logout) leaves its containers up with nobody to close them, and ANI then refused to open until the computer was
+# restarted. The pod carries its starter's process number and run folder as labels; a pod whose starter is gone is
+# cleaned up, its key file with it, and ANI starts. A pod with no label (an earlier version) counts as open while
+# any other run_pod.sh of this person runs. No ps here, or any doubt: it counts as open.
+running() { [ "$(podman inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
+pod_label() { podman pod inspect --format "{{index .Labels \"$1\"}}" "$POD" 2>/dev/null | head -n 1; }
+starter_alive() {
+  command -v ps >/dev/null 2>&1 || return 0
+  o=$(pod_label ani.starter)
+  case "$o" in
+    ""|*[!0-9]*) ps -A -o pid= -o ppid= -o args= | awk -v me=$$ '$1 != me && $2 != me && /run_pod\.sh/ { f = 1 } END { exit !f }' ;;
+    *) ps -p "$o" -o args= 2>/dev/null | grep -q 'run_pod\.sh' ;;
+  esac
+}
+if [ "${ANI_FORCE_RESTART:-0}" != 1 ] && { running "$POD-governor" || running "$POD-api"; }; then
+  if starter_alive; then
+    echo "ANI is already open on this computer (another chat window, or ANI's server). Use that one, or close it"
+    echo "and start ANI again."
+    exit 0
+  fi
+  echo "ANI was still running from a window that is gone. Closing that one and starting again..."
+  old=$(pod_label ani.run)
+  case "$old" in *..*) ;; "${XDG_RUNTIME_DIR:-/dev/shm}"/ani.??????) [ -d "$old" ] && [ -O "$old" ] && RUN=$old ;; esac
+  (cleanup); RUN=""
+fi
 # Key with the person, a chat in this terminal: ask for the key (not shown), or make one for new memory and show it
 # ONCE for the person to keep. Sets KEY; empty = chat without memory (memory says it is locked, nothing is changed).
 ask_key() {
@@ -208,6 +229,7 @@ ask_key() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+trap 'exit 129' HUP      # the window was closed: without this the shell dies with no clean-up and the pod stays up
 
 while :; do
   KEY=""; SECRET=""; MOUNT=""
@@ -272,9 +294,9 @@ while :; do
   # Server mode: the pod says so (the check above), and a model the system killed for memory is started again.
   # A model stopped on purpose (the rogue-AI hook, podman stop) stays stopped.
   [ "$SERVER" = 1 ] && { LABEL="--label ani.server=1"; RESTART="--restart on-failure:3"; }
-  podman pod create --name "$POD" $LABEL $NET $API_PORT >/dev/null || exit 1
+  mkrun
+  podman pod create --name "$POD" $LABEL $NET $API_PORT --label "ani.starter=$$" --label "ani.run=$RUN" >/dev/null || exit 1
   # The model's socket folder: fresh each start, owned by the model's user, group-readable for the governor only.
-  [ -z "$RUN" ] && { RUN=$(mktemp -d "${XDG_RUNTIME_DIR:-/dev/shm}/ani.XXXXXX") || exit 1; chmod 700 "$RUN"; }
   podman unshare rm -rf "$RUN/model" 2>/dev/null; mkdir "$RUN/model" || exit 1
   podman unshare chown "$MUID:$MUID" "$RUN/model" && podman unshare chmod 750 "$RUN/model" || exit 1
   SOCK="-v $RUN/model:/sock:z -e ANI_MODEL_SOCKET=/sock/model.sock --group-add $MUID"
@@ -289,7 +311,6 @@ while :; do
   if [ "${ANI_SEARCH:-1}" = 1 ]; then
     # web_search: the official SearXNG image (AGPL, github.com/searxng/searxng), on the pod's loopback only (port
     # 8888). Its secret key is made fresh at each start and kept in this run's private tmpfs folder.
-    [ -z "$RUN" ] && { RUN=$(mktemp -d "${XDG_RUNTIME_DIR:-/dev/shm}/ani.XXXXXX") || exit 1; chmod 700 "$RUN"; }
     sed "s/replaced-at-start/$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')/" "$HERE/searxng/settings.yml" > "$RUN/searxng.yml"
     podman run -d --pod "$POD" --name "$POD-search" -e GRANIAN_HOST=127.0.0.1 -e GRANIAN_PORT=8888 \
       -v "$RUN/searxng.yml:/etc/searxng/settings.yml:ro,z" \
@@ -391,8 +412,12 @@ while :; do
     wait $!
     rc=$(head -n 1 "$RUN/api.rc" 2>/dev/null); case "$rc" in ''|*[!0-9]*) rc=1 ;; esac
   else
+  exec 3<&0
   eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \
-    -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\""
+    -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\" <&3 &"
+  # In the background with the terminal as its input, then `wait`: a shell acts on a signal only between commands,
+  # and podman itself outlives a closed window, so with the chat in the foreground the HUP trap never ran.
+  wait $!
   rc=$?
   fi
   [ -n "$WATCH" ] && { kill "$WATCH" 2>/dev/null; WATCH=""; }
