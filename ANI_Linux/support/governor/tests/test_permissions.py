@@ -55,9 +55,17 @@ check("show with no settings file: everything off by default, line in the traini
       "voice (hear and speak): off" in out, out)
 rc, out = run()
 check("no arguments means show", rc == 0 and out.startswith("[permissions:"), out)
+rc, out = run("allow", "upgrades")
+check("allow upgrades: kept in the settings, and no other permission changes",
+      rc == 0 and "upgrades=on" in open(CONF).read() and "[permissions: internet=off files=off computer=off]" in out, out)
+rc, out = run("allow", "voice")
+check("another change leaves upgrades as it was", "upgrades=on" in open(CONF).read(), out)
+run("revoke", "voice")
+rc, out = run("revoke", "upgrades")
+check("revoke upgrades", rc == 0 and "upgrades=off" in open(CONF).read(), out)
 rc, out = run("revoke", "internet")
 check("revoke internet: line shows internet=off", rc == 0 and "[permissions: internet=off files=off computer=off]" in out, out)
-check("settings file is plain lines, user-owned, mode 0600", open(CONF).read().splitlines()[1:] == ["internet=off", "files=off", "voice=off"] and
+check("settings file is plain lines, user-owned, mode 0600", open(CONF).read().splitlines()[1:] == ["internet=off", "files=off", "voice=off", "upgrades=off"] and
       os.stat(CONF).st_uid == os.getuid() and (os.stat(CONF).st_mode & 0o777) == 0o600, open(CONF).read())
 rc, out = run("allow", "internet")
 check("allow internet: back on", rc == 0 and "internet=on" in out, out)
