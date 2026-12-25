@@ -1,18 +1,22 @@
 name: installer checks
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_call:
+    inputs:
+      os:
+        description: JSON list of runners
+        type: string
+        required: true
 jobs:
   checks:
     strategy:
       matrix:
-        # macos-15-intel, not macos-latest (arm64): since the repo moved to the ANI account (2026-12-24) GitHub never
-        # gives this account an arm64 Mac runner (every macos-latest job died after 15 min unacquired; probe branch
-        # ci-macos-probe: macos-15/macos-latest queued, macos-14 'not supported', macos-15-intel ran in seconds). The
-        # checks stub uname, so the CPU does not matter; real arm64 runs on threepio (Mac mini M4).
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        # No Mac here: since 2026-12-24 GitHub does not assign this account a Mac runner, and a job that is never
+        # assigned fails the run after 15 minutes, continue-on-error or not. The same steps run on a Mac from
+        # mac-checks.yml. Before a release, run these checks on an actual Mac.
+        os: ${{ fromJSON(inputs.os || '["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
-    # Since 2026-12-24 GitHub also stopped giving this account the Intel Mac ("job was not acquired" after 15 min), so
-    # the Mac job is shown but does not decide the run. Before a release, run these checks on an actual Mac.
-    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     steps:
       - uses: actions/checkout@v4
       - name: Linux/Mac installer refuses wrong systems and small hardware; layout and naming rules; ANI's memory

@@ -1,0 +1,12 @@
+name: installer checks on a Mac
+# Apart from tests.yml because GitHub does not assign this account a Mac runner (2026-12-24). To see whether that has
+# changed: push a branch whose name starts with ci-mac, or start it by hand once this file is on the default branch.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["ci-mac*"]
+jobs:
+  mac:
+    uses: ./.github/workflows/tests.yml
+    with:
+      os: '["macos-15-intel"]'
