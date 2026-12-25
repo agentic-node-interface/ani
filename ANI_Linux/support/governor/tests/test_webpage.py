@@ -731,7 +731,10 @@ for text, want in (
          "Give the form to the clerk, or use the website."),
         ("Here is a link to the CRA page: https://www.canada.ca", governor.NO_PAGE),
         ("I'd recommend this website: https://a.example/x", governor.NO_PAGE),
-        ("I think the best site is Duolingo. https://www.duolingo.com", "I think the best site is Duolingo.")):
+        ("I think the best site is Duolingo. https://www.duolingo.com", "I think the best site is Duolingo."),
+        # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
+        ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
+         "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):
     for size in (1, 3, 500):
         answer, screen = streamed(text, size)
         check("a sentence that says something keeps its words, %d-character pieces: %r" % (size, text[:45]),

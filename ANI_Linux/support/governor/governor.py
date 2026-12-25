@@ -323,6 +323,9 @@ class AddressFilter:
                     here = not _POINT.match(self.held)
                     self.tail = None if tok[-1] == "\x04" else ["" if here else self.held, 0]
                     self.held, self.sentence = "", True
+                    out.append("\x05" if tok[-1] == "\x04" else "\x06")   # the second stage sees it too: a
+                    # sentence before it that only promised a link ("I can provide a URL.") is gone with it (live link
+                    # test, src-only, 2026-12-25: "...a URL for learning Spanish.\n\nHere is a URL...: <address>")
                 else:                                  # nothing held: the words before it are already out
                     out.append("\x05" if tok[-1] == "\x04" else "\x06")
             elif self.held and tok.isspace() and ("\n" not in tok or self.held.rstrip().endswith(":")):
