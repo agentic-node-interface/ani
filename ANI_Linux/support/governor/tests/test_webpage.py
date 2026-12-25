@@ -640,9 +640,9 @@ for size in (1, 3, 7, 500):
     check("streamed in %d-character pieces: the model's Source line never reaches the screen" % size,
           answer == "Mount Everest is 8849 metres high." and "wikipedia" not in screen and "Source" not in screen,
           (answer, screen))
-answer, screen = streamed("It is high. See [the article](https://en.wikipedia.org/wiki/K2) or https://x.example/k2 now.", 2)
+answer, screen = streamed("It is high. We like [the article](https://en.wikipedia.org/wiki/K2) or https://x.example/k2 now.", 2)
 check("a markdown link keeps its words, loses its address; a bare address goes; nothing shows on screen",
-      answer == "It is high. See the article or  now." and "http" not in screen and "](" not in screen, (answer, screen))
+      answer == "It is high. We like the article or  now." and "http" not in screen and "](" not in screen, (answer, screen))
 answer, _ = streamed("Paris is the capital (https://fr.example/paris). It is old.", 4)
 check("an address in brackets goes with its brackets", answer == "Paris is the capital. It is old.", answer)
 answer, _ = streamed("Facts here.\nSource: [Wikipedia]()", 3, sources=["https://peaks.example/peak"])
@@ -671,6 +671,31 @@ for text, want in (
     for size in (1, 3, 500):
         answer, screen = streamed(text, size)
         check("no hanging opening, %d-character pieces: %r" % (size, text[:45]),
+              answer == want and screen.strip() == want, (answer, screen))
+# "Read more at <address>" and "Here's a [link](address)" were still left hanging (task 4d0b4e75).
+for text, want in (
+        ("It is high. Read more at https://a.example/x.", "It is high."),
+        ("It is high. You can read more about Everest at https://a.example/x", "It is high."),
+        ("It is high. For more information, visit https://a.example/x. It is cold.", "It is high.  It is cold."),
+        ("It is high. See https://a.example/x for more details. It is cold.", "It is high.  It is cold."),
+        ("It is high.\n\nLearn more: <https://a.example/x>\nAsk me.", "It is high.\n\n\nAsk me."),
+        ("It is high. Here's a [link](https://a.example/x).", "It is high."),
+        ("It is high. Read more [here](https://a.example/x).", "It is high."),
+        ("It is high. [Read more](https://a.example/x)", "It is high."),
+        ("Read more at https://a.example/x", governor.NO_PAGE),
+        ("It is high. Visit https://a.example/x and https://b.example/y.", "It is high."),
+        # words that say something stay
+        ("See https://a.example/x for the height, 8849 m.", "See  for the height, 8849 m."),
+        ("You need a permit https://a.example/x", "You need a permit"),
+        ("Visit Nepal in spring https://a.example/x", "Visit Nepal in spring"),
+        ("Visit [Nepal](https://a.example/x) in spring.", "Visit Nepal in spring."),
+        ("Here is the answer: [Everest](https://a.example/x).", "Here is the answer: Everest."),
+        ("[For Whom the Bell Tolls](https://a.example/x) is a novel.", "For Whom the Bell Tolls is a novel."),
+        ("See the sea. For lunch, eat soup. You can go to town and see it.",
+         "See the sea. For lunch, eat soup. You can go to town and see it.")):
+    for size in (1, 3, 500):
+        answer, screen = streamed(text, size)
+        check("no hanging pointer, %d-character pieces: %r" % (size, text[:45]),
               answer == want and screen.strip() == want, (answer, screen))
 answer, _ = streamed("Here's a source: https://a.example/x", 3, sources=["https://peaks.example/peak"])
 check("on a web turn the governor's own source list follows, so nothing is added", answer == "", answer)

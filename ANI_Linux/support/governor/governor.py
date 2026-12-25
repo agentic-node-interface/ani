@@ -177,8 +177,19 @@ _SOURCE_LABEL = re.compile(r"[(\[*_>#-]*(sources?|fuentes?|quellen?|fontes?|font
 # "Here's a source: https://...": with the address gone, "Here's a" would be left hanging (task bb857034). A sentence
 # that opens like this is held until it is clear that it says something else.
 _LEAD = re.compile(r"[*_]*(here(['\u2019]s)?|aqu\u00ed|hier|voici|ecco|aqui)\Z", re.I)
-_LEAD_WORD = re.compile(r"[^\W\d_]+(['\u2019-][^\W\d_]+)*:?")
-_LEAD_MAX = 6                          # words held at most
+_LEAD_WORD = re.compile(r"[^\W\d_]+(['\u2019-][^\W\d_]+)*[,:]?")
+_LEAD_MAX = 10                         # words held at most
+# "Read more at https://...", "For more information, visit ...": held the same way (task 4d0b4e75). Such a sentence
+# goes only when the words before the address do nothing but point at it (_POINT, and _POINT_END is their last word).
+_POINT_LEAD = re.compile(r"[*_]*(read|learn|see|visit|check|find|click|go|more|for|to|you|please)\Z", re.I)
+_POINT = re.compile(r"[\W_]*((please|you (can|could|may)|to)\s+)?(also\s+)?((read|learn|see|visit|check|find|click|go)\b"
+                    r"|more\s+(at|on|here|info|information|details)\b|more:"
+                    r"|for\s+(more|further|additional|full|details|information)\b)", re.I)
+_POINT_END = re.compile(r"\b(at|on|here|visit|see|check|out|to|via|from|in|the|this|a|an|our|their|read|find|more|info|"
+                        r"information|details|website|site|page|link|article|source|guide)[*_]*[,:]?\s*\Z", re.I)
+_LINK_WORDS = re.compile(r"\b(links?|articles?|sources?|pages?|web ?sites?|sites?|guides?|here|this|more|details)\b", re.I)
+_TAIL_WORD = re.compile(r"[a-z\u00df-\u00f6\u00f8-\u00ff]+(['\u2019-][^\W\d_]+)*[.!?]?")
+_TAIL_MAX = 6                          # "... for more details.": words after the address that go with it
 NO_PAGE = "I do not have a web page to point you to for that."      # when nothing else was in the answer
 
 
@@ -191,11 +202,24 @@ class AddressFilter:
         self.own, self.pend, self.dropping = set(u for u in own if u), "", False
         self.start, self.bullet = True, ""     # at the start of a line; a list bullet not shown yet
         self.held, self.sentence = "", True    # the opening of a "Here's a source" sentence; at a sentence start
+        self.tail = None                       # after such an address: [text shown if it says more after all, words]
 
     def _clean(self, chunk):
-        chunk = _MD_LINK.sub(lambda m: m.group(0) if m.group(2).strip() in self.own else m.group(1), chunk)
-        chunk = _ANY_URL.sub(lambda m: m.group(0) if m.group(0).rstrip(".,;:!?") in self.own else "\x00", chunk)
-        chunk = re.sub(r"(?<!\S)\x00(?!\S)", "\x01", chunk)      # an address standing alone: seen by the loop below
+        def link(m):                                   # a removed link's words, kept as one token: \x02words\x02
+            if m.group(2).strip() in self.own:
+                return m.group(0)
+            if not m.group(1).strip() or _ANY_URL.search(m.group(1)):
+                return m.group(1)
+            return "\x02%s\x02" % re.sub(r"\s", "\x03", m.group(1))
+
+        def address(m):                                # \x04: the sentence ended with the address
+            if m.group(0).rstrip(".,;:!?") in self.own:
+                return m.group(0)
+            return "\x00\x04" if m.group(0)[-1] in ".!?" else "\x00"
+        chunk = _ANY_URL.sub(address, _MD_LINK.sub(link, chunk))
+        chunk = re.sub(r"<\x00(\x04?)>", "\x00\\1", chunk)
+        chunk = re.sub(r"(?<!\S)\x00(\x04?)(?!\S)", "\x01\\1", chunk)   # an address standing alone: seen by the loop below
+        chunk = re.sub(r"(?<!\x01)\x04", "", chunk)
         chunk = _GONE.sub("", chunk)
         out = []
 
@@ -204,12 +228,49 @@ class AddressFilter:
                 out.append(self.held)
                 self.held = ""
         for tok in re.findall(r"\s+|\S+", chunk):
+            if self.tail:
+                shown, words = self.tail
+                if tok.isspace() and "\n" not in tok:
+                    self.tail[0] += tok
+                    continue
+                if _TAIL_WORD.fullmatch(tok) and words < _TAIL_MAX:      # "... for more details."
+                    self.tail = None if tok[-1] in ".!?" else [shown + tok, words + 1]
+                    self.sentence = True
+                    continue
+                if tok[0] == "\x01":                   # "Visit https://... and https://...": the second one goes too
+                    self.tail = None if tok[-1] == "\x04" else [shown, 0]
+                    continue
+                self.tail, self.sentence = None, True
+                if not tok.isspace() and (words or not tok[0].isupper()):
+                    out.append(shown)                  # it says more after all: only the address goes
+                    self.sentence = False
+            mark = tok.strip("*_\"'(.,;:!?)")
+            if "\x02" in tok:                          # a removed link: its words, unless they only point at it
+                label = tok.replace("\x02", "").replace("\x03", " ")
+                generic = _LINK_WORDS.search(label)
+                points = _POINT.match(self.held) and _LINK_WORDS.search(self.held) and not self.held.rstrip().endswith(":")
+                opens = self.sentence and not self.dropping and (_LEAD.match(label.split()[0].rstrip(".!?"))
+                                                                 or _POINT_LEAD.match(label.split()[0]))
+                if mark[:1] == mark[-1:] == "\x02" and ((self.held and (generic or points)) or (opens and generic)):
+                    shown = self.held + self.bullet + label
+                    self.held, self.bullet, self.start = "", "", False
+                    self.tail = None if tok[-1] in ".!?" else [shown, 0]
+                    self.sentence = True
+                    continue
+                tok = label
             if self.dropping:
                 if "\n" in tok:
                     self.dropping, self.start = False, True
                     out.append(tok[tok.index("\n"):])
-            elif tok == "\x01":                        # a removed address, and the "Here's a link:" before it
-                self.held = ""
+            elif tok[0] == "\x01":                     # a removed address, and the "Here's a link:" before it
+                if self.held and not _LEAD.match(self.held.split()[0] if not _BULLET.match(self.held.split()[0])
+                                                 else self.held.split()[1]) \
+                        and not (_POINT.match(self.held) and _POINT_END.search(self.held)):
+                    release()
+                elif self.held:
+                    here = not _POINT.match(self.held)
+                    self.tail = None if tok[-1] == "\x04" else ["" if here else self.held, 0]
+                    self.held, self.sentence = "", True
             elif self.held and tok.isspace() and ("\n" not in tok or self.held.rstrip().endswith(":")):
                 self.held += tok
                 self.start = self.start or "\n" in tok
@@ -229,7 +290,7 @@ class AddressFilter:
                 self.dropping, self.bullet = True, ""
                 while out and out[-1].isspace() and "\n" not in out[-1]:
                     out.pop()
-            elif self.start and _BULLET.match(tok):
+            elif self.start and not self.bullet and _BULLET.match(tok):
                 release()                              # "Here's a list:" and its first line: ordinary text
                 self.bullet = tok
             else:
@@ -237,7 +298,7 @@ class AddressFilter:
                                   or len(self.held.split()) >= _LEAD_MAX):
                     release()
                     out.append(self.bullet + tok)
-                elif self.held or (self.sentence and _LEAD.match(tok)):
+                elif self.held or (self.sentence and (_LEAD.match(tok) or _POINT_LEAD.match(tok))):
                     self.held += self.bullet + tok
                 else:
                     out.append(self.bullet + tok)
@@ -253,7 +314,8 @@ class AddressFilter:
         i = self.pend.rfind("[", 0, cut)
         if i >= 0 and "\n" not in self.pend[i:cut] and len(self.pend) - i < 400:
             rest, link = self.pend[i:], re.match(r"\[[^\]\n]*\]", self.pend[i:])
-            if not link or link.end() == len(rest) or (rest[link.end()] == "(" and ")" not in rest[link.end():]):
+            if not link or link.end() == len(rest) or (
+                    rest[link.end()] == "(" and not 0 <= rest.find(")", link.end()) < cut - i):
                 cut = i                                 # "[text](https://..." not closed yet: wait for it
         chunk, self.pend = self.pend[:cut], self.pend[cut:]
         return self._clean(chunk) if chunk else ""
@@ -261,7 +323,7 @@ class AddressFilter:
     def close(self):
         chunk, self.pend = self.pend, ""
         text = self._clean(chunk)
-        text, self.held = text + self.held, ""
+        text, self.held, self.tail = text + self.held, "", None
         return text.rstrip()
 
 
