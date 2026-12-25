@@ -9,7 +9,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(os.path.dirname(HERE), "permissions.sh")
-T = tempfile.mkdtemp()
+T = os.path.realpath(tempfile.mkdtemp())     # a Mac's temp folder is a link (/var -> /private/var)
 HOME = os.path.join(T, "home")
 CONF = os.path.join(T, "conf", "permissions")
 BIN = os.path.join(T, "bin")
