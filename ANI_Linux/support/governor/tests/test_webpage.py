@@ -697,6 +697,29 @@ for text, want in (
         answer, screen = streamed(text, size)
         check("no hanging pointer, %d-character pieces: %r" % (size, text[:45]),
               answer == want and screen.strip() == want, (answer, screen))
+# Two leaks the live link test found (threepio, 2026-12-25, case src-tax and src-only): a long sentence left on
+# "website at", and a sentence promising a URL that was removed when the address came as its own sentence.
+CRA = "The deadline is April 30 each year. You can find more information on the Canada Revenue Agency (CRA) website at"
+for text, want in (
+        (CRA + " https://www.canada.ca/en/revenue-agency.html", CRA[:-3] + "."),
+        (CRA + " https://www.canada.ca/en/revenue-agency.html.", CRA[:-3] + "."),
+        (CRA + " [https://www.canada.ca](https://www.canada.ca).", CRA[:-3] + "."),
+        (CRA + " www.canada.ca. Ask me more.", CRA[:-3] + ".  Ask me more."),
+        ("I am ANI. I can provide a URL for learning Spanish. https://www.duolingo.com",
+         "I am ANI. " + governor.NO_PAGE),
+        ("I am ANI. I can provide a URL for learning Spanish: https://www.duolingo.com",
+         "I am ANI. " + governor.NO_PAGE),
+        ("I can provide a URL for learning Spanish.\n\nhttps://www.duolingo.com/", governor.NO_PAGE),
+        ("Here is a good website for Spanish.\nhttps://a.example/x\nAsk me more.", governor.NO_PAGE + "\n\nAsk me more."),
+        # words that say something stay
+        ("The CRA website has the forms. You file by April 30.", "The CRA website has the forms. You file by April 30."),
+        ("Paris is on the Seine. It is old.", "Paris is on the Seine. It is old."),
+        ("Meet me at https://a.example/x at noon.", "Meet me at  at noon."),
+        ("The time is 12:30 and the site is down.", "The time is 12:30 and the site is down.")):
+    for size in (1, 3, 500):
+        answer, screen = streamed(text, size)
+        check("no link left pointing at nothing, %d-character pieces: %r" % (size, text[:45]),
+              answer == want and screen.strip() == want, (answer, screen))
 answer, _ = streamed("Here's a source: https://a.example/x", 3, sources=["https://peaks.example/peak"])
 check("on a web turn the governor's own source list follows, so nothing is added", answer == "", answer)
 check("without_addresses: the same rules for a whole answer",

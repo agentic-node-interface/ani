@@ -191,6 +191,15 @@ _LINK_WORDS = re.compile(r"\b(links?|articles?|sources?|pages?|web ?sites?|sites
 _TAIL_WORD = re.compile(r"[a-z\u00df-\u00f6\u00f8-\u00ff]+(['\u2019-][^\W\d_]+)*[.!?]?")
 _TAIL_MAX = 6                          # "... for more details.": words after the address that go with it
 NO_PAGE = "I do not have a web page to point you to for that."      # when nothing else was in the answer
+# After an address is removed, the sentence before it can still be left pointing at nothing (threepio link test,
+# 2026-12-25): "...on the CRA website at" (the sentence was too long to be held) and "I can provide a URL for
+# learning Spanish." (the address came as its own sentence). The second stage below holds a sentence that names a
+# link (_URLISH) until it is clear whether an address follows it, and a last "at", "on", "visit"... word or colon.
+_URLISH = re.compile(r"\b(urls?|links?|web ?sites?|web ?pages?|sites?|web address(es)?)\b", re.I)
+_PROMISE = re.compile(r"\b(provide|give|share|send|offer|recommend|suggest|here|below|following|try)\b", re.I)
+_DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to)[*_]*:?\Z|:\Z", re.I)
+_HOLD_TAIL = re.compile(r"(\s+(at|on|via|from|visit|see|to)[*_]*:?|\s*\S*:)?\s*\Z", re.I)
+_OHOLD = 20                            # words of a sentence held at most while waiting for a link word
 
 
 class AddressFilter:
@@ -203,6 +212,11 @@ class AddressFilter:
         self.start, self.bullet = True, ""     # at the start of a line; a list bullet not shown yet
         self.held, self.sentence = "", True    # the opening of a "Here's a source" sentence; at a sentence start
         self.tail = None                       # after such an address: [text shown if it says more after all, words]
+        self.opend, self.mark, self.mark_end = "", False, False
+        self._sentence()
+
+    def _sentence(self):                       # second stage: a new sentence starts (see _URLISH)
+        self.obuf, self.words, self.hold, self.whole, self.url, self.ended = "", 0, True, True, False, False
 
     def _clean(self, chunk):
         def link(m):                                   # a removed link's words, kept as one token: \x02words\x02
@@ -267,10 +281,13 @@ class AddressFilter:
                                                  else self.held.split()[1]) \
                         and not (_POINT.match(self.held) and _POINT_END.search(self.held)):
                     release()
+                    out.append("\x05" if tok[-1] == "\x04" else "\x06")
                 elif self.held:
                     here = not _POINT.match(self.held)
                     self.tail = None if tok[-1] == "\x04" else ["" if here else self.held, 0]
                     self.held, self.sentence = "", True
+                else:                                  # nothing held: the words before it are already out
+                    out.append("\x05" if tok[-1] == "\x04" else "\x06")
             elif self.held and tok.isspace() and ("\n" not in tok or self.held.rstrip().endswith(":")):
                 self.held += tok
                 self.start = self.start or "\n" in tok
@@ -318,13 +335,78 @@ class AddressFilter:
                     rest[link.end()] == "(" and not 0 <= rest.find(")", link.end()) < cut - i):
                 cut = i                                 # "[text](https://..." not closed yet: wait for it
         chunk, self.pend = self.pend[:cut], self.pend[cut:]
-        return self._clean(chunk) if chunk else ""
+        return self._second(self._clean(chunk) if chunk else "")
 
     def close(self):
         chunk, self.pend = self.pend, ""
         text = self._clean(chunk)
         text, self.held, self.tail = text + self.held, "", None
-        return text.rstrip()
+        return self._second(text, final=True).rstrip()
+
+    def _second(self, text, final=False):
+        """Second stage: text from _clean, where \x05 / \x06 mark an address removed at / not at a sentence end."""
+        self.opend += text
+        toks = re.findall(r"[\x05\x06]|\s+|[^\s\x05\x06]+", self.opend)
+        self.opend = ""
+        if toks and not final and toks[-1] not in "\x05\x06" and not toks[-1].isspace():
+            self.opend = toks.pop()            # perhaps not the whole word yet
+        out = []
+        for t in toks:
+            self._otok(t, out)
+        if final:
+            if self.mark:
+                self._resolve(out, True)
+            out.append(self.obuf)
+            self._sentence()
+        return "".join(out)
+
+    def _otok(self, t, out):
+        if self.mark:
+            if t.isspace():
+                self.obuf += t
+                self.mark_end = self.mark_end or "\n" in t
+                return
+            self._resolve(out, self.mark_end or t in "\x05\x06" or t[0].isupper())
+        if t in "\x05\x06":
+            self.mark, self.mark_end = True, t == "\x05"
+            return
+        if t.isspace():
+            self.obuf += t
+            self.ended = self.ended or "\n" in t
+        else:
+            if self.ended:                     # nothing came after the last sentence: it is let out
+                out.append(self.obuf)
+                self._sentence()
+            self.obuf += t
+            self.words += 1
+            self.url = self.url or bool(_URLISH.search(t))
+            self.ended = t.rstrip("*_\"')")[-1:] in (".", "!", "?")
+            if self.hold and not self.url and (self.ended or self.words >= _OHOLD):
+                self.hold = False
+        if self.hold or (self.ended and self.url):
+            return                             # wait: an address may follow this sentence
+        m = _HOLD_TAIL.search(self.obuf)       # a last "at" or "visit" waits for the next word
+        if m.start():
+            out.append(self.obuf[:m.start()])
+            self.obuf, self.whole = self.obuf[m.start():], False
+
+    def _resolve(self, out, ends):
+        """An address was removed after the words in obuf. ends: nothing more of that sentence came."""
+        self.mark = False
+        body = self.obuf.rstrip()
+        rest = self.obuf[len(body):]
+        if body.strip() and (self.ended or ends):
+            if self.whole and self.url and _PROMISE.search(body):
+                body = "" if self.own else NO_PAGE    # "I can provide a URL for that.": that link is gone
+            else:
+                m = _DANGLE_END.search(body)
+                if m:
+                    body = body[:m.start()].rstrip(" ,;") + "."
+        out.append(body + rest)
+        if self.ended or ends:
+            self._sentence()
+        else:
+            self.obuf, self.whole, self.hold = "", False, False
 
 
 def web_block(results):
