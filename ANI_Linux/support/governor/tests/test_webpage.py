@@ -882,7 +882,21 @@ for text, want in (
         # a tool tag the answer stopped inside (gonk's review of 562c509, leftover c)
         ("Pierogies take 10 minutes. [web_sea", "Pierogies take 10 minutes."),
         ("Pierogies take 10 minutes. [tool: mem", "Pierogies take 10 minutes."),
-        ("The list is [web", "The list is [web"),
+        # "see [tool" / "see [web" cut off (gonk's review of 7983e2a, task a2be5804): 3 letters of a tool tag go too
+        ("Pierogies take 10 minutes. [web", "Pierogies take 10 minutes."),
+        ("Pierogies take 10 minutes. [tool", "Pierogies take 10 minutes."),
+        ("Pierogies take 10 minutes. [web_search=o", "Pierogies take 10 minutes."),
+        ("Pierogies take 10 minutes. [we", "Pierogies take 10 minutes. [we"),
+        ("Type `[web", "Type `[web"),
+        # live link test 12-26 src-passport (1db8b15): "[web_search=on]" on its own line (task a2be5804)
+        ("Renew at Service Canada.\n\n[web_search=on]", "Renew at Service Canada."),
+        ("Takes 10 minutes. [web_search=on] Flip halfway.", "Takes 10 minutes. Flip halfway."),
+        ("Takes 10 minutes.\n[web_search = pierogi recipe]\nFlip halfway.", "Takes 10 minutes.\n\nFlip halfway."),
+        ("Meet me at [time=noon] and use a[b=c].", "Meet me at [time=noon] and use a[b=c]."),
+        # a pair after a word goes whole, never half (gonk's review of 562c509, leftover b, task a2be5804)
+        ("Boil 5 minutes, then[web_search]q[/web_search] fry.", "Boil 5 minutes, then fry."),
+        ("Boil 5 minutes.[web_search]pierogi[/web_search] Serve.", "Boil 5 minutes. Serve."),
+        ("x[web_search] and y[web_search] are indexes.", "x[web_search] and y[web_search] are indexes."),
         ("Type `[web_sea", "Type `[web_sea"),
         ("Boil them. [web_search]Fry 3 minutes per side until golden.[/web_search]Serve hot.",
          "Boil them. Fry 3 minutes per side until golden. Serve hot."),
@@ -999,7 +1013,8 @@ for bad in ("I will search for a recipe for potato and cheese pierogies and prov
             "I can search the web for you.", "Plain toast can help.\n\n*   Mayo Clinic. \n*   WebMD.",
             "Plain toast can help.\n\nSources:\n- Mayo Clinic\n- WebMD", "Try these websites:\n- Mayo Clinic\n- WebMD",
             "Here is a guide: [web_search]", "Takes 10 minutes.\n\n[/web_search]\n\nThe guide says so.",
-            "Takes 10 minutes.\n\nI found a few resources that provide similar instructions."):
+            "Takes 10 minutes.\n\nI found a few resources that provide similar instructions.",
+            "Renew at Service Canada.\n\n[web_search=on]"):
     check("link testset: a leak fails: %r" % bad, not link_ok(bad))
 
 webpage.resolve, webpage.connect, capabilities.live = REAL_RESOLVE, REAL_CONNECT, real_live

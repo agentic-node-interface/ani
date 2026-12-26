@@ -352,23 +352,28 @@ _CUT = "https://cut-off.invalid/"     # stands in for an address the answer stop
 # reads as an answer (a sentence end, more than _QUERY_WORDS words or 100 characters) stays and only the tags go.
 # An opening tag straight after another tool tag counts ("...[/web_search][web_search]r[/web_search]"). feed()
 # holds an opening tag back only while what follows can still be a query, so the result is the same at any piece
-# size and a stray tag holds a few words, not a line (gonk's reviews of 01bb305 and 9cdc35c).
+# size and a stray tag holds a few words, not a line (gonk's reviews of 01bb305 and 9cdc35c). A value after the
+# name goes with it: "[web_search=on]" on a line of its own (live link test 12-26 on 1db8b15, task a2be5804).
 _TOOL_NAMES = tuple(t for t in situation.TOOLS if t != "none") + (
     "claude", "computer", "files", "internet", "mistral", "situation")
 _TOOL_ALT = lambda names: "|".join(sorted(set(names), key=len, reverse=True))
-_TOOL_TAG = re.compile(r"\[\s*(/?)\s*(?:tool\s*:\s*(?:%s)|%s)\s*\]" % (
+_TOOL_TAG = re.compile(r"\[\s*(/?)\s*(?:tool\s*:\s*(?:%s)|%s)(?:\s*=[^\[\]\n]{0,60})?\s*\]" % (
     _TOOL_ALT(_TOOL_NAMES), _TOOL_ALT(t for t in _TOOL_NAMES if "_" in t)), re.I)
 _QUERY_WORDS = 8
 
 
-def _tool_tags(text, before=""):
+def _tool_tags(text, before="", maybe=False):
     """The tool tags in the text as (start, end, closing). before: the character the text follows, or "\x05"
-    when it follows a tool tag."""
-    tags = []
-    for m in _TOOL_TAG.finditer(text):
+    when it follows a tool tag. An opening tag after a word is an index (x[web_search]) unless its closing tag
+    follows with a query between: then the pair goes whole, never half (gonk's review of 562c509). maybe: also an
+    opening tag after a word whose closing tag has not come yet (feed() holds it until it knows)."""
+    tags, found = [], list(_TOOL_TAG.finditer(text))
+    for n, m in enumerate(found):
         prev = text[m.start() - 1] if m.start() else before[-1:]
         glued = tags[-1][1] == m.start() if tags else before == "\x05"
-        if m.group(1) or glued or not re.match(r"[\w\]]", prev):
+        nxt = found[n + 1] if n + 1 < len(found) else None
+        if m.group(1) or glued or not re.match(r"[\w\]]", prev) or (
+                nxt and nxt.group(1) and _tool_query(text[m.end():nxt.start()])) or (maybe and not nxt):
             tags.append((m.start(), m.end(), bool(m.group(1))))
     return tags
 
@@ -497,7 +502,8 @@ class AddressFilter:
                 continue
             if not closing and k < len(tags) and tags[k][2] and not coded(tags[k]) and _tool_query(chunk[end:tags[k][0]]):
                 end, k = tags[k][1], k + 1             # the pair and its query
-            out += [chunk[pos:start], _CUT, " " if re.match(r"\w", chunk[end:end + 1]) else ""]   # not read into it
+            glue = start and re.match(r"\w", chunk[start - 1])          # "Here[web_search]q[/web_search]": a pair after a word
+            out += [chunk[pos:start], " " if glue else "", _CUT, " " if re.match(r"\w", chunk[end:end + 1]) else ""]   # not read into it
             pos = end
         chunk = "".join(out) + chunk[pos:]
         chunk = _MD_LINK.sub(link, chunk)
@@ -632,7 +638,7 @@ class AddressFilter:
             if not link or link.end() == len(rest) or i + link.end() > cut or (
                     rest[link.end()] == "(" and not 0 <= rest.find(")", link.end()) < cut - i):
                 cut = i                                 # "[text](https://..." not closed yet: wait for it
-        tags = _tool_tags(self.pend, getattr(self, "prev", ""))
+        tags = _tool_tags(self.pend, getattr(self, "prev", ""), maybe=True)
         k = max([n for n, tag in enumerate(tags) if not tag[2]], default=None)
         if k is not None and tags[k][0] < cut:         # the last opening tool tag: can it still be a pair with a query?
             if k + 1 < len(tags):
@@ -649,9 +655,13 @@ class AddressFilter:
         chunk, self.pend = self.pend, ""
         # The answer stopped inside a link (live link test src-recipe, cut off at the token limit: "...recipe here: ["):
         # close it, so the address rules below see a removed address and nothing half-written is shown.
-        half = re.search(r"\[\s*/?\s*(tool\s*:\s*\w*|web_\w*)\Z", chunk, re.I)   # "... [web_sea": a tool tag cut off
-        if half and (half.group(1)[:4].lower() == "tool" or any(
-                t.startswith(half.group(1).lower()) for t in _TOOL_NAMES)) and not _code_spans(chunk, self.code)[1]:
+        # "... [web_sea", "[tool: mem", "[web_search=o", and "see [tool" / "see [web" (gonk's review of 7983e2a): a
+        # tool tag cut off. A bare cut-off word must be 3 letters or more of "tool", "web_search" or "web_fetch".
+        half = re.search(r"\[\s*/?\s*([a-z_]+)(\s*[:=][^\[\]\n]*)?\Z", chunk, re.I)
+        name, tail = (half.group(1).lower(), (half.group(2) or "").strip()) if half else ("", "")
+        if half and ((not tail and len(name) >= 3 and any(t.startswith(name) for t in ("tool", "web_search", "web_fetch")))
+                     or (name == "tool" and tail[:1] == ":") or (name in ("web_search", "web_fetch") and tail[:1] == "=")
+                     ) and not _code_spans(chunk, self.code)[1]:
             chunk = chunk[:half.start()] + _CUT
         if re.search(r"\]\(\s*\Z", chunk):
             chunk = chunk.rstrip() + _CUT + ")"
