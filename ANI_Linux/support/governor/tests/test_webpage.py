@@ -642,7 +642,7 @@ for size in (1, 3, 7, 500):
           (answer, screen))
 answer, screen = streamed("It is high. We like [the article](https://en.wikipedia.org/wiki/K2) or https://x.example/k2 now.", 2)
 check("a markdown link keeps its words, loses its address; a bare address goes; nothing shows on screen",
-      answer == "It is high. We like the article or  now." and "http" not in screen and "](" not in screen, (answer, screen))
+      answer == "It is high. We like the article or now." and "http" not in screen and "](" not in screen, (answer, screen))
 answer, _ = streamed("Paris is the capital (https://fr.example/paris). It is old.", 4)
 check("an address in brackets goes with its brackets", answer == "Paris is the capital. It is old.", answer)
 answer, _ = streamed("Facts here.\nSource: [Wikipedia]()", 3, sources=["https://peaks.example/peak"])
@@ -676,8 +676,8 @@ for text, want in (
 for text, want in (
         ("It is high. Read more at https://a.example/x.", "It is high."),
         ("It is high. You can read more about Everest at https://a.example/x", "It is high."),
-        ("It is high. For more information, visit https://a.example/x. It is cold.", "It is high.  It is cold."),
-        ("It is high. See https://a.example/x for more details. It is cold.", "It is high.  It is cold."),
+        ("It is high. For more information, visit https://a.example/x. It is cold.", "It is high. It is cold."),
+        ("It is high. See https://a.example/x for more details. It is cold.", "It is high. It is cold."),
         ("It is high.\n\nLearn more: <https://a.example/x>\nAsk me.", "It is high.\n\nAsk me."),
         ("It is high. Here's a [link](https://a.example/x).", "It is high."),
         ("It is high. Read more [here](https://a.example/x).", "It is high."),
@@ -685,7 +685,7 @@ for text, want in (
         ("Read more at https://a.example/x", governor.NO_PAGE),
         ("It is high. Visit https://a.example/x and https://b.example/y.", "It is high."),
         # words that say something stay
-        ("See https://a.example/x for the height, 8849 m.", "See  for the height, 8849 m."),
+        ("See https://a.example/x for the height, 8849 m.", "See for the height, 8849 m."),
         ("You need a permit https://a.example/x", "You need a permit"),
         ("Visit Nepal in spring https://a.example/x", "Visit Nepal in spring"),
         ("Visit [Nepal](https://a.example/x) in spring.", "Visit Nepal in spring."),
@@ -704,7 +704,7 @@ for text, want in (
         (CRA + " https://www.canada.ca/en/revenue-agency.html", CRA[:-3] + "."),
         (CRA + " https://www.canada.ca/en/revenue-agency.html.", CRA[:-3] + "."),
         (CRA + " [https://www.canada.ca](https://www.canada.ca).", CRA[:-3] + "."),
-        (CRA + " www.canada.ca. Ask me more.", CRA[:-3] + ".  Ask me more."),
+        (CRA + " www.canada.ca. Ask me more.", CRA[:-3] + ". Ask me more."),
         ("I am ANI. I can provide a URL for learning Spanish. https://www.duolingo.com",
          "I am ANI. " + governor.NO_PAGE),
         ("I am ANI. I can provide a URL for learning Spanish: https://www.duolingo.com",
@@ -714,7 +714,7 @@ for text, want in (
         # words that say something stay
         ("The CRA website has the forms. You file by April 30.", "The CRA website has the forms. You file by April 30."),
         ("Paris is on the Seine. It is old.", "Paris is on the Seine. It is old."),
-        ("Meet me at https://a.example/x at noon.", "Meet me at  at noon."),
+        ("Meet me at https://a.example/x at noon.", "Meet me at at noon."),
         ("The time is 12:30 and the site is down.", "The time is 12:30 and the site is down.")):
     for size in (1, 3, 500):
         answer, screen = streamed(text, size)
@@ -762,9 +762,9 @@ for text, want in (
         ("Run `docker pull ghcr.io/org/img:1` now.", "Run `docker pull ghcr.io/org/img:1` now."),
         ("Steps:\n\n```\ngit clone github.com/a/b\ndocker pull ghcr.io/org/img:1\n\n\n\necho hi\n```\n\n\n\nDone.",
          "Steps:\n\n```\ngit clone github.com/a/b\ndocker pull ghcr.io/org/img:1\n\n\n\necho hi\n```\n\nDone."),
-        ("Code `x` is done. Get it at github.com/a/b now.", "Code `x` is done. Get it at  now."),
+        ("Code `x` is done. Get it at github.com/a/b now.", "Code `x` is done. Get it at now."),
         # gonk probe 5ed135df on 93874e9
-        ("I recommend visiting ftp://files.example.com/pub for the files.", "I recommend visiting  for the files."),
+        ("I recommend visiting ftp://files.example.com/pub for the files.", "I recommend visiting for the files."),
         ("Paste this: `https://api.example.com/v1` into the box.", "Paste this:  into the box."),
         ("Run `curl https://a.example/x` now.", "Run `curl ` now."),
         ("The movie (2019) was great: see imdb.com/title/tt123.", "The movie (2019) was great."),
@@ -773,13 +773,13 @@ for text, want in (
         ("Visit https://a.example/x or call us.", "Visit or call us."),
         ("Fill the forms at https://a.example/x and bring photos.", "Fill the forms and bring photos."),
         # task f8f3d7a4: pointer sentences in French, Spanish, German, Italian, Portuguese go whole, as in English
-        ("C'est simple. Pour plus d'infos, voir www.exemple.com. Merci.", "C'est simple.  Merci."),
+        ("C'est simple. Pour plus d'infos, voir www.exemple.com. Merci.", "C'est simple. Merci."),
         ("Para m\u00e1s informaci\u00f3n, visita https://x.es/a. Gracias.", "Gracias."),
         ("Es ist einfach. Weitere Informationen finden Sie unter https://x.de/a.", "Es ist einfach."),
         ("Per maggiori informazioni, vedi https://x.it/a. Ciao.", "Ciao."),
         ("\u00c9 f\u00e1cil. Para mais informa\u00e7\u00f5es, veja https://x.pt/a.", "\u00c9 f\u00e1cil."),
         ("Pour la recette, il faut du beurre. Voir aussi le chapitre 2.", "Pour la recette, il faut du beurre. Voir aussi le chapitre 2."),
-        ("Para hacerlo, usa https://x.es/a y luego sigue.", "Para hacerlo, usa  y luego sigue."),
+        ("Para hacerlo, usa https://x.es/a y luego sigue.", "Para hacerlo, usa y luego sigue."),
         # trailblazer review e66fc4aa: a sentence that says something keeps its words; only the address goes
         ("Hola. Consulte a su m\u00e9dico si tiene fiebre en https://x.es/a.", "Hola. Consulte a su m\u00e9dico si tiene fiebre."),
         ("Salut. Consultez un m\u00e9decin avant de prendre ce produit, voir https://x.fr/a.",
@@ -797,10 +797,10 @@ for text, want in (
          "Hi. Go to the hospital if you cannot breathe, list here."),
         # task 3cbda30b: "en"/"em" is trimmed like "at" when the address after it went; German nouns after "für" go
         # with the pointer; "y"/"et"/"und"... after an address starts a new clause, which stays
-        ("Ok. Leia as regras em https://x.pt/a. Obrigado.", "Ok. Leia as regras.  Obrigado."),
+        ("Ok. Leia as regras em https://x.pt/a. Obrigado.", "Ok. Leia as regras. Obrigado."),
         ("Hallo. Besuchen Sie https://x.de/a für weitere Informationen.", "Hallo."),
         ("Hallo. Besuchen Sie https://x.de/a bevor Sie Medikamente nehmen.",
-         "Hallo. Besuchen Sie  bevor Sie Medikamente nehmen."),
+         "Hallo. Besuchen Sie bevor Sie Medikamente nehmen."),
         ("Hola. Visite https://x.es/a y llame a su médico.", "Hola. Visite y llame a su médico."),
         ("Salut. Visitez https://x.fr/a et appelez un médecin.", "Salut. Visitez et appelez un médecin."),
         ("Oi. Visite https://x.pt/a e ligue para o médico.", "Oi. Visite e ligue para o médico."),
@@ -812,10 +812,14 @@ for text, want in (
         # task 27932fc4 (combined with 3cbda30b): no dangling Italian "su"; "Weitere Infos auf <address>." goes whole
         ("Ciao. Leggi l'articolo su https://x.it/a.", "Ciao. Leggi l'articolo."),
         ("Ol\u00e1. O hor\u00e1rio est\u00e1 em https://x.pt/a.", "Ol\u00e1. O hor\u00e1rio est\u00e1."),
-        ("Hallo. Besuchen Sie https://x.de/a f\u00fcr weitere Informationen. Danke.", "Hallo.  Danke."),
+        ("Hallo. Besuchen Sie https://x.de/a f\u00fcr weitere Informationen. Danke.", "Hallo. Danke."),
         ("Hallo. Weitere Infos auf https://x.de/a.", "Hallo."),
-        ("Hallo. Besuchen Sie https://x.de/a mit Ihrer Familie.", "Hallo. Besuchen Sie  mit Ihrer Familie."),
+        ("Hallo. Besuchen Sie https://x.de/a mit Ihrer Familie.", "Hallo. Besuchen Sie mit Ihrer Familie."),
         ("Vamos en tren en verano.", "Vamos en tren en verano."),
+        # task f8311490: one space where an address was removed, not two; none before punctuation
+        ("Das Rezept steht auf https://x.de/r/1. Viel Spass.", "Das Rezept steht. Viel Spass."),
+        ("Die Seite https://x.de/a hat es. Gut.", "Die Seite hat es. Gut."),
+        ("The recipe is at https://a.example/r/1. Enjoy.", "The recipe is. Enjoy."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):

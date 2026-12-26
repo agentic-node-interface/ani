@@ -381,7 +381,7 @@ class AddressFilter:
             if self.tail:
                 shown, words = self.tail[:2]
                 if tok.isspace() and "\n" not in tok:
-                    if len(self.tail) < 3:
+                    if len(self.tail) < 3 and not self.tail[0][-1:].isspace():   # one space where it was (f8311490)
                         self.tail[0] += tok
                     continue
                 if not words and _CONJ.fullmatch(tok):  # "...forms at <address> and": wait for the word after it
@@ -584,6 +584,8 @@ class AddressFilter:
                 m = _DANGLE_END.search(body)
                 if m:
                     body = body[:m.start()].rstrip(" ,;:") + "."   # "was great: see <address>." -> "was great."
+        if "\n" not in rest:                             # the spaces before and after the address: one, or none
+            rest = "" if nxt[:1] in ",;:.!?)" else rest[:1]  # before punctuation ("Die Seite  hat", task f8311490)
         if stop and not body.rstrip("*_\"')").endswith((".", "!", "?")):
             body = body.rstrip(" ,;:") + "."             # words already out: only the full stop comes now
         elif body.strip() and _CONJ.fullmatch(nxt):     # "forms at <address> and bring": "forms and bring"

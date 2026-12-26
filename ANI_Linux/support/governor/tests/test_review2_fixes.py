@@ -666,7 +666,7 @@ check("the web-search answer is not kept in memory: later chats get the question
       governor.WEB_SAVED in replay and QUESTION in replay and "Huascaran is the tallest" not in replay and "evil" not in replay,
       replay[-400:])
 check("without_addresses keeps punctuation sane", governor.without_addresses("See https://a.example/x.", ["https://a.example/x"])
-      == "See https://a.example/x." and governor.without_addresses("We went to http://b.example/y now", []) == "We went to  now")
+      == "See https://a.example/x." and governor.without_addresses("We went to http://b.example/y now", []) == "We went to now")
 
 # --- END ---
 print("\n%d passed, %d failed" % (passed, failed))
