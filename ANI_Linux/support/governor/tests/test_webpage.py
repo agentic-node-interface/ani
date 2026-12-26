@@ -820,6 +820,8 @@ for text, want in (
         ("Das Rezept steht auf https://x.de/r/1. Viel Spass.", "Das Rezept steht. Viel Spass."),
         ("Die Seite https://x.de/a hat es. Gut.", "Die Seite hat es. Gut."),
         ("The recipe is at https://a.example/r/1. Enjoy.", "The recipe is. Enjoy."),
+        ("Copy https://a.example/x .env to the folder.", "Copy .env to the folder."),   # a word, not punctuation
+        ("We like https://a.example/x , a lot.", "We like, a lot."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):

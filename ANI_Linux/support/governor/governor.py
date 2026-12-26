@@ -325,6 +325,7 @@ def _promise_only(text):
             return bool(_PROMISED.match(w))
     return True                        # "Here are some:" -- nothing but the promise
 _DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to|en|em|su|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?\Z|:\Z", re.I)
+_PUNCT = re.compile(r"[,;:!?]|\.{1,3}|\)[.,;:!?]?")
 _HOLD_TAIL = re.compile(r"((\s*\S*:)?,?\s+(at|on|via|from|visit|see|to|en|em|su|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?"
                         r"|\s*\S*:|,)?\s*\Z", re.I)   # a last comma waits too: "produit, voir <address>." -> "produit."   # "great: see"
 _OHOLD = 20                            # words of a sentence held at most while waiting for a link word
@@ -585,7 +586,7 @@ class AddressFilter:
                 if m:
                     body = body[:m.start()].rstrip(" ,;:") + "."   # "was great: see <address>." -> "was great."
         if "\n" not in rest:                             # the spaces before and after the address: one, or none
-            rest = "" if nxt[:1] in ",;:.!?)" else rest[:1]  # before punctuation ("Die Seite  hat", task f8311490)
+            rest = "" if not nxt or _PUNCT.fullmatch(nxt) else rest[:1]   # before punctuation, not ".env" (f8311490)
         if stop and not body.rstrip("*_\"')").endswith((".", "!", "?")):
             body = body.rstrip(" ,;:") + "."             # words already out: only the full stop comes now
         elif body.strip() and _CONJ.fullmatch(nxt):     # "forms at <address> and bring": "forms and bring"
