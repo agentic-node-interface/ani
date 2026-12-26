@@ -325,7 +325,8 @@ def _promise_only(text):
             return bool(_PROMISED.match(w))
     return True                        # "Here are some:" -- nothing but the promise
 _DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to|en|em|su|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?\Z|:\Z", re.I)
-_PUNCT = re.compile(r"[,;:!?]|\.{1,3}|\)[.,;:!?]?")
+_PUNCT = re.compile(r"[,;:]|[.!?]*[!?][.!?]*|\.{1,3}|\)[.,;:!?]?")
+_ASK = re.compile(r"[.!?]*[!?][.!?]*")      # "?", "!!", "?!": a question or exclamation, kept after an address (77f97b58)
 _HOLD_TAIL = re.compile(r"((\s*\S*:)?,?\s+(at|on|via|from|visit|see|to|en|em|su|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?"
                         r"|\s*\S*:|,)?\s*\Z", re.I)   # a last comma waits too: "produit, voir <address>." -> "produit."   # "great: see"
 _OHOLD = 20                            # words of a sentence held at most while waiting for a link word
@@ -344,6 +345,7 @@ class AddressFilter:
         self.tail_for = False                  # those words open with "f\u00fcr": capitalised nouns belong to them too
         self.opend, self.mark, self.mark_end, self.mark_dot = "", False, False, False
         self.ws = ""                           # whitespace at the end of the text let out, not shown yet (see _second)
+        self.skip = False                      # the "?" or "!" after a removed address goes too (see _resolve)
         self.code, self.ocode = "", False      # in code: in the text coming in (see _code_spans); in a ``` block going out
         self._sentence()
 
@@ -364,12 +366,15 @@ class AddressFilter:
                 return m.group(0)
             if not _SCHEME.match(m.group(0)) and any(a <= m.start() < b for a, b in spans):
                 return m.group(0)                      # "git clone github.com/a/b" in code: a command, not a link
+            ask = re.search(_ASK.pattern + r"\Z", m.group(0))
+            if ask and ask.start():                    # "Is it <address>? Yes.": the "?" or "!" stays (77f97b58)
+                return "\x00" + ask.group(0)
             return "\x00\x04" if m.group(0)[-1] in ".!?" else "\x00"
         chunk = _MD_LINK.sub(link, chunk)
         spans, self.code = _code_spans(chunk, self.code)
         chunk = _ANY_URL.sub(address, chunk)
         chunk = re.sub(r"<\x00(\x04?)>", "\x00\\1", chunk)
-        chunk = re.sub(r"(?<!\S)\x00(\x04?)(?!\S)", "\x01\\1", chunk)   # an address standing alone: seen by the loop below
+        chunk = re.sub(r"(?<!\S)\x00(\x04?)(?=[.!?]*(?!\S))", "\x01\\1", chunk)   # an address standing alone: seen by the loop below
         chunk = re.sub(r"(?<!\x01)\x04", "", chunk)
         chunk = _GONE.sub("", chunk)
         out = []
@@ -378,12 +383,15 @@ class AddressFilter:
             if self.held:
                 out.append(self.held)
                 self.held = ""
-        for tok in re.findall(r"\s+|\S+", chunk):
+        for tok in re.findall(r"\s+|\x01\x04?(?=[.!?])|\S+", chunk):   # "\x01?": the "?" is a token of its own
             if self.tail:
                 shown, words = self.tail[:2]
                 if tok.isspace() and "\n" not in tok:
                     if len(self.tail) < 3 and not self.tail[0][-1:].isspace():   # one space where it was (f8311490)
                         self.tail[0] += tok
+                    continue
+                if not words and len(self.tail) < 3 and _ASK.fullmatch(tok):   # "Visit <address>? Yes.": all gone
+                    self.tail, self.sentence = None, True
                     continue
                 if not words and _CONJ.fullmatch(tok):  # "...forms at <address> and": wait for the word after it
                     self.tail = [shown, 0, tok]
@@ -536,7 +544,10 @@ class AddressFilter:
                 self.obuf += t
                 self.mark_end = self.mark_end or "\n" in t
                 return
-            self._resolve(out, self.mark_end or t in "\x05\x06" or t[0].isupper(), t)
+            self._resolve(out, self.mark_end or t in "\x05\x06" or t[0].isupper() or bool(_ASK.fullmatch(t)), t)
+            if self.skip:                      # the sentence went whole: its "?" goes with it
+                self.skip = False
+                return
         if t in "\x05\x06":
             self.mark, self.mark_end = True, t == "\x05"
             self.mark_dot = self.mark_end             # the address carried the sentence's full stop
@@ -577,14 +588,15 @@ class AddressFilter:
         rest = self.obuf[len(body):]
         # the address carried the full stop of a sentence that had words: the stop stays ("...fiebre en <address>.")
         stop = self.mark_dot and self.words and not self.ended
+        ask = bool(_ASK.fullmatch(nxt))                  # "Is it <address>?": the "?" comes next, not a "."
         if body.strip() and (self.ended or ends):
             if self.whole and _promise_only(body):
                 body = "" if self.own else NO_PAGE    # "I can provide a URL for that.": that link is gone
-                stop = False
+                stop, self.skip = False, ask
             else:
                 m = _DANGLE_END.search(body)
                 if m:
-                    body = body[:m.start()].rstrip(" ,;:") + "."   # "was great: see <address>." -> "was great."
+                    body = body[:m.start()].rstrip(" ,;:") + ("" if ask else ".")   # "was great: see <address>." -> "was great."
         if "\n" not in rest:                             # the spaces before and after the address: one, or none
             rest = "" if not nxt or _PUNCT.fullmatch(nxt) else rest[:1]   # before punctuation, not ".env" (f8311490)
         if stop and not body.rstrip("*_\"')").endswith((".", "!", "?")):

@@ -822,6 +822,15 @@ for text, want in (
         ("The recipe is at https://a.example/r/1. Enjoy.", "The recipe is. Enjoy."),
         ("Copy https://a.example/x .env to the folder.", "Copy .env to the folder."),   # a word, not punctuation
         ("We like https://a.example/x , a lot.", "We like, a lot."),
+        # task 77f97b58: a "?" or "!" after a removed address stays; a pointer sentence still goes whole with it
+        ("Is it https://a.example/x? Yes.", "Is it? Yes."),
+        ("Wow https://a.example/x!! Nice.", "Wow!! Nice."),
+        ("Hmm https://a.example/x?! Ok.", "Hmm?! Ok."),
+        ("I like it. Is the form on https://a.example/x?", "I like it. Is the form?"),
+        ("Hi. Visit https://a.example/x? Yes.", "Hi. Yes."),
+        ("Hi. Check out https://a.example/x!", "Hi."),
+        ("Hi. Here is a good site https://a.example/x! Thanks.", "Hi. Thanks."),
+        ("I can provide a URL for that https://a.example/x?", governor.NO_PAGE),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):
