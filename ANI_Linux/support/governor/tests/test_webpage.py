@@ -831,6 +831,27 @@ for text, want in (
         ("Hi. Check out https://a.example/x!", "Hi."),
         ("Hi. Here is a good site https://a.example/x! Thanks.", "Hi. Thanks."),
         ("I can provide a URL for that https://a.example/x?", governor.NO_PAGE),
+        # 77f97b58, the rest: an emptied quote or bracket pair goes with its "see", one with other words inside stays
+        # closed; a "," or ";" after a removed address stays when the sentence goes on
+        ("He said \"see https://a.example/x\". Then left.", "He said. Then left."),
+        ("Le texte (voir https://x.fr/a). Fin.", "Le texte. Fin."),
+        ("See https://a.example/x.\" Done.", "Done."),
+        ("It is \u00abhttps://x.fr/a\u00bb ici.", "It is ici."),
+        ("Le site \u00ab https://x.fr/a \u00bb est bon.", "Le site est bon."),
+        ("Das Buch \u201esiehe https://x.de/a\u201c ist gut.", "Das Buch ist gut."),
+        ("He wrote \"Take two pills, see https://a.example/x\" and left.", "He wrote \"Take two pills\" and left."),
+        ("He said: \"Hello. See https://a.example/x.\" Done.", "He said: \"Hello.\" Done."),
+        ("Hi. \"Visit https://a.example/x\". Bye.", "Hi. Bye."),
+        ("\"Is it https://a.example/x?\" he asked.", "\"Is it?\" he asked."),
+        ("Tax rules (CRA, see https://a.example/x): file by April.", "Tax rules (CRA): file by April."),
+        ("Cook it (see https://a.example/x), then eat.", "Cook it, then eat."),
+        ("```\nurl = \"https://a.example/x\"\n```\nDone.", "```\nurl = \"\"\n```\nDone."),
+        ("Use https://a.example/x; then go.", "Use; then go."),
+        ("Use https://a.example/x; https://b.example/y; then go.", "Use then go."),
+        ("Die Seite https://x.de/a, die gut ist. Gut.", "Die Seite, die gut ist. Gut."),
+        ("We met at https://a.example/x, Ann and I.", "We met, Ann and I."),
+        ("Hi. Visit https://a.example/x, then call us.", "Hi. Visit then call us."),
+        ("- https://a.example/x,\n- https://b.example/y;\n- Bread", "- Bread"),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):

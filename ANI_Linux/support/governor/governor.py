@@ -173,8 +173,8 @@ _TLDS = ("com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|on
          "in|jp|cn|ir|br|mx|ch|se|no|pl|eu")
 # The top-level domain must be lowercase ("ASP.NET/MVC", "Socket.IO/Express" are names), and a bare domain inside
 # inline or fenced code ("git clone github.com/a/b") is left alone (AddressFilter.code; trailblazer review ba97e9cd).
-_ANY_URL = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"')\]`]+"   # ftp:// too; a ` ends it (gonk probe 5ed135df)
-                      r"|(?<![\w@/.-])(?:[^\W_][\w-]*\.)+(?-i:%s)/[^\s<>\"')\]`]*" % _TLDS, re.I)
+_ANY_URL = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"')\]`\u00ab\u00bb\u2039\u203a\u201c\u201d\u201e]+"   # ftp:// too; a ` ends it (gonk probe 5ed135df)
+                      r"|(?<![\w@/.-])(?:[^\W_][\w-]*\.)+(?-i:%s)/[^\s<>\"')\]`\u00ab\u00bb\u2039\u203a\u201c\u201d\u201e]*" % _TLDS, re.I)
 _SCHEME = re.compile(r"https?://|ftps?://|www\.", re.I)
 
 
@@ -327,8 +327,15 @@ def _promise_only(text):
 _DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to|en|em|su|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?\Z|:\Z", re.I)
 _PUNCT = re.compile(r"[,;:]|[.!?]*[!?][.!?]*|\.{1,3}|\)[.,;:!?]?")
 _ASK = re.compile(r"[.!?]*[!?][.!?]*")      # "?", "!!", "?!": a question or exclamation, kept after an address (77f97b58)
+# Quotes and brackets around a removed address (77f97b58): 'He said "see <address>".', "(voir <address>)".
+_CLOSER = {"\"": "\"", ")": "(", "]": "[", "\u00bb": "\u00ab", "\u203a": "\u2039", "\u201d": "\u201c\u201e", "\u201c": "\u201e"}
+_QUOTED = re.compile(r"\"(\x00[\x04\x10\x11]?)\"|\u00ab(\x00[\x04\x10\x11]?)\u00bb|\u2039(\x00[\x04\x10\x11]?)\u203a"
+                     r"|[\u201c\u201e](\x00[\x04\x10\x11]?)[\u201d\u201c]")
+_SEP = {",": "\x10", ";": "\x11"}      # a comma or semicolon right after an address: kept when the sentence goes on
+_OPEN_END = re.compile(r"(?:\A|\s+)[*_]*([\"(\[\u00ab\u2039\u201c\u201e])\s*(?:(?:at|on|via|from|visit|see|to|en|em|su|sur|\u00e0|voir"
+                       r"|siehe|unter|auf|vedi|veja)[*_]*:?)?\s*\Z", re.I)
 _HOLD_TAIL = re.compile(r"((\s*\S*:)?,?\s+(at|on|via|from|visit|see|to|en|em|su|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?"
-                        r"|\s*\S*:|,)?\s*\Z", re.I)   # a last comma waits too: "produit, voir <address>." -> "produit."   # "great: see"
+                        r"|\s*\S*:|,|" + _OPEN_END.pattern[:-2] + r")?\s*\Z", re.I)   # a last comma waits too: "produit, voir <address>." -> "produit."   # "great: see"
 _OHOLD = 20                            # words of a sentence held at most while waiting for a link word
 
 
@@ -345,6 +352,7 @@ class AddressFilter:
         self.tail_for = False                  # those words open with "f\u00fcr": capitalised nouns belong to them too
         self.opend, self.mark, self.mark_end, self.mark_dot = "", False, False, False
         self.ws = ""                           # whitespace at the end of the text let out, not shown yet (see _second)
+        self.line, self.sep = "", ""           # the line shown so far; the "," or ";" after a removed address
         self.skip = False                      # the "?" or "!" after a removed address goes too (see _resolve)
         self.code, self.ocode = "", False      # in code: in the text coming in (see _code_spans); in a ``` block going out
         self._sentence()
@@ -369,13 +377,16 @@ class AddressFilter:
             ask = re.search(_ASK.pattern + r"\Z", m.group(0))
             if ask and ask.start():                    # "Is it <address>? Yes.": the "?" or "!" stays (77f97b58)
                 return "\x00" + ask.group(0)
-            return "\x00\x04" if m.group(0)[-1] in ".!?" else "\x00"
+            code = "\x07" if any(a <= m.start() < b for a, b in spans) else ""      # quotes in code stay: url = ""
+            return code + "\x00" + ("\x04" if m.group(0)[-1] in ".!?" else _SEP.get(m.group(0)[-1], ""))
         chunk = _MD_LINK.sub(link, chunk)
         spans, self.code = _code_spans(chunk, self.code)
         chunk = _ANY_URL.sub(address, chunk)
-        chunk = re.sub(r"<\x00(\x04?)>", "\x00\\1", chunk)
-        chunk = re.sub(r"(?<!\S)\x00(\x04?)(?=[.!?]*(?!\S))", "\x01\\1", chunk)   # an address standing alone: seen by the loop below
-        chunk = re.sub(r"(?<!\x01)\x04", "", chunk)
+        chunk = re.sub(r"<\x00([\x04\x10\x11]?)>", "\x00\\1", chunk)
+        chunk = _QUOTED.sub(lambda m: m.group(m.lastindex), chunk).replace("\x07", "")
+        chunk = re.sub(r"\x00([,;])(?!\S)", lambda m: "\x00" + _SEP[m.group(1)], chunk)   # '"<address>", then'
+        chunk = re.sub(r"(?<!\S)\x00([\x04\x10\x11]?)(?=[.!?]*(?:(?!\S)|[\")\]\u00bb\u203a\u201d\u201c]))", "\x01\\1", chunk)   # an address standing alone: seen by the loop below
+        chunk = re.sub(r"(?<!\x01)[\x04\x10\x11]", "", chunk)
         chunk = _GONE.sub("", chunk)
         out = []
 
@@ -383,7 +394,7 @@ class AddressFilter:
             if self.held:
                 out.append(self.held)
                 self.held = ""
-        for tok in re.findall(r"\s+|\x01\x04?(?=[.!?])|\S+", chunk):   # "\x01?": the "?" is a token of its own
+        for tok in re.findall(r"\s+|\x01[\x04\x10\x11]?|[^\s\x01]+", chunk):   # "\x01?": the "?" is a token of its own
             if self.tail:
                 shown, words = self.tail[:2]
                 if tok.isspace() and "\n" not in tok:
@@ -392,6 +403,10 @@ class AddressFilter:
                     continue
                 if not words and len(self.tail) < 3 and _ASK.fullmatch(tok):   # "Visit <address>? Yes.": all gone
                     self.tail, self.sentence = None, True
+                    continue
+                if not words and len(self.tail) < 3 and tok[0] in _CLOSER:   # '"Good. See <address>".': the quote closes
+                    self.tail, self.sentence = None, True
+                    out.append(tok)
                     continue
                 if not words and _CONJ.fullmatch(tok):  # "...forms at <address> and": wait for the word after it
                     self.tail = [shown, 0, tok]
@@ -440,7 +455,7 @@ class AddressFilter:
                                                  else self.held.split()[1]) \
                         and not (_POINT.match(self.held) and _pointing_only(self.held)):
                     release()
-                    out.append("\x05" if tok[-1] == "\x04" else "\x06")
+                    out.append("\x05" if tok[-1] == "\x04" else "\x06" + tok[1:])
                 elif self.held:
                     here = not _POINT.match(self.held)
                     self.tail = None if tok[-1] == "\x04" else ["" if here else self.held, 0]
@@ -449,7 +464,7 @@ class AddressFilter:
                     # sentence before it that only promised a link ("I can provide a URL.") is gone with it (live link
                     # test, src-only, 2026-12-25: "...a URL for learning Spanish.\n\nHere is a URL...: <address>")
                 else:                                  # nothing held: the words before it are already out
-                    out.append("\x05" if tok[-1] == "\x04" else "\x06")
+                    out.append("\x05" if tok[-1] == "\x04" else "\x06" + tok[1:])
             elif self.held and tok.isspace() and ("\n" not in tok or self.held.rstrip().endswith(":")):
                 self.held += tok
                 self.start = self.start or "\n" in tok
@@ -516,7 +531,7 @@ class AddressFilter:
     def _second(self, text, final=False):
         """Second stage: text from _clean, where \x05 / \x06 mark an address removed at / not at a sentence end."""
         self.opend += text
-        toks = re.findall(r"[\x05\x06]|\s+|[^\s\x05\x06]+", self.opend)
+        toks = re.findall(r"\x05|\x06[\x10\x11]?|\s+|[^\s\x05\x06]+", self.opend)
         self.opend = ""
         # feed() lets out only whole words (the last one waits for the space after it), so the last token is whole:
         # not holding it back here keeps the first word as early as before (trailblazer review 084533dd).
@@ -531,6 +546,7 @@ class AddressFilter:
         text = self.ws + "".join(out)          # blank lines left where removed lines were: at most one blank line
         cut = len(text) if final else re.search(r"\s*\Z", text).start()
         text, self.ws = text[:cut], text[cut:]
+        self.line = (self.line + text + self.ws).rsplit("\n", 1)[-1][:-len(self.ws) or None]
         parts = text.split("```")              # inside a ``` block the blank lines stay as written
         for i in range(len(parts)):
             if not (self.ocode ^ (i % 2 == 1)):
@@ -544,12 +560,19 @@ class AddressFilter:
                 self.obuf += t
                 self.mark_end = self.mark_end or "\n" in t
                 return
-            self._resolve(out, self.mark_end or t in "\x05\x06" or t[0].isupper() or bool(_ASK.fullmatch(t)), t)
+            if t[0] in _CLOSER and (not self.obuf[self.mark_at:] or t[0] in "\u00bb\u203a"):
+                t = self._closer(t, out)
+                if not t or not self.mark:
+                    return
+            if self.sep and self._separator(t, out):
+                return self._otok(t, out)
+            self._resolve(out, self.mark_end or t[0] in "\x05\x06" or t[0].isupper() or bool(_ASK.fullmatch(t.rstrip("".join(_CLOSER)))), t)
             if self.skip:                      # the sentence went whole: its "?" goes with it
                 self.skip = False
                 return
-        if t in "\x05\x06":
-            self.mark, self.mark_end = True, t == "\x05"
+        if t[0] in "\x05\x06":
+            self.mark, self.mark_end, self.mark_at = True, t == "\x05", len(self.obuf)
+            self.sep = {v: k for k, v in _SEP.items()}.get(t[1:], "")
             self.mark_dot = self.mark_end             # the address carried the sentence's full stop
             return
         if t.isspace():
@@ -581,6 +604,50 @@ class AddressFilter:
             out.append(self.obuf[:m.start()])
             self.obuf, self.whole = self.obuf[m.start():], False
 
+    def _shorter(self):
+        """obuf without its trailing space and a last "at" or "see", when words are left before that."""
+        body = self.obuf.rstrip()
+        m = _DANGLE_END.search(body)
+        return body[:m.start()].rstrip(" ,;:") if m and (body[:m.start()].strip() or not self.whole) else body
+
+    def _closer(self, t, out):
+        """A quote or bracket that closes right after a removed address. An emptied pair goes with its "see"; one that
+        nothing opened goes too; one with other words inside is kept. Returns what is left of t after it."""
+        m = _OPEN_END.search(self.obuf[:self.mark_at])
+        if m and m.group(1) in _CLOSER[t[0]]:
+            self.obuf = self.obuf[:m.start()]
+            self.mark_at = len(self.obuf)
+            if not self.obuf and self.whole:
+                self.words = 0
+            return "" if t[1:] in (".", ",", ";", ":") and (self.ended or not self.words) else t[1:]
+        line = (self.line + self.ws + "".join(out) + self.obuf).rsplit("\n", 1)[-1]
+        opened = (line.count('"') % 2 if t[0] == '"' else
+                  sum(line.count(c) for c in _CLOSER[t[0]]) > line.count(t[0]))
+        if not opened:
+            return t[1:]
+        body = self.obuf.rstrip() if self.ended else self._shorter()
+        if self.mark_dot and self.words and not self.ended:
+            body += "."
+        done = self.ended or self.mark_dot
+        if done and t[1:2] == ".":                       # '"Good. See <address>".': one full stop, not two
+            t = t[0] + t[2:]
+        out.append(body + t)
+        self._sentence()
+        self.mark, self.sep = False, ""
+        self.words, self.whole, self.hold = 1, False, False
+        self.ended = done or t[-1] in ".!?"
+        return ""
+
+    def _separator(self, t, out):
+        """"Use <address>; then go.": "Use; then go." True when the "," or ";" was let out and the sentence goes on."""
+        sep, self.sep = self.sep, ""
+        if (self.mark_end or self.ended or not self.words or t[0] in "\x05\x06" or (sep == "," and _CONJ.fullmatch(t))
+                or not t[0].isalnum() or (self.whole and _promise_only(self.obuf))):
+            return False
+        out.append(self._shorter() + sep + " ")
+        self.mark, self.obuf, self.whole, self.hold = False, "", False, False
+        return True
+
     def _resolve(self, out, ends, nxt=""):
         """An address was removed after the words in obuf. ends: nothing more of that sentence came."""
         self.mark = False
@@ -588,6 +655,8 @@ class AddressFilter:
         rest = self.obuf[len(body):]
         # the address carried the full stop of a sentence that had words: the stop stays ("...fiebre en <address>.")
         stop = self.mark_dot and self.words and not self.ended
+        if nxt[:1] in (".", "!", "?"):                   # 'He asked "is it on <address>?" and left.'
+            nxt = nxt.rstrip("".join(_CLOSER))
         ask = bool(_ASK.fullmatch(nxt))                  # "Is it <address>?": the "?" comes next, not a "."
         if body.strip() and (self.ended or ends):
             if self.whole and _promise_only(body):
@@ -598,7 +667,9 @@ class AddressFilter:
                 if m:
                     body = body[:m.start()].rstrip(" ,;:") + ("" if ask else ".")   # "was great: see <address>." -> "was great."
         if "\n" not in rest:                             # the spaces before and after the address: one, or none
-            rest = "" if not nxt or _PUNCT.fullmatch(nxt) else rest[:1]   # before punctuation, not ".env" (f8311490)
+            rest = "" if not nxt or nxt[0] in "\x05\x06" or _PUNCT.fullmatch(nxt) else rest[:1]   # before punctuation, not ".env" (f8311490)
+            if not body and (self.line + self.ws + "".join(out))[-1:] in ("", " ", "\n"):
+                rest = ""                                # 'Hi. "Visit <address>". Bye.': the space is already out
         if stop and not body.rstrip("*_\"')").endswith((".", "!", "?")):
             body = body.rstrip(" ,;:") + "."             # words already out: only the full stop comes now
         elif body.strip() and _CONJ.fullmatch(nxt):     # "forms at <address> and bring": "forms and bring"
