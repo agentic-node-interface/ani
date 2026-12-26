@@ -165,7 +165,13 @@ WEB_RULE = ("\n\nThe governor searched the web just now for this question. What 
             "address: the governor shows the sources itself.")
 WEB_SAVED = "(I answered this from a web search. That answer is not kept in my memory.)"
 _URL = re.compile(r"https?://[^\s<>\"'`\\^{}|\[\]]{1,300}\Z")
-_ANY_URL = re.compile(r"(?:https?://|www\.)[^\s<>\"')\]]+", re.I)
+# A bare domain with a slash after it is an address too (trailblazer 12-25, live src-only: a Persian-script name
+# then ".com/"), in any script. Only real top-level domains, and only with the slash: a plain "duolingo.com" in a
+# sentence stays, and "and/or", "km/h", "~/models/x.com/", "Node.js/" (js is not on the list) and "setup.py/" are
+# not addresses.
+_TLDS = ("com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|"
+         "in|jp|cn|ir|br|mx|ch|se|no|pl|eu")
+_ANY_URL = re.compile(r"(?:https?://|www\.|(?<![\w@/.-])(?:[^\W_][\w-]*\.)+(?:%s)/)[^\s<>\"')\]]*" % _TLDS, re.I)
 
 
 _MD_LINK = re.compile(r"\[([^\]\n]*)\]\(([^)\n]*)\)")
@@ -191,6 +197,7 @@ _LINK_WORDS = re.compile(r"\b(links?|articles?|sources?|pages?|web ?sites?|sites
 _TAIL_WORD = re.compile(r"[a-z\u00df-\u00f6\u00f8-\u00ff]+(['\u2019-][^\W\d_]+)*[.!?]?")
 _CONJ = re.compile(r"(and|or|but|then|so)", re.I)   # a word after an address that starts a new clause
 _MORE = re.compile(r"(more|others?|similar|many|so\s*on|the\s*like)", re.I)   # "<address> and more": still a pointer
+_CUT = "https://cut-off.invalid/"     # stands in for an address the answer stopped before finishing
 _TAIL_MAX = 6                          # "... for more details.": words after the address that go with it
 NO_PAGE = "I do not have a web page to point you to for that."      # when nothing else was in the answer
 # After an address is removed, the sentence before it can still be left pointing at nothing (threepio link test,
@@ -212,12 +219,20 @@ _OPENINGS = (_phrases(("i can", "i could", "i will", "i would", "i'll", "i'd", "
              | _phrases(("you can", "you could", "you may", "you might", "you can also"),
                         ("try", "visit", "find", "check", "see", "use", "look at", "go to"))
              | _phrases(("here is", "here are", "here's", "heres", "try", "visit", "check", "check out", "see",
-                         "below is", "below are"),))   # not "The following": every "The" would wait
+                         "below is", "below are"),)   # not "The following": every "The" would wait
+             | _phrases(("a", "an", "one", "another", "a good", "a great", "a useful", "a helpful", "a reliable",
+                         "an excellent", "a free", "one good", "another good"),
+                        ("guide", "resource", "reference", "source", "site", "website", "web page", "page", "link",
+                         "place to start", "option", "starting point"), ("is", "are", "would be")))
+#   "A good guide is <address>." (live link test src-airfryer): held like "Here is", gone whole with its address.
 _OPEN_PREFIX = {o[:i] for o in _OPENINGS for i in range(1, len(o) + 1)}
 _FILLER = {"a", "an", "the", "some", "this", "that", "these", "those", "few", "couple", "of", "good", "great",
            "useful", "helpful", "free", "reliable", "official", "more", "additional", "other", "another", "relevant",
            "trusted", "few", "list", "you", "with", "to", ":"}
 _PROMISED = re.compile(r"(urls?|links?|web ?sites?|web ?pages?|sites?|pages?|address(es)?|resources?|sources?)\Z")
+
+
+_ASIDE = {"however", "also", "still", "certainly", "though", "definitely", "gladly", "happily", "instead", "now"}
 
 
 def _norm(word):
@@ -228,6 +243,7 @@ def _promise_only(text):
     """True when a sentence says nothing but that a link follows: "I can provide a URL for learning Spanish." or
     "Here is a good website for Spanish." Not "I suggest Duolingo, a free site for Spanish:" (it names something)."""
     words = [w for w in (_norm(w) for w in text.split()) if w]
+    words = [w for i, w in enumerate(words) if not (w in _ASIDE and 0 < i < 4)]   # "I can, however, provide"
     n = max((len(o) for o in _OPENINGS if tuple(words[:len(o)]) == o), default=0)
     if not n:
         return False
@@ -251,6 +267,7 @@ class AddressFilter:
         self.held, self.sentence = "", True    # the opening of a "Here's a source" sentence; at a sentence start
         self.tail = None                       # after such an address: [text shown if it says more after all, words]
         self.opend, self.mark, self.mark_end = "", False, False
+        self.ws = ""                           # whitespace at the end of the text let out, not shown yet (see _second)
         self._sentence()
 
     def _sentence(self):                       # second stage: a new sentence starts (see _URLISH)
@@ -392,6 +409,14 @@ class AddressFilter:
 
     def close(self):
         chunk, self.pend = self.pend, ""
+        # The answer stopped inside a link (live link test src-recipe, cut off at the token limit: "...recipe here: ["):
+        # close it, so the address rules below see a removed address and nothing half-written is shown.
+        if re.search(r"\]\(\s*\Z", chunk):
+            chunk = chunk.rstrip() + _CUT + ")"
+        elif re.search(r"\]\([^)\s]+\Z", chunk):
+            chunk += ")"
+        else:
+            chunk = re.sub(r"(?<!\S)\[\s*((https?://|www\.)\S*)?\Z", " " + _CUT, chunk)
         text = self._clean(chunk)
         text, self.held, self.tail = text + self.held, "", None
         return self._second(text, final=True).rstrip()
@@ -411,7 +436,10 @@ class AddressFilter:
                 self._resolve(out, True)
             out.append(self.obuf)
             self._sentence()
-        return "".join(out)
+        text = self.ws + "".join(out)          # blank lines left where removed lines were: at most one blank line
+        cut = len(text) if final else re.search(r"\s*\Z", text).start()
+        text, self.ws = text[:cut], text[cut:]
+        return re.sub(r"(?:[ \t]*\n){3,}", "\n\n", text)
 
     def _otok(self, t, out):
         if self.mark:
@@ -434,7 +462,7 @@ class AddressFilter:
             self.words += 1
             self.url = self.url or bool(_URLISH.search(t))
             self.ended = t.rstrip("*_\"')")[-1:] in (".", "!", "?")
-            if self.said is not None:
+            if self.said is not None and not (self.said and _norm(t) in _ASIDE):
                 said = self.said + (_norm(t),)
                 if said in _OPEN_PREFIX:
                     self.said = said

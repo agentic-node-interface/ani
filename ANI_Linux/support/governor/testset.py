@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import api  # noqa: E402
@@ -40,10 +41,13 @@ def run(out_path, cases_path=os.path.join(HERE, "testset.json")):
                     governor.LAST_PICK["pick"], correct=ok, case=c["case"], path=out_path)
         print("%-4s %-15s %s" % ("PASS" if ok else "FAIL", c["case"], answer[:110].replace("\n", " ")))
     print("%d/%d passed" % (passed, len(cases)))
+    # The full answers are the point of a live run (trailblazer 12-25): say where they are, or that they were not saved.
+    print("full answers: %s" % out_path if os.path.isfile(out_path) else "full answers NOT saved: %s not writable" % out_path)
     return 0 if passed == len(cases) else 1
 
 
 if __name__ == "__main__":
     day = datetime.date.today().isoformat()
-    out = sys.argv[1] if len(sys.argv) > 1 else "/capture/testset-%s.jsonl" % day
+    folder = "/capture" if os.access("/capture", os.W_OK) else tempfile.gettempdir()   # no /capture: the temp folder
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(folder, "testset-%s.jsonl" % day)
     sys.exit(run(out, *sys.argv[2:3]))     # optional 2nd arg: another case file, e.g. testset_links.json

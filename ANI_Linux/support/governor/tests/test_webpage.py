@@ -678,7 +678,7 @@ for text, want in (
         ("It is high. You can read more about Everest at https://a.example/x", "It is high."),
         ("It is high. For more information, visit https://a.example/x. It is cold.", "It is high.  It is cold."),
         ("It is high. See https://a.example/x for more details. It is cold.", "It is high.  It is cold."),
-        ("It is high.\n\nLearn more: <https://a.example/x>\nAsk me.", "It is high.\n\n\nAsk me."),
+        ("It is high.\n\nLearn more: <https://a.example/x>\nAsk me.", "It is high.\n\nAsk me."),
         ("It is high. Here's a [link](https://a.example/x).", "It is high."),
         ("It is high. Read more [here](https://a.example/x).", "It is high."),
         ("It is high. [Read more](https://a.example/x)", "It is high."),
@@ -737,6 +737,24 @@ for text, want in (
          "Please see the Service Canada page for passport forms and bring photos."),
         ("Visit https://a.example/x and https://b.example/y for more.", governor.NO_PAGE),
         ("It is high. See the page at https://a.example/x and more.", "It is high."),
+        # live link test src-airfryer: "A good guide is <address>." goes whole; no runs of blank lines are left
+        ("Pierogies take 10 minutes. A good guide is https://a.example/x.", "Pierogies take 10 minutes. " + governor.NO_PAGE),
+        ("Pierogies take 10 minutes. A good guide is the Mayo Clinic.", "Pierogies take 10 minutes. A good guide is the Mayo Clinic."),
+        ("A recipe:\n\n**Source:** https://a.example/x\n\n\n\nBoil them.", "A recipe:\n\nBoil them."),
+        ("One.\n\n\n\nTwo.", "One.\n\nTwo."),
+        # live link test src-recipe: the answer stopped inside a link at the token limit
+        ("Serve hot.\n\nYou can find a similar recipe here: [", "Serve hot."),
+        ("Serve hot.\n\nYou can find a similar recipe here: [Simply Recipes](https://www.simplyre",
+         "Serve hot.\n\nYou can find a similar recipe here: Simply Recipes"),
+        ("Serve hot. More at [https://a.exam", "Serve hot."),
+        # live link test src-airfryer, run 3: an aside inside the promise opening
+        ("Pierogies take 10 minutes. I can, however, provide a link to a general air fryer guide that may be helpful."
+         "\n\nHere's a guide: [https://a.example/x](https://a.example/x)\n\n", "Pierogies take 10 minutes. " + governor.NO_PAGE),
+        # trailblazer 12-25 (live src-only on 4e01c71): a bare domain with a slash, in any script, is an address
+        ("I can help you find information.  \u0627\u0633\u067e\u0627\u0646\u06cc\u0648\u0644.com/", "I can help you find information."),
+        ("Try duolingo.com for lessons.", "Try duolingo.com for lessons."),
+        ("Use and/or at 50 km/h.", "Use and/or at 50 km/h."),
+        ("Edit ~/models/x.com/a and Node.js/ and setup.py/ then go.", "Edit ~/models/x.com/a and Node.js/ and setup.py/ then go."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):
@@ -765,6 +783,8 @@ check("a sentence opening with I streams after its second word", (first_text("I 
 check("a promise opening is held until the link is clear",
       (first_text("I can provide a URL for learning Spanish. More.") or 99) > 40,
       first_text("I can provide a URL for learning Spanish. More."))
+check("a sentence opening with A streams after its second word, unless it opens a promise",
+      (first_text("A river runs through Paris. " + PLAIN) or 99) <= 10, first_text("A river runs through Paris. " + PLAIN))
 check("a plain sentence is held from its link word on, not before",
       first_text("The Seine runs through Paris, and the city website has maps.") <= 8)
 answer, _ = streamed("Here's a source: https://a.example/x", 3, sources=["https://peaks.example/peak"])
