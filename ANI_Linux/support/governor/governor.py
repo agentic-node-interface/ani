@@ -273,11 +273,15 @@ _MORE = re.compile(r"(more|others?|similar|many|so\s*on|the\s*like)", re.I)   # 
 _CUT = "https://cut-off.invalid/"     # stands in for an address the answer stopped before finishing
 # Live link test 12-26 src-airfryer (cb018d7): "Here's a guide: [web_search]" with internet off. A tool's name in
 # brackets is the model imitating a tool call, never something the person can use: it goes like a made-up address,
-# with its "Here's a guide:" opening. Names: situation.TOOLS (not "none") and the tool files (tools/*.toml).
+# with its "Here's a guide:" opening. Only names nobody writes in brackets otherwise: the ones with an underscore
+# (web_search, web_fetch), and any tool name after "tool:". A bare "[time]", "[files]", "[memory]", "[config]" or
+# "[Claude]" is a form blank, a settings-file header or a name in ordinary writing and stays (review of f7a4c7e:
+# "Meet me at [time] on Friday." lost its blank). Not after a word character either: x[web_search] is an index.
 _TOOL_NAMES = tuple(t for t in situation.TOOLS if t != "none") + (
     "claude", "computer", "files", "internet", "mistral", "situation")
-_TOOL_TAG = re.compile(r"\[\s*(?:tool\s*:\s*)?(?:%s)\s*\]" % "|".join(sorted(set(_TOOL_NAMES), key=len, reverse=True)),
-                       re.I)
+_TOOL_ALT = lambda names: "|".join(sorted(set(names), key=len, reverse=True))
+_TOOL_TAG = re.compile(r"(?<![\w\]])\[\s*(?:tool\s*:\s*(?:%s)|%s)\s*\]" % (
+    _TOOL_ALT(_TOOL_NAMES), _TOOL_ALT(t for t in _TOOL_NAMES if "_" in t)), re.I)
 _TAIL_MAX = 6                          # "... for more details.": words after the address that go with it
 NO_PAGE = "I do not have a web page to point you to for that."      # when nothing else was in the answer
 # After an address is removed, the sentence before it can still be left pointing at nothing (threepio link test,

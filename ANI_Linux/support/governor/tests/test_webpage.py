@@ -860,7 +860,13 @@ for text, want in (
         ("Pierogies take 5-8 minutes. [web_search]", "Pierogies take 5-8 minutes."),
         ("Pierogies take 5-8 minutes. See [ Web_Fetch ] for more.", "Pierogies take 5-8 minutes."),
         ("Here's a guide: [web_search]", governor.NO_PAGE),
-        ("Use the [memory] tool, then stop.", "Use the tool, then stop."),
+        ("Use the [tool: memory] tool, then stop.", "Use the tool, then stop."),
+        # review of f7a4c7e: a bare tool word in brackets is a form blank, a settings header or a name, and stays
+        ("Use the [memory] tool, then stop.", "Use the [memory] tool, then stop."),
+        ("Meet me at [time] on Friday.", "Meet me at [time] on Friday."),
+        ("Put your notes in [files] and ask [Claude] about it.", "Put your notes in [files] and ask [Claude] about it."),
+        ("The header is written [internet] and x[web_search] is an index.",
+         "The header is written [internet] and x[web_search] is an index."),
         ("Run `[web_search]` in code, it stays.", "Run `[web_search]` in code, it stays."),
         ("A list [a] and [web search engine] stays.", "A list [a] and [web search engine] stays.")):
     for size in (1, 3, 500):
