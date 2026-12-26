@@ -986,6 +986,14 @@ for asked in ("Who are you and what can you do?", "What is your name?", "Tell me
     with contextlib.redirect_stdout(io.StringIO()):
         answer = REAL_ASK([{"role": "user", "content": asked}])
     check("asked about itself, the introduction stays: %r" % asked, answer == A1 + " I can tell you more.", answer)
+# task 6bbbe6f2: "are you able to..." asks for a task, not about ANI (live link test on 1db8b15 counted it as asked)
+for asked in ("Are you able to find a pierogi recipe?", "are you going to look that up?", "Are you sure it is 5 minutes?",
+              "are you familiar with Oakville bus routes?", "Are you still there?"):
+    with contextlib.redirect_stdout(io.StringIO()):
+        answer = REAL_ASK([{"role": "user", "content": asked}])
+    check("a task request, the introduction goes: %r" % asked, answer == "I can tell you more.", answer)
+for asked in ("are you an AI?", "Are you real?", "are you ANI or Gemma?", "Are you   a person?"):
+    check("asked about itself: %r" % asked, governor._asked_about_self([{"role": "user", "content": asked}]))
 governor.post = real_post
 f = governor.IntroFilter()
 check("a plain answer is not held: its first piece comes straight out", f.feed("The Seine ") == "The Seine ")

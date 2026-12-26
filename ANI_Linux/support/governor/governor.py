@@ -137,7 +137,10 @@ _SELF_GEMMA = re.compile(r"I am Gemma 3n E2B\b[^.!?\n]{0,60}[.!](?=\s|\Z)")
 _SELF_GEMMA_OPEN = re.compile(r"I am Gemma 3n E2B(?:\b[^.!?\n]{0,60}[.!]?)?")
 _SELF_ASKED = re.compile(r"\b(?:who|what) (?:are|r) (?:you|u)\b|\byour (?:own )?name\b|\byourself\b|\bintroduce\b|\bANI\b|"
                          r"\b(?:model|llm|gemma|google)\b|\bbuilt on\b|\bmy name\b|\bremember\b|"
-                         r"\bwhat can you do\b|\b(?:are|about|made|built|created|is) you\b|\bcapabilit|\btalking to\b|"
+                         r"\bwhat can you do\b|\b(?:about|made|built|created|is) you\b|\bcapabilit|\btalking to\b|"
+                         # "are you a bot?" asks about it; "are you able to find a recipe?" asks for a task (task 6bbbe6f2)
+                         r"\bare you\b(?!\s+(?:able|going|willing|allowed|ready|sure|free|busy|still|there|around|ok|okay|"
+                         r"good at|familiar|aware|capable of)\b)|"
                          r"\bwhat is this\b", re.I)
 
 
