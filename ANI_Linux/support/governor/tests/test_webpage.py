@@ -871,6 +871,16 @@ for text, want in (
         ("Done. [web_search]query[/web_search] Next.", "Done. Next."),
         ("Done. [web_search] air fryer frozen pierogies time [ /web_search ] Next.", "Done. Next."),
         ("Done.\n\n[web_search]pierogi recipe[/web_search]\n\nNext.", "Done.\n\nNext."),
+        # gonk's review of 9cdc35c: an answer between the tags stays, packed pairs go, a stray tag holds little
+        ("Boil them. [web_search] Fry 3 minutes per side until golden. [/web_search] Serve hot.",
+         "Boil them. Fry 3 minutes per side until golden. Serve hot."),
+        ("[web_search] Boil pierogies 5 minutes, then fry 3 minutes per side. [/web_search]",
+         "Boil pierogies 5 minutes, then fry 3 minutes per side."),
+        ("Done. [web_search] one two three four five six seven eight nine [/web_search] Next.",
+         "Done. one two three four five six seven eight nine Next."),
+        ("[web_search]q[/web_search][web_search]r[/web_search] Done.", "Done."),
+        ("Boil them. [web_search]Fry 3 minutes per side until golden.[/web_search]Serve hot.",
+         "Boil them. Fry 3 minutes per side until golden. Serve hot."),
         # review of f7a4c7e: a bare tool word in brackets is a form blank, a settings header or a name, and stays
         ("Use the [memory] tool, then stop.", "Use the [memory] tool, then stop."),
         ("Meet me at [time] on Friday.", "Meet me at [time] on Friday."),
@@ -908,6 +918,10 @@ check("a sentence opening with A streams after its second word, unless it opens 
       (first_text("A river runs through Paris. " + PLAIN) or 99) <= 10, first_text("A river runs through Paris. " + PLAIN))
 check("a plain sentence is held from its link word on, not before",
       first_text("The Seine runs through Paris, and the city website has maps.") <= 8)
+STRAY = "Pierogies are good. [web_search] Frozen pierogies take ten to fifteen minutes in an air fryer at 190 degrees."
+check("a stray tool tag holds a few words, not the rest of its line (first text after it within 80 characters)",
+      all(governor.AddressFilter().feed(STRAY[:n]).strip() == "Pierogies are good." for n in (60, 75)) and
+      len(governor.AddressFilter().feed(STRAY[:100])) > 40, governor.AddressFilter().feed(STRAY[:100]))
 answer, _ = streamed("Here's a source: https://a.example/x", 3, sources=["https://peaks.example/peak"])
 check("on a web turn the governor's own source list follows, so nothing is added", answer == "", answer)
 check("without_addresses: the same rules for a whole answer",

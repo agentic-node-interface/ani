@@ -277,20 +277,37 @@ _CUT = "https://cut-off.invalid/"     # stands in for an address the answer stop
 # (web_search, web_fetch), and any tool name after "tool:". A bare "[time]", "[files]", "[memory]", "[config]" or
 # "[Claude]" is a form blank, a settings-file header or a name in ordinary writing and stays (review of f7a4c7e:
 # "Meet me at [time] on Friday." lost its blank). Not after a word character either: x[web_search] is an index.
-# The closing form "[/web_search]" goes the same way (live link test 12-26 on 0789bd5), after a word too: in the
-# paired form "[web_search]pierogi recipe[/web_search]" it follows the query, and the query goes with the pair
-# (gonk's review of 01bb305). feed() holds an opening tag back until its line, its closing tag or _TOOL_HOLD
-# characters have come, so the result is the same at any piece size.
+# The closing form "[/web_search]" goes the same way (live link test 12-26 on 0789bd5), after a word too. In the
+# paired form "[web_search]pierogi recipe[/web_search]" the query goes with the pair; text between the tags that
+# reads as an answer (a sentence end, more than _QUERY_WORDS words or 100 characters) stays and only the tags go.
+# An opening tag straight after another tool tag counts ("...[/web_search][web_search]r[/web_search]"). feed()
+# holds an opening tag back only while what follows can still be a query, so the result is the same at any piece
+# size and a stray tag holds a few words, not a line (gonk's reviews of 01bb305 and 9cdc35c).
 _TOOL_NAMES = tuple(t for t in situation.TOOLS if t != "none") + (
     "claude", "computer", "files", "internet", "mistral", "situation")
 _TOOL_ALT = lambda names: "|".join(sorted(set(names), key=len, reverse=True))
-_TOOL_CORE = r"(?:tool\s*:\s*(?:%s)|%s)\s*\]" % (
-    _TOOL_ALT(_TOOL_NAMES), _TOOL_ALT(t for t in _TOOL_NAMES if "_" in t))
-_TOOL_OPEN = re.compile(r"(?<![\w\]])\[\s*" + _TOOL_CORE, re.I)
-_TOOL_CLOSE = re.compile(r"\[\s*/\s*" + _TOOL_CORE, re.I)
-_TOOL_TAG = re.compile(r"%s(?:[^\[\]\n]{0,100}%s)?|%s" % (_TOOL_OPEN.pattern, _TOOL_CLOSE.pattern, _TOOL_CLOSE.pattern),
-                       re.I)
-_TOOL_HOLD = 220                       # an opening tag, a query of up to 100 characters and its closing tag fit
+_TOOL_TAG = re.compile(r"\[\s*(/?)\s*(?:tool\s*:\s*(?:%s)|%s)\s*\]" % (
+    _TOOL_ALT(_TOOL_NAMES), _TOOL_ALT(t for t in _TOOL_NAMES if "_" in t)), re.I)
+_QUERY_WORDS = 8
+
+
+def _tool_tags(text, before=""):
+    """The tool tags in the text as (start, end, closing). before: the character the text follows, or "\x05"
+    when it follows a tool tag."""
+    tags = []
+    for m in _TOOL_TAG.finditer(text):
+        prev = text[m.start() - 1] if m.start() else before[-1:]
+        glued = tags[-1][1] == m.start() if tags else before == "\x05"
+        if m.group(1) or glued or not re.match(r"[\w\]]", prev):
+            tags.append((m.start(), m.end(), bool(m.group(1))))
+    return tags
+
+
+def _tool_query(text):
+    """Text after an opening tool tag that can be the query of an imitated call, not part of the answer."""
+    return len(text) <= 100 and not re.search(r"[\n.!?\[\]]", text) and len(text.split()) <= _QUERY_WORDS
+
+
 _TAIL_MAX = 6                          # "... for more details.": words after the address that go with it
 NO_PAGE = "I do not have a web page to point you to for that."      # when nothing else was in the answer
 # After an address is removed, the sentence before it can still be left pointing at nothing (threepio link test,
@@ -400,12 +417,19 @@ class AddressFilter:
             code = "\x07" if any(a <= m.start() < b for a, b in spans) else ""      # quotes in code stay: url = ""
             return code + "\x00" + ("\x04" if m.group(0)[-1] in ".!?" else _SEP.get(m.group(0)[-1], ""))
         in_code, _ = _code_spans(chunk, self.code)     # "[web_search]": a tool call imitated in the answer; in code it stays
-        before, self.prev = getattr(self, "prev", ""), chunk[-1:]      # x[web_search] is an index in any piece size
-
-        def tool_tag(m):
-            index = not m.start() and re.match(r"[\w\]]", before) and not _TOOL_CLOSE.match(m.group(0))
-            return m.group(0) if index or any(a <= m.start() < b for a, b in in_code) else _CUT
-        chunk = _TOOL_TAG.sub(tool_tag, chunk)
+        tags, out, pos, k = _tool_tags(chunk, getattr(self, "prev", "")), [], 0, 0
+        coded = lambda tag: any(a <= tag[0] < b for a, b in in_code)
+        self.prev = "\x05" if tags and tags[-1][1] == len(chunk) else chunk[-1:]
+        while k < len(tags):
+            start, end, closing = tags[k]
+            k += 1
+            if coded(tags[k - 1]):
+                continue
+            if not closing and k < len(tags) and tags[k][2] and not coded(tags[k]) and _tool_query(chunk[end:tags[k][0]]):
+                end, k = tags[k][1], k + 1             # the pair and its query
+            out += [chunk[pos:start], _CUT, " " if re.match(r"\w", chunk[end:end + 1]) else ""]   # not read into it
+            pos = end
+        chunk = "".join(out) + chunk[pos:]
         chunk = _MD_LINK.sub(link, chunk)
         spans, self.code = _code_spans(chunk, self.code)
         chunk = _ANY_URL.sub(address, chunk)
@@ -538,13 +562,16 @@ class AddressFilter:
             if not link or link.end() == len(rest) or i + link.end() > cut or (
                     rest[link.end()] == "(" and not 0 <= rest.find(")", link.end()) < cut - i):
                 cut = i                                 # "[text](https://..." not closed yet: wait for it
-        tag = None
-        for tag in _TOOL_OPEN.finditer(self.pend):     # the last opening tool tag: is its closing tag still to come?
-            pass
-        if tag and tag.start() < cut and len(self.pend) - tag.start() < _TOOL_HOLD:
-            end = _TOOL_CLOSE.search(self.pend, tag.end())
-            if "\n" not in self.pend[tag.end():end.start() if end else None] and not (end and end.end() <= cut):
-                cut = tag.start()
+        tags = _tool_tags(self.pend, getattr(self, "prev", ""))
+        k = max([n for n, tag in enumerate(tags) if not tag[2]], default=None)
+        if k is not None and tags[k][0] < cut:         # the last opening tool tag: can it still be a pair with a query?
+            if k + 1 < len(tags):
+                wait = _tool_query(self.pend[tags[k][1]:tags[k + 1][0]]) and tags[k + 1][1] > cut
+            else:
+                query, more, rest = self.pend[tags[k][1]:].partition("[")
+                wait = _tool_query(query) and (not more or ("]" not in rest and len(rest) < 30))
+            if wait:
+                cut = tags[k][0]
         chunk, self.pend = self.pend[:cut], self.pend[cut:]
         return self._second(self._clean(chunk) if chunk else "")
 
