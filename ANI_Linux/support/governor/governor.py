@@ -534,7 +534,7 @@ class AddressFilter:
                     body = body[:m.start()].rstrip(" ,;:") + "."   # "was great: see <address>." -> "was great."
         elif body.strip() and _CONJ.fullmatch(nxt):     # "forms at <address> and bring": "forms and bring"
             m = _DANGLE_END.search(body)
-            if m and not body.endswith(":"):
+            if m and not body.endswith(":") and (body[:m.start()].strip() or not self.whole):   # "Visit <address> or call us": kept
                 body = body[:m.start()]
         out.append(body + rest)
         if self.ended or ends:

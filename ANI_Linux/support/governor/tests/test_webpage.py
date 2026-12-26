@@ -768,6 +768,10 @@ for text, want in (
         ("Paste this: `https://api.example.com/v1` into the box.", "Paste this:  into the box."),
         ("Run `curl https://a.example/x` now.", "Run `curl ` now."),
         ("The movie (2019) was great: see imdb.com/title/tt123.", "The movie (2019) was great."),
+        # gonk review 43bff82d of ebc6fa4: a sentence that was only "Visit <address>" keeps "Visit" before "or"
+        ("Visit https://xn--n3h.com or m\u00fcnchen.de for that.", "Visit or m\u00fcnchen.de for that."),
+        ("Visit https://a.example/x or call us.", "Visit or call us."),
+        ("Fill the forms at https://a.example/x and bring photos.", "Fill the forms  and bring photos."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):
