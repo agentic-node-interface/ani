@@ -253,8 +253,9 @@ _HERE_WORDS = {"here", "below", "ici", "aqu\u00ed", "aqui", "hier", "qui"}
 def _pointing_only(words):
     """True when the words before an address only point at it, all in one language's _POINT_WORDS."""
     ws = [w.lower() for w in re.findall(r"[^\W\d_]+", words)]
-    if ws and ws[-1] in _HERE_WORDS:          # "You can find a similar recipe here: <address>": it IS the link
-        return True
+    if ws and ws[-1] in _HERE_WORDS and "," not in words:   # "You can find a similar recipe here: <address>"
+        if any(sum(w not in group for w in ws[:-1]) <= 2 for group in _POINT_WORDS):
+            return True
     if "about" in ws:                          # "You can read more about Everest at <address>": its topic only
         i = ws.index("about")
         rest = ws[i + 1:]

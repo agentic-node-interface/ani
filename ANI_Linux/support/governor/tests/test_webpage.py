@@ -790,6 +790,11 @@ for text, want in (
         ("Hi. See a doctor if the fever lasts, more at https://x.com/a.", "Hi. See a doctor if the fever lasts, more."),
         ("Hi. For more than three people, book at https://x.com/a.", "Hi. For more than three people, book."),
         ("Hi. Check whether the answer is no: https://x.com/a.", "Hi. Check whether the answer is no."),
+        # trailblazer review a3743c90: "here" points only with no comma and at most 2 other words before it
+        ("Hola. Consulte a su m\u00e9dico si tiene fiebre, m\u00e1s aqu\u00ed: https://x.es/a.",
+         "Hola. Consulte a su m\u00e9dico si tiene fiebre, m\u00e1s aqu\u00ed."),
+        ("Hi. Go to the hospital if you cannot breathe, list here: https://x.com/a.",
+         "Hi. Go to the hospital if you cannot breathe, list here."),
         ("Para m\u00e1s tarde, guarda la sopa en la nevera.", "Para m\u00e1s tarde, guarda la sopa en la nevera."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
