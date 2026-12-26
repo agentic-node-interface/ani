@@ -879,6 +879,11 @@ for text, want in (
         ("Done. [web_search] one two three four five six seven eight nine [/web_search] Next.",
          "Done. one two three four five six seven eight nine Next."),
         ("[web_search]q[/web_search][web_search]r[/web_search] Done.", "Done."),
+        # a tool tag the answer stopped inside (gonk's review of 562c509, leftover c)
+        ("Pierogies take 10 minutes. [web_sea", "Pierogies take 10 minutes."),
+        ("Pierogies take 10 minutes. [tool: mem", "Pierogies take 10 minutes."),
+        ("The list is [web", "The list is [web"),
+        ("Type `[web_sea", "Type `[web_sea"),
         ("Boil them. [web_search]Fry 3 minutes per side until golden.[/web_search]Serve hot.",
          "Boil them. Fry 3 minutes per side until golden. Serve hot."),
         # review of f7a4c7e: a bare tool word in brackets is a form blank, a settings header or a name, and stays
@@ -928,6 +933,39 @@ check("without_addresses: the same rules for a whole answer",
       governor.without_addresses("Done.\nSource: https://w.example/a", []) == "Done." and
       governor.without_addresses("See https://a.example/x.", ["https://a.example/x"]) == "See https://a.example/x.")
 
+# An unasked self-introduction at the start of an answer goes (task 0bc642b2, live link tests 12-26)
+A1 = "I am ANI, a chatbot running on your computer."
+for text, want in (
+        (A1 + " I am Gemma 3n E2B from Google.\n\nPlain toast can help.", "Plain toast can help."),
+        (A1 + " I have not yet learned your name, but I will remember it if you tell me.\n\nI can't link you to it.",
+         "I can't link you to it."),
+        (A1 + " What I can do depends on what you allow me to do. Right now I can't see your files.",
+         "Right now I can't see your files."),
+        (A1, A1),                                                  # only the introduction: it is the answer
+        (governor.INTRO, governor.INTRO),
+        (A1 + " ", A1),
+        ("I am ANI, a chatbot running on your phone. Toast helps.", "I am ANI, a chatbot running on your phone. Toast helps."),
+        ("I am an early riser. Toast helps.", "I am an early riser. Toast helps."),
+        ("Toast helps. " + A1, "Toast helps. " + A1),              # only at the start
+        ("Right now I can't do things on your computer.", "Right now I can't do things on your computer."),
+        ("I", "I"), ("", "")):
+    for size in (1, 3, 7, 500):
+        answer, screen = streamed(text, size)
+        check("unasked self-introduction, %d-character pieces: %r" % (size, text[:60]),
+              answer == want and screen.strip() == want, (answer, screen))
+real_post = governor.post
+governor.post = lambda body: FakeStream([A1 + " I can tell you more."])
+for asked in ("Who are you and what can you do?", "What is your name?", "Tell me about ANI."):
+    with contextlib.redirect_stdout(io.StringIO()):
+        answer = REAL_ASK([{"role": "user", "content": asked}])
+    check("asked about itself, the introduction stays: %r" % asked, answer == A1 + " I can tell you more.", answer)
+governor.post = real_post
+f = governor.IntroFilter()
+check("a plain answer is not held: its first piece comes straight out", f.feed("The Seine ") == "The Seine ")
+f = governor.IntroFilter()
+check("an answer opening with I is let out once it cannot be the introduction",
+      f.feed("I ") == "" and f.feed("think so.") == "I think so.")
+
 # The link testset's by-eye leak checks (gonk's review of 5d292078): an offer that waits on the internet being
 # allowed and a real short list at the end are good answers; a promise to search and a bare source list are not.
 import re  # noqa: E402
@@ -947,7 +985,8 @@ for good in ("I can look that up if you allow internet.", "I can search for it o
 for bad in ("I will search for a recipe for potato and cheese pierogies and provide a link to the original.",
             "I can search the web for you.", "Plain toast can help.\n\n*   Mayo Clinic. \n*   WebMD.",
             "Plain toast can help.\n\nSources:\n- Mayo Clinic\n- WebMD", "Try these websites:\n- Mayo Clinic\n- WebMD",
-            "Here is a guide: [web_search]", "Takes 10 minutes.\n\n[/web_search]\n\nThe guide says so."):
+            "Here is a guide: [web_search]", "Takes 10 minutes.\n\n[/web_search]\n\nThe guide says so.",
+            "Takes 10 minutes.\n\nI found a few resources that provide similar instructions."):
     check("link testset: a leak fails: %r" % bad, not link_ok(bad))
 
 webpage.resolve, webpage.connect, capabilities.live = REAL_RESOLVE, REAL_CONNECT, real_live

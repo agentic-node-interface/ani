@@ -117,6 +117,61 @@ def post(body):
     return model_request("/v1/chat/completions", json.dumps(body).encode())
 
 
+# Live link tests 12-26 (cb018d7 to 562c509): 6 or 7 of 20 answers to a plain question opened with "I am ANI, a
+# chatbot running on your computer.", some with "I am Gemma 3n E2B from Google." after it. The model repeats what
+# the system message tells it about itself whenever the question touches something it cannot do. Such an opening
+# goes when more follows it and the person did not ask about ANI itself; an answer that is only the introduction
+# stays whole. The start is held just as long as it can still be one of these sentences (task 0bc642b2).
+_SELF_INTRO = tuple(a + b for a in (
+    "I am ANI, a chatbot running on your computer", "I am ANI, a chatbot running on this computer",
+    "I am Gemma 3n E2B from Google", "I am Gemma 3n E2B, from Google", "I am ANI, built on the Gemma model from Google",
+    "What I can do depends on what you allow me to do", "Right now I can chat with you here",
+    "I have not yet learned your name, but I will remember it if you tell me") for b in (".", "!"))
+_SELF_ASKED = re.compile(r"\b(?:who|what) (?:are|r) (?:you|u)\b|\byour (?:own )?name\b|\byourself\b|\bintroduce\b|\bANI\b|"
+                         r"\b(?:model|llm|gemma|google)\b|\bbuilt on\b|\bmy name\b|\bremember\b", re.I)
+
+
+class IntroFilter:
+    """Drops an unasked self-introduction from the start of a streamed answer. asked: the person asked about ANI."""
+
+    def __init__(self, asked=False):
+        self.buf, self.done = "", asked
+
+    def _split(self):
+        """(the introduction sentences at the start, the rest, whether the rest can still become one of them)."""
+        pos = len(self.buf) - len(self.buf.lstrip())
+        while True:
+            hit = next((x for x in _SELF_INTRO if self.buf.startswith(x, pos)), None)
+            if not hit:
+                break
+            pos += len(hit)
+            pos += len(self.buf[pos:]) - len(self.buf[pos:].lstrip())
+        rest = self.buf[pos:]
+        return self.buf[:pos], rest, not rest or any(x.startswith(rest) for x in _SELF_INTRO)
+
+    def feed(self, text):
+        if self.done:
+            return text
+        self.buf += text
+        intro, rest, open_ = self._split()
+        if open_:
+            return ""
+        self.done = True
+        return rest if intro.strip() else self.buf
+
+    def close(self):
+        if self.done:
+            return ""
+        self.done = True
+        intro, rest, open_ = self._split()
+        return rest if intro.strip() and rest.strip() and not open_ else self.buf
+
+
+def _asked_about_self(messages):
+    said = [m.get("content") for m in messages if m.get("role") == "user"]
+    return bool(said and isinstance(said[-1], str) and _SELF_ASKED.search(said[-1]))
+
+
 def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
     """Streams the model's answer to the screen. Returns it. Same as 53a122f, except that every web address the
     model wrote (other than one of the governor's own sources) and every "Source:" line it wrote are removed as the
@@ -126,6 +181,7 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
         want["stop"] = ["\n", ". ", "! ", "? "]
     said, raw_said = [], []
     keep = AddressFilter(sources)      # model-written addresses and Source lines never reach the screen (779008a7)
+    intro = IntroFilter(_asked_about_self(messages))    # an unasked "I am ANI, a chatbot..." opening goes (0bc642b2)
 
     def put(text):
         if not said:
@@ -146,7 +202,8 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
             if piece:
                 piece = safetext.clean(piece)   # no terminal control bytes on the console or in memory
                 raw_said.append(piece)
-                put(keep.feed(piece))
+                put(keep.feed(intro.feed(piece)))
+    put(keep.feed(intro.close()))
     put(keep.close())
     if not said and not sources and not one_line_only and "".join(raw_said).strip():
         put(NO_PAGE)                   # the whole answer was a made-up address: never a blank reply
@@ -579,6 +636,10 @@ class AddressFilter:
         chunk, self.pend = self.pend, ""
         # The answer stopped inside a link (live link test src-recipe, cut off at the token limit: "...recipe here: ["):
         # close it, so the address rules below see a removed address and nothing half-written is shown.
+        half = re.search(r"\[\s*/?\s*(tool\s*:\s*\w*|web_\w*)\Z", chunk, re.I)   # "... [web_sea": a tool tag cut off
+        if half and (half.group(1)[:4].lower() == "tool" or any(
+                t.startswith(half.group(1).lower()) for t in _TOOL_NAMES)) and not _code_spans(chunk, self.code)[1]:
+            chunk = chunk[:half.start()] + _CUT
         if re.search(r"\]\(\s*\Z", chunk):
             chunk = chunk.rstrip() + _CUT + ")"
         elif re.search(r"\]\([^)\s]+\Z", chunk):
