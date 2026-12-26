@@ -763,6 +763,11 @@ for text, want in (
         ("Steps:\n\n```\ngit clone github.com/a/b\ndocker pull ghcr.io/org/img:1\n\n\n\necho hi\n```\n\n\n\nDone.",
          "Steps:\n\n```\ngit clone github.com/a/b\ndocker pull ghcr.io/org/img:1\n\n\n\necho hi\n```\n\nDone."),
         ("Code `x` is done. Get it at github.com/a/b now.", "Code `x` is done. Get it at  now."),
+        # gonk probe 5ed135df on 93874e9
+        ("I recommend visiting ftp://files.example.com/pub for the files.", "I recommend visiting  for the files."),
+        ("Paste this: `https://api.example.com/v1` into the box.", "Paste this:  into the box."),
+        ("Run `curl https://a.example/x` now.", "Run `curl ` now."),
+        ("The movie (2019) was great: see imdb.com/title/tt123.", "The movie (2019) was great."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):

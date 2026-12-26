@@ -173,9 +173,9 @@ _TLDS = ("com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|on
          "in|jp|cn|ir|br|mx|ch|se|no|pl|eu")
 # The top-level domain must be lowercase ("ASP.NET/MVC", "Socket.IO/Express" are names), and a bare domain inside
 # inline or fenced code ("git clone github.com/a/b") is left alone (AddressFilter.code; trailblazer review ba97e9cd).
-_ANY_URL = re.compile(r"(?:https?://|www\.)[^\s<>\"')\]]+"
+_ANY_URL = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"')\]`]+"   # ftp:// too; a ` ends it (gonk probe 5ed135df)
                       r"|(?<![\w@/.-])(?:[^\W_][\w-]*\.)+(?-i:%s)/[^\s<>\"')\]`]*" % _TLDS, re.I)
-_SCHEME = re.compile(r"https?://|www\.", re.I)
+_SCHEME = re.compile(r"https?://|ftps?://|www\.", re.I)
 
 
 def _code_spans(text, state):
@@ -205,7 +205,7 @@ def _code_spans(text, state):
 
 
 _MD_LINK = re.compile(r"\[([^\]\n]*)\]\(([^)\n]*)\)")
-_GONE = re.compile(r"[ \t]*\(\s*\x00\s*\)|\[\s*\x00\s*\]|\x00")    # a removed address, with the brackets around it
+_GONE = re.compile(r"[ \t]*\(\s*\x00\s*\)|\[\s*\x00\s*\]|`\s*\x00\s*`|\x00")    # a removed address, with the brackets around it
 # "Source:", "**Sources:**", "(Source: ...", "Fuente:" ... a citation label the model wrote; it and the rest of its
 # line are removed. The colon is required: "the source of the Nile" is ordinary text.
 _BULLET = re.compile(r"([-*+\u2022]|\d{1,2}[.)])\Z")
@@ -282,7 +282,7 @@ def _promise_only(text):
             return bool(_PROMISED.match(w))
     return True                        # "Here are some:" -- nothing but the promise
 _DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to)[*_]*:?\Z|:\Z", re.I)
-_HOLD_TAIL = re.compile(r"(\s+(at|on|via|from|visit|see|to)[*_]*:?|\s*\S*:)?\s*\Z", re.I)
+_HOLD_TAIL = re.compile(r"((\s*\S*:)?\s+(at|on|via|from|visit|see|to)[*_]*:?|\s*\S*:)?\s*\Z", re.I)   # "great: see"
 _OHOLD = 20                            # words of a sentence held at most while waiting for a link word
 
 
@@ -531,7 +531,7 @@ class AddressFilter:
             else:
                 m = _DANGLE_END.search(body)
                 if m:
-                    body = body[:m.start()].rstrip(" ,;") + "."
+                    body = body[:m.start()].rstrip(" ,;:") + "."   # "was great: see <address>." -> "was great."
         elif body.strip() and _CONJ.fullmatch(nxt):     # "forms at <address> and bring": "forms and bring"
             m = _DANGLE_END.search(body)
             if m and not body.endswith(":"):
