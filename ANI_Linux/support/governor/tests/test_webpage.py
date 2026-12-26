@@ -781,7 +781,7 @@ for text, want in (
         ("Pour la recette, il faut du beurre. Voir aussi le chapitre 2.", "Pour la recette, il faut du beurre. Voir aussi le chapitre 2."),
         ("Para hacerlo, usa https://x.es/a y luego sigue.", "Para hacerlo, usa  y luego sigue."),
         # trailblazer review e66fc4aa: a sentence that says something keeps its words; only the address goes
-        ("Hola. Consulte a su m\u00e9dico si tiene fiebre en https://x.es/a.", "Hola. Consulte a su m\u00e9dico si tiene fiebre en."),
+        ("Hola. Consulte a su m\u00e9dico si tiene fiebre en https://x.es/a.", "Hola. Consulte a su m\u00e9dico si tiene fiebre."),
         ("Salut. Consultez un m\u00e9decin avant de prendre ce produit, voir https://x.fr/a.",
          "Salut. Consultez un m\u00e9decin avant de prendre ce produit."),
         ("Hallo. F\u00fcr mehr als zehn Tage braucht man ein Visum, siehe https://x.de/a.",
@@ -795,6 +795,19 @@ for text, want in (
          "Hola. Consulte a su m\u00e9dico si tiene fiebre, m\u00e1s aqu\u00ed."),
         ("Hi. Go to the hospital if you cannot breathe, list here: https://x.com/a.",
          "Hi. Go to the hospital if you cannot breathe, list here."),
+        # task 3cbda30b: "en"/"em" is trimmed like "at" when the address after it went; German nouns after "für" go
+        # with the pointer; "y"/"et"/"und"... after an address starts a new clause, which stays
+        ("Ok. Leia as regras em https://x.pt/a. Obrigado.", "Ok. Leia as regras.  Obrigado."),
+        ("Hallo. Besuchen Sie https://x.de/a für weitere Informationen.", "Hallo."),
+        ("Hallo. Besuchen Sie https://x.de/a bevor Sie Medikamente nehmen.",
+         "Hallo. Besuchen Sie  bevor Sie Medikamente nehmen."),
+        ("Hola. Visite https://x.es/a y llame a su médico.", "Hola. Visite y llame a su médico."),
+        ("Salut. Visitez https://x.fr/a et appelez un médecin.", "Salut. Visitez et appelez un médecin."),
+        ("Oi. Visite https://x.pt/a e ligue para o médico.", "Oi. Visite e ligue para o médico."),
+        ("Ciao. Visita https://x.it/a e chiama il medico.", "Ciao. Visita e chiama il medico."),
+        ("Hallo. Besuchen Sie https://x.de/a und rufen Sie den Arzt an.", "Hallo. Besuchen Sie und rufen Sie den Arzt an."),
+        ("Hola. Visite https://x.es/a o https://x.es/b.", "Hola."),
+        ("Vive en Madrid y trabaja en casa. Il y en a trois.", "Vive en Madrid y trabaja en casa. Il y en a trois."),
         ("Para m\u00e1s tarde, guarda la sopa en la nevera.", "Para m\u00e1s tarde, guarda la sopa en la nevera."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "

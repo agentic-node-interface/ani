@@ -265,7 +265,10 @@ def _pointing_only(words):
     return bool(ws) and any(all(w in group for w in ws) for group in _POINT_WORDS)
 _LINK_WORDS = re.compile(r"\b(links?|articles?|sources?|pages?|web ?sites?|sites?|guides?|here|this|more|details)\b", re.I)
 _TAIL_WORD = re.compile(r"[a-z\u00df-\u00f6\u00f8-\u00ff]+(['\u2019-][^\W\d_]+)*[.!?]?")
-_CONJ = re.compile(r"(and|or|but|then|so)", re.I)   # a word after an address that starts a new clause
+# A word after an address that starts a new clause: "Visite <address> y llame a su m\u00e9dico" keeps the doctor.
+_CONJ = re.compile(r"(and|or|but|then|so|y|e|o|u|et|ou|puis|und|oder|aber|dann|pero|luego|mais|ma|poi)", re.I)
+_TAIL_FOR = re.compile(r"(f\u00fcr|fuer)", re.I)   # "Besuchen Sie <address> f\u00fcr weitere Informationen.": German nouns
+_TAIL_NOUN = re.compile(r"[A-Z\u00c0-\u00d6\u00d8-\u00de][a-z\u00df-\u00f6\u00f8-\u00ff]+[.!?]?")   # are capitalised
 _MORE = re.compile(r"(more|others?|similar|many|so\s*on|the\s*like)", re.I)   # "<address> and more": still a pointer
 _CUT = "https://cut-off.invalid/"     # stands in for an address the answer stopped before finishing
 _TAIL_MAX = 6                          # "... for more details.": words after the address that go with it
@@ -321,8 +324,8 @@ def _promise_only(text):
         if w not in _FILLER:
             return bool(_PROMISED.match(w))
     return True                        # "Here are some:" -- nothing but the promise
-_DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?\Z|:\Z", re.I)
-_HOLD_TAIL = re.compile(r"((\s*\S*:)?,?\s+(at|on|via|from|visit|see|to|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?"
+_DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to|en|em|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?\Z|:\Z", re.I)
+_HOLD_TAIL = re.compile(r"((\s*\S*:)?,?\s+(at|on|via|from|visit|see|to|en|em|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?"
                         r"|\s*\S*:|,)?\s*\Z", re.I)   # a last comma waits too: "produit, voir <address>." -> "produit."   # "great: see"
 _OHOLD = 20                            # words of a sentence held at most while waiting for a link word
 
@@ -337,6 +340,7 @@ class AddressFilter:
         self.start, self.bullet = True, ""     # at the start of a line; a list bullet not shown yet
         self.held, self.sentence = "", True    # the opening of a "Here's a source" sentence; at a sentence start
         self.tail = None                       # after such an address: [text shown if it says more after all, words]
+        self.tail_for = False                  # those words open with "f\u00fcr": capitalised nouns belong to them too
         self.opend, self.mark, self.mark_end, self.mark_dot = "", False, False, False
         self.ws = ""                           # whitespace at the end of the text let out, not shown yet (see _second)
         self.code, self.ocode = "", False      # in code: in the text coming in (see _code_spans); in a ``` block going out
@@ -390,7 +394,10 @@ class AddressFilter:
                 else:
                     if len(self.tail) > 2:              # "Visit <address> and <address>": "and" goes too
                         self.tail = self.tail[:2]
-                    if _TAIL_WORD.fullmatch(tok) and words < _TAIL_MAX:      # "... for more details."
+                    if not words:
+                        self.tail_for = bool(_TAIL_FOR.fullmatch(tok))
+                    if words < _TAIL_MAX and (_TAIL_WORD.fullmatch(tok)      # "... for more details."
+                                              or (words and self.tail_for and _TAIL_NOUN.fullmatch(tok))):
                         self.tail = None if tok[-1] in ".!?" else [shown + tok, words + 1]
                         self.sentence = True
                         continue
