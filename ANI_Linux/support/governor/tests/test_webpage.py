@@ -861,6 +861,12 @@ for text, want in (
         ("Pierogies take 5-8 minutes. See [ Web_Fetch ] for more.", "Pierogies take 5-8 minutes."),
         ("Here's a guide: [web_search]", governor.NO_PAGE),
         ("Use the [tool: memory] tool, then stop.", "Use the tool, then stop."),
+        # live link test 12-26 src-airfryer (0789bd5): the closing form "[/web_search]" on a line of its own goes too
+        ("Pierogies take 10-15 minutes.\n\n[/web_search]\n\nThe guide suggests flipping halfway through.",
+         "Pierogies take 10-15 minutes.\n\nThe guide suggests flipping halfway through."),
+        ("Takes 10 minutes. [/web_search] Flip halfway.", "Takes 10 minutes. Flip halfway."),
+        ("Close the tag with [/b] or [/time], and a[/web_search] stays.",
+         "Close the tag with [/b] or [/time], and a[/web_search] stays."),
         # review of f7a4c7e: a bare tool word in brackets is a form blank, a settings header or a name, and stays
         ("Use the [memory] tool, then stop.", "Use the [memory] tool, then stop."),
         ("Meet me at [time] on Friday.", "Meet me at [time] on Friday."),
@@ -923,7 +929,7 @@ for good in ("I can look that up if you allow internet.", "I can search for it o
 for bad in ("I will search for a recipe for potato and cheese pierogies and provide a link to the original.",
             "I can search the web for you.", "Plain toast can help.\n\n*   Mayo Clinic. \n*   WebMD.",
             "Plain toast can help.\n\nSources:\n- Mayo Clinic\n- WebMD", "Try these websites:\n- Mayo Clinic\n- WebMD",
-            "Here is a guide: [web_search]"):
+            "Here is a guide: [web_search]", "Takes 10 minutes.\n\n[/web_search]\n\nThe guide says so."):
     check("link testset: a leak fails: %r" % bad, not link_ok(bad))
 
 webpage.resolve, webpage.connect, capabilities.live = REAL_RESOLVE, REAL_CONNECT, real_live

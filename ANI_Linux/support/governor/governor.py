@@ -277,10 +277,11 @@ _CUT = "https://cut-off.invalid/"     # stands in for an address the answer stop
 # (web_search, web_fetch), and any tool name after "tool:". A bare "[time]", "[files]", "[memory]", "[config]" or
 # "[Claude]" is a form blank, a settings-file header or a name in ordinary writing and stays (review of f7a4c7e:
 # "Meet me at [time] on Friday." lost its blank). Not after a word character either: x[web_search] is an index.
+# The closing form "[/web_search]" goes the same way (live link test 12-26 on 0789bd5).
 _TOOL_NAMES = tuple(t for t in situation.TOOLS if t != "none") + (
     "claude", "computer", "files", "internet", "mistral", "situation")
 _TOOL_ALT = lambda names: "|".join(sorted(set(names), key=len, reverse=True))
-_TOOL_TAG = re.compile(r"(?<![\w\]])\[\s*(?:tool\s*:\s*(?:%s)|%s)\s*\]" % (
+_TOOL_TAG = re.compile(r"(?<![\w\]])\[\s*/?\s*(?:tool\s*:\s*(?:%s)|%s)\s*\]" % (
     _TOOL_ALT(_TOOL_NAMES), _TOOL_ALT(t for t in _TOOL_NAMES if "_" in t)), re.I)
 _TAIL_MAX = 6                          # "... for more details.": words after the address that go with it
 NO_PAGE = "I do not have a web page to point you to for that."      # when nothing else was in the answer
