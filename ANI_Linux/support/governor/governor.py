@@ -227,9 +227,41 @@ _POINT = re.compile(r"[\W_]*((please|you (can|could|may)|to)\s+)?(also\s+)?((rea
                     r"|(pour|para|per|f\u00fcr)\s+(plus|m\u00e1s|mais|maggiori|ulteriori|mehr|weitere)\b"
                     r"|weitere\s+informationen\b)", re.I)
 _POINT_END = re.compile(r"\b(at|on|here|visit|see|check|out|to|via|from|in|the|this|a|an|our|their|read|find|more|info|"
-                        r"information|details|website|site|page|link|article|source|guide"
-                        r"|voir|visitez|consultez|sur|\u00e0|ici|lien|ver|visita|visite|consulta|consulte|en|aqu\u00ed"
-                        r"|siehe|besuchen|unter|auf|hier|seite|vedi|su|qui|sito|veja|confira|em|no|na)[*_]*[,:]?\s*\Z", re.I)
+                        r"information|details|website|site|page|link|article|source|guide)[*_]*[,:]?\s*\Z", re.I)
+# A pointer sentence goes whole only when EVERY word before the address is a pointing word of one language
+# (trailblazer review e66fc4aa of e81ac99): "Consulte a su medico si tiene fiebre en <address>" says something and
+# stays; "Pour plus d'infos, voir <address>." only points and goes. Losing "see a doctor" is worse than a dangling "en".
+_POINT_WORDS = [set(w.split()) for w in (
+    "read learn see visit check find click go more for to you please can could may also at on here out via from in "
+    "the this a an our their its info information details detail website websites site sites web page pages link links "
+    "article articles source sources guide further additional full official following",
+    "pour plus de d l infos info informations information d\u00e9tails voir visitez consultez consulter aussi le la "
+    "les un une site sites web page pages lien liens sur \u00e0 ici en notre nos leur du des ce cette officiel",
+    "para m\u00e1s mas informaci\u00f3n informacion info detalles visita visite visitar consulta consulte ver "
+    "tambi\u00e9n el la los las un una sitio web p\u00e1gina pagina enlace en aqu\u00ed aqui nuestro nuestra su de del oficial",
+    "f\u00fcr fuer weitere mehr informationen infos info details siehe besuchen sie finden unter auf hier auch die der "
+    "den das dem eine einen webseite website seite link unserer unsere offizielle im",
+    "per maggiori ulteriori informazioni info dettagli vedi visita visitate consulta consultate anche il lo la i gli le "
+    "un una sito web pagina link su qui nostro di del della",
+    "para mais informa\u00e7\u00f5es informa\u00e7\u00e3o info detalhes veja visite confira consulte ver tamb\u00e9m "
+    "o a os as um uma site p\u00e1gina pagina link em no na aqui nosso de do da oficial")]
+
+
+_HERE_WORDS = {"here", "below", "ici", "aqu\u00ed", "aqui", "hier", "qui"}
+
+
+def _pointing_only(words):
+    """True when the words before an address only point at it, all in one language's _POINT_WORDS."""
+    ws = [w.lower() for w in re.findall(r"[^\W\d_]+", words)]
+    if ws and ws[-1] in _HERE_WORDS:          # "You can find a similar recipe here: <address>": it IS the link
+        return True
+    if "about" in ws:                          # "You can read more about Everest at <address>": its topic only
+        i = ws.index("about")
+        rest = ws[i + 1:]
+        cut = next((j for j, w in enumerate(rest) if w in ("at", "on", "via", "from")), len(rest))
+        if cut <= 3:
+            ws = ws[:i] + rest[cut:]
+    return bool(ws) and any(all(w in group for w in ws) for group in _POINT_WORDS)
 _LINK_WORDS = re.compile(r"\b(links?|articles?|sources?|pages?|web ?sites?|sites?|guides?|here|this|more|details)\b", re.I)
 _TAIL_WORD = re.compile(r"[a-z\u00df-\u00f6\u00f8-\u00ff]+(['\u2019-][^\W\d_]+)*[.!?]?")
 _CONJ = re.compile(r"(and|or|but|then|so)", re.I)   # a word after an address that starts a new clause
@@ -288,8 +320,9 @@ def _promise_only(text):
         if w not in _FILLER:
             return bool(_PROMISED.match(w))
     return True                        # "Here are some:" -- nothing but the promise
-_DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to)[*_]*:?\Z|:\Z", re.I)
-_HOLD_TAIL = re.compile(r"((\s*\S*:)?\s+(at|on|via|from|visit|see|to)[*_]*:?|\s*\S*:)?\s*\Z", re.I)   # "great: see"
+_DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?\Z|:\Z", re.I)
+_HOLD_TAIL = re.compile(r"((\s*\S*:)?,?\s+(at|on|via|from|visit|see|to|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?"
+                        r"|\s*\S*:|,)?\s*\Z", re.I)   # a last comma waits too: "produit, voir <address>." -> "produit."   # "great: see"
 _OHOLD = 20                            # words of a sentence held at most while waiting for a link word
 
 
@@ -303,7 +336,7 @@ class AddressFilter:
         self.start, self.bullet = True, ""     # at the start of a line; a list bullet not shown yet
         self.held, self.sentence = "", True    # the opening of a "Here's a source" sentence; at a sentence start
         self.tail = None                       # after such an address: [text shown if it says more after all, words]
-        self.opend, self.mark, self.mark_end = "", False, False
+        self.opend, self.mark, self.mark_end, self.mark_dot = "", False, False, False
         self.ws = ""                           # whitespace at the end of the text let out, not shown yet (see _second)
         self.code, self.ocode = "", False      # in code: in the text coming in (see _code_spans); in a ``` block going out
         self._sentence()
@@ -388,7 +421,7 @@ class AddressFilter:
             elif tok[0] == "\x01":                     # a removed address, and the "Here's a link:" before it
                 if self.held and not _LEAD.match(self.held.split()[0] if not _BULLET.match(self.held.split()[0])
                                                  else self.held.split()[1]) \
-                        and not (_POINT.match(self.held) and _POINT_END.search(self.held)):
+                        and not (_POINT.match(self.held) and _pointing_only(self.held)):
                     release()
                     out.append("\x05" if tok[-1] == "\x04" else "\x06")
                 elif self.held:
@@ -497,6 +530,7 @@ class AddressFilter:
             self._resolve(out, self.mark_end or t in "\x05\x06" or t[0].isupper(), t)
         if t in "\x05\x06":
             self.mark, self.mark_end = True, t == "\x05"
+            self.mark_dot = self.mark_end             # the address carried the sentence's full stop
             return
         if t.isspace():
             self.obuf += t
@@ -532,17 +566,22 @@ class AddressFilter:
         self.mark = False
         body = self.obuf.rstrip()
         rest = self.obuf[len(body):]
+        # the address carried the full stop of a sentence that had words: the stop stays ("...fiebre en <address>.")
+        stop = self.mark_dot and self.words and not self.ended
         if body.strip() and (self.ended or ends):
             if self.whole and _promise_only(body):
                 body = "" if self.own else NO_PAGE    # "I can provide a URL for that.": that link is gone
+                stop = False
             else:
                 m = _DANGLE_END.search(body)
                 if m:
                     body = body[:m.start()].rstrip(" ,;:") + "."   # "was great: see <address>." -> "was great."
+        if stop and not body.rstrip("*_\"')").endswith((".", "!", "?")):
+            body = body.rstrip(" ,;:") + "."             # words already out: only the full stop comes now
         elif body.strip() and _CONJ.fullmatch(nxt):     # "forms at <address> and bring": "forms and bring"
             m = _DANGLE_END.search(body)
             if m and not body.endswith(":") and (body[:m.start()].strip() or not self.whole):   # "Visit <address> or call us": kept
-                body = body[:m.start()]
+                body, rest = body[:m.start()], " "   # one space before "and", not two
         out.append(body + rest)
         if self.ended or ends:
             self._sentence()

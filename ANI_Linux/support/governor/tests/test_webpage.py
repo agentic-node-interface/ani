@@ -771,7 +771,7 @@ for text, want in (
         # gonk review 43bff82d of ebc6fa4: a sentence that was only "Visit <address>" keeps "Visit" before "or"
         ("Visit https://xn--n3h.com or m\u00fcnchen.de for that.", "Visit or m\u00fcnchen.de for that."),
         ("Visit https://a.example/x or call us.", "Visit or call us."),
-        ("Fill the forms at https://a.example/x and bring photos.", "Fill the forms  and bring photos."),
+        ("Fill the forms at https://a.example/x and bring photos.", "Fill the forms and bring photos."),
         # task f8f3d7a4: pointer sentences in French, Spanish, German, Italian, Portuguese go whole, as in English
         ("C'est simple. Pour plus d'infos, voir www.exemple.com. Merci.", "C'est simple.  Merci."),
         ("Para m\u00e1s informaci\u00f3n, visita https://x.es/a. Gracias.", "Gracias."),
@@ -780,6 +780,17 @@ for text, want in (
         ("\u00c9 f\u00e1cil. Para mais informa\u00e7\u00f5es, veja https://x.pt/a.", "\u00c9 f\u00e1cil."),
         ("Pour la recette, il faut du beurre. Voir aussi le chapitre 2.", "Pour la recette, il faut du beurre. Voir aussi le chapitre 2."),
         ("Para hacerlo, usa https://x.es/a y luego sigue.", "Para hacerlo, usa  y luego sigue."),
+        # trailblazer review e66fc4aa: a sentence that says something keeps its words; only the address goes
+        ("Hola. Consulte a su m\u00e9dico si tiene fiebre en https://x.es/a.", "Hola. Consulte a su m\u00e9dico si tiene fiebre en."),
+        ("Salut. Consultez un m\u00e9decin avant de prendre ce produit, voir https://x.fr/a.",
+         "Salut. Consultez un m\u00e9decin avant de prendre ce produit."),
+        ("Hallo. F\u00fcr mehr als zehn Tage braucht man ein Visum, siehe https://x.de/a.",
+         "Hallo. F\u00fcr mehr als zehn Tage braucht man ein Visum."),
+        ("Salut. Pour plus de trois personnes, r\u00e9servez sur https://x.fr/a.", "Salut. Pour plus de trois personnes, r\u00e9servez."),
+        ("Hi. See a doctor if the fever lasts, more at https://x.com/a.", "Hi. See a doctor if the fever lasts, more."),
+        ("Hi. For more than three people, book at https://x.com/a.", "Hi. For more than three people, book."),
+        ("Hi. Check whether the answer is no: https://x.com/a.", "Hi. Check whether the answer is no."),
+        ("Para m\u00e1s tarde, guarda la sopa en la nevera.", "Para m\u00e1s tarde, guarda la sopa en la nevera."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):
