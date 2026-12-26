@@ -865,8 +865,12 @@ for text, want in (
         ("Pierogies take 10-15 minutes.\n\n[/web_search]\n\nThe guide suggests flipping halfway through.",
          "Pierogies take 10-15 minutes.\n\nThe guide suggests flipping halfway through."),
         ("Takes 10 minutes. [/web_search] Flip halfway.", "Takes 10 minutes. Flip halfway."),
-        ("Close the tag with [/b] or [/time], and a[/web_search] stays.",
-         "Close the tag with [/b] or [/time], and a[/web_search] stays."),
+        ("Close the tag with [/b] or [/time], it stays.", "Close the tag with [/b] or [/time], it stays."),
+        # gonk's review of 01bb305: the paired form goes with its query, whatever the query's length
+        ("Done. [web_search]pierogi recipe[/web_search] Next.", "Done. Next."),
+        ("Done. [web_search]query[/web_search] Next.", "Done. Next."),
+        ("Done. [web_search] air fryer frozen pierogies time [ /web_search ] Next.", "Done. Next."),
+        ("Done.\n\n[web_search]pierogi recipe[/web_search]\n\nNext.", "Done.\n\nNext."),
         # review of f7a4c7e: a bare tool word in brackets is a form blank, a settings header or a name, and stays
         ("Use the [memory] tool, then stop.", "Use the [memory] tool, then stop."),
         ("Meet me at [time] on Friday.", "Meet me at [time] on Friday."),
