@@ -171,7 +171,37 @@ _URL = re.compile(r"https?://[^\s<>\"'`\\^{}|\[\]]{1,300}\Z")
 # not addresses.
 _TLDS = ("com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|"
          "in|jp|cn|ir|br|mx|ch|se|no|pl|eu")
-_ANY_URL = re.compile(r"(?:https?://|www\.|(?<![\w@/.-])(?:[^\W_][\w-]*\.)+(?:%s)/)[^\s<>\"')\]]*" % _TLDS, re.I)
+# The top-level domain must be lowercase ("ASP.NET/MVC", "Socket.IO/Express" are names), and a bare domain inside
+# inline or fenced code ("git clone github.com/a/b") is left alone (AddressFilter.code; trailblazer review ba97e9cd).
+_ANY_URL = re.compile(r"(?:https?://|www\.)[^\s<>\"')\]]+"
+                      r"|(?<![\w@/.-])(?:[^\W_][\w-]*\.)+(?-i:%s)/[^\s<>\"')\]`]*" % _TLDS, re.I)
+_SCHEME = re.compile(r"https?://|www\.", re.I)
+
+
+def _code_spans(text, state):
+    """(spans of text inside `inline` or ```fenced``` code, the state after): state is "", "`" or "```", carried
+    across streamed pieces."""
+    spans, start, i = [], 0 if state else None, 0
+    while i < len(text):
+        if text.startswith("```", i):
+            if state == "```":
+                spans.append((start, i)); state, start = "", None
+            elif not state:
+                state, start = "```", i
+            i += 3
+            continue
+        c = text[i]
+        if c == "`" and state != "```":
+            if state == "`":
+                spans.append((start, i)); state, start = "", None
+            else:
+                state, start = "`", i
+        elif c == "\n" and state == "`":       # inline code does not run past the end of a line
+            spans.append((start, i)); state, start = "", None
+        i += 1
+    if state:
+        spans.append((start, len(text)))
+    return spans, state
 
 
 _MD_LINK = re.compile(r"\[([^\]\n]*)\]\(([^)\n]*)\)")
@@ -268,6 +298,7 @@ class AddressFilter:
         self.tail = None                       # after such an address: [text shown if it says more after all, words]
         self.opend, self.mark, self.mark_end = "", False, False
         self.ws = ""                           # whitespace at the end of the text let out, not shown yet (see _second)
+        self.code, self.ocode = "", False      # in code: in the text coming in (see _code_spans); in a ``` block going out
         self._sentence()
 
     def _sentence(self):                       # second stage: a new sentence starts (see _URLISH)
@@ -285,8 +316,12 @@ class AddressFilter:
         def address(m):                                # \x04: the sentence ended with the address
             if m.group(0).rstrip(".,;:!?") in self.own:
                 return m.group(0)
+            if not _SCHEME.match(m.group(0)) and any(a <= m.start() < b for a, b in spans):
+                return m.group(0)                      # "git clone github.com/a/b" in code: a command, not a link
             return "\x00\x04" if m.group(0)[-1] in ".!?" else "\x00"
-        chunk = _ANY_URL.sub(address, _MD_LINK.sub(link, chunk))
+        chunk = _MD_LINK.sub(link, chunk)
+        spans, self.code = _code_spans(chunk, self.code)
+        chunk = _ANY_URL.sub(address, chunk)
         chunk = re.sub(r"<\x00(\x04?)>", "\x00\\1", chunk)
         chunk = re.sub(r"(?<!\S)\x00(\x04?)(?!\S)", "\x01\\1", chunk)   # an address standing alone: seen by the loop below
         chunk = re.sub(r"(?<!\x01)\x04", "", chunk)
@@ -439,7 +474,12 @@ class AddressFilter:
         text = self.ws + "".join(out)          # blank lines left where removed lines were: at most one blank line
         cut = len(text) if final else re.search(r"\s*\Z", text).start()
         text, self.ws = text[:cut], text[cut:]
-        return re.sub(r"(?:[ \t]*\n){3,}", "\n\n", text)
+        parts = text.split("```")              # inside a ``` block the blank lines stay as written
+        for i in range(len(parts)):
+            if not (self.ocode ^ (i % 2 == 1)):
+                parts[i] = re.sub(r"(?:[ \t]*\n){3,}", "\n\n", parts[i])
+        self.ocode ^= (len(parts) - 1) % 2 == 1
+        return "```".join(parts)
 
     def _otok(self, t, out):
         if self.mark:

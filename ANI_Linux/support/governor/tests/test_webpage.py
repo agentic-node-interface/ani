@@ -755,6 +755,14 @@ for text, want in (
         ("Try duolingo.com for lessons.", "Try duolingo.com for lessons."),
         ("Use and/or at 50 km/h.", "Use and/or at 50 km/h."),
         ("Edit ~/models/x.com/a and Node.js/ and setup.py/ then go.", "Edit ~/models/x.com/a and Node.js/ and setup.py/ then go."),
+        # trailblazer review ba97e9cd: names with an uppercase "domain", and commands in code, stay whole
+        ("Use the .NET/C# stack or ASP.NET/MVC.", "Use the .NET/C# stack or ASP.NET/MVC."),
+        ("Use Socket.IO/Express here.", "Use Socket.IO/Express here."),
+        ("Run `git clone github.com/a/b` now.", "Run `git clone github.com/a/b` now."),
+        ("Run `docker pull ghcr.io/org/img:1` now.", "Run `docker pull ghcr.io/org/img:1` now."),
+        ("Steps:\n\n```\ngit clone github.com/a/b\ndocker pull ghcr.io/org/img:1\n\n\n\necho hi\n```\n\n\n\nDone.",
+         "Steps:\n\n```\ngit clone github.com/a/b\ndocker pull ghcr.io/org/img:1\n\n\n\necho hi\n```\n\nDone."),
+        ("Code `x` is done. Get it at github.com/a/b now.", "Code `x` is done. Get it at  now."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):
