@@ -941,6 +941,10 @@ for text, want in (
          "I can't link you to it."),
         (A1 + " What I can do depends on what you allow me to do. Right now I can't see your files.",
          "Right now I can't see your files."),
+        ("I am Gemma 3n E2B from Google, running locally.\n\nI can't link to a government page.",
+         "I can't link to a government page."),
+        ("I am Gemma 3n E2B from Google, running locally.", "I am Gemma 3n E2B from Google, running locally."),
+        ("I am Gemma 3n E2B", "I am Gemma 3n E2B"),
         (A1, A1),                                                  # only the introduction: it is the answer
         (governor.INTRO, governor.INTRO),
         (A1 + " ", A1),
