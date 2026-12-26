@@ -945,6 +945,13 @@ for text, want in (
          "I can't link to a government page."),
         ("I am Gemma 3n E2B from Google, running locally.", "I am Gemma 3n E2B from Google, running locally."),
         ("I am Gemma 3n E2B", "I am Gemma 3n E2B"),
+        # gonk's review of 7983e2a: a sentence about what it can do, opening the answer, is the answer
+        ("Right now I can chat with you here. I cannot browse the web.",
+         "Right now I can chat with you here. I cannot browse the web."),
+        ("What I can do depends on what you allow me to do. Right now that is chatting.",
+         "What I can do depends on what you allow me to do. Right now that is chatting."),
+        ("I have not yet learned your name, but I will remember it if you tell me. What is it?",
+         "I have not yet learned your name, but I will remember it if you tell me. What is it?"),
         (A1, A1),                                                  # only the introduction: it is the answer
         (governor.INTRO, governor.INTRO),
         (A1 + " ", A1),
@@ -959,7 +966,9 @@ for text, want in (
               answer == want and screen.strip() == want, (answer, screen))
 real_post = governor.post
 governor.post = lambda body: FakeStream([A1 + " I can tell you more."])
-for asked in ("Who are you and what can you do?", "What is your name?", "Tell me about ANI."):
+for asked in ("Who are you and what can you do?", "What is your name?", "Tell me about ANI.", "what can you do?",
+              "are you a bot?", "who made you?", "tell me about you", "what are your capabilities?",
+              "who am I talking to?", "what is this thing?"):
     with contextlib.redirect_stdout(io.StringIO()):
         answer = REAL_ASK([{"role": "user", "content": asked}])
     check("asked about itself, the introduction stays: %r" % asked, answer == A1 + " I can tell you more.", answer)

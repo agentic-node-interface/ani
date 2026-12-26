@@ -122,16 +122,23 @@ def post(body):
 # the system message tells it about itself whenever the question touches something it cannot do. Such an opening
 # goes when more follows it and the person did not ask about ANI itself; an answer that is only the introduction
 # stays whole. The start is held just as long as it can still be one of these sentences (task 0bc642b2).
-_SELF_INTRO = tuple(a + b for a in (
+# Only a sentence that says who it is opens such an introduction. The sentences about what it can do and about the
+# person's name go only after one of those: on their own at the start they are the answer to "what can you do?"
+# (gonk's review of 7983e2a).
+_SELF_ID = tuple(a + b for a in (
     "I am ANI, a chatbot running on your computer", "I am ANI, a chatbot running on this computer",
-    "I am Gemma 3n E2B from Google", "I am Gemma 3n E2B, from Google", "I am ANI, built on the Gemma model from Google",
+    "I am Gemma 3n E2B from Google", "I am Gemma 3n E2B, from Google", "I am ANI, built on the Gemma model from Google")
+    for b in (".", "!"))
+_SELF_MORE = tuple(a + b for a in (
     "What I can do depends on what you allow me to do", "Right now I can chat with you here",
     "I have not yet learned your name, but I will remember it if you tell me") for b in (".", "!"))
 # "I am Gemma 3n E2B from Google, running locally." (live 510effb): the model line in any wording, to its full stop
 _SELF_GEMMA = re.compile(r"I am Gemma 3n E2B\b[^.!?\n]{0,60}[.!](?=\s|\Z)")
 _SELF_GEMMA_OPEN = re.compile(r"I am Gemma 3n E2B(?:\b[^.!?\n]{0,60}[.!]?)?")
 _SELF_ASKED = re.compile(r"\b(?:who|what) (?:are|r) (?:you|u)\b|\byour (?:own )?name\b|\byourself\b|\bintroduce\b|\bANI\b|"
-                         r"\b(?:model|llm|gemma|google)\b|\bbuilt on\b|\bmy name\b|\bremember\b", re.I)
+                         r"\b(?:model|llm|gemma|google)\b|\bbuilt on\b|\bmy name\b|\bremember\b|"
+                         r"\bwhat can you do\b|\b(?:are|about|made|built|created|is) you\b|\bcapabilit|\btalking to\b|"
+                         r"\bwhat is this\b", re.I)
 
 
 class IntroFilter:
@@ -142,16 +149,17 @@ class IntroFilter:
 
     def _split(self):
         """(the introduction sentences at the start, the rest, whether the rest can still become one of them)."""
-        pos = len(self.buf) - len(self.buf.lstrip())
+        pos = start = len(self.buf) - len(self.buf.lstrip())
         while True:
-            hit = next((x for x in _SELF_INTRO if self.buf.startswith(x, pos)), None)
+            known = _SELF_ID + _SELF_MORE if pos > start else _SELF_ID
+            hit = next((x for x in known if self.buf.startswith(x, pos)), None)
             hit = len(hit) if hit else getattr(_SELF_GEMMA.match(self.buf, pos), "end", lambda: 0)() - pos
             if hit <= 0:
                 break
             pos += hit
             pos += len(self.buf[pos:]) - len(self.buf[pos:].lstrip())
         rest = self.buf[pos:]
-        return self.buf[:pos], rest, not rest or any(x.startswith(rest) for x in _SELF_INTRO) or bool(
+        return self.buf[:pos], rest, not rest or any(x.startswith(rest) for x in known) or bool(
             _SELF_GEMMA_OPEN.fullmatch(rest))
 
     def feed(self, text):
