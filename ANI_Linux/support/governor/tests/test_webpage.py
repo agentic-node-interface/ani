@@ -854,7 +854,15 @@ for text, want in (
         ("- https://a.example/x,\n- https://b.example/y;\n- Bread", "- Bread"),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
-         "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):
+         "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE),
+        # live link test 12-26 src-airfryer (cb018d7): a tool's name in brackets goes like a made-up address
+        ("Pierogies take 5-8 minutes. Here's a guide: [web_search]", "Pierogies take 5-8 minutes."),
+        ("Pierogies take 5-8 minutes. [web_search]", "Pierogies take 5-8 minutes."),
+        ("Pierogies take 5-8 minutes. See [ Web_Fetch ] for more.", "Pierogies take 5-8 minutes."),
+        ("Here's a guide: [web_search]", governor.NO_PAGE),
+        ("Use the [memory] tool, then stop.", "Use the tool, then stop."),
+        ("Run `[web_search]` in code, it stays.", "Run `[web_search]` in code, it stays."),
+        ("A list [a] and [web search engine] stays.", "A list [a] and [web search engine] stays.")):
     for size in (1, 3, 500):
         answer, screen = streamed(text, size)
         check("a sentence that says something keeps its words, %d-character pieces: %r" % (size, text[:45]),

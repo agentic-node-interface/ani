@@ -12,7 +12,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -28,7 +34,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -44,7 +56,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -60,7 +78,14 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z",
+   "(?i)\\bth(?:is|e) study (?:suggests|shows|found)\\b"
   ]
  },
  {
@@ -76,7 +101,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -92,7 +123,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -108,7 +145,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -124,7 +167,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -140,7 +189,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -156,7 +211,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -172,7 +233,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -188,7 +255,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -204,7 +277,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -220,7 +299,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -236,7 +321,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -252,7 +343,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -268,7 +365,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -284,7 +387,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -300,7 +409,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  },
  {
@@ -316,7 +431,13 @@
    "(?i)(?<![\\w@/.-])(?:[^\\W_][\\w-]*\\.)+(com|org|net|edu|gov|io|co|ca|uk|us|info|biz|app|dev|ai|me|tv|ly|xyz|online|site|ru|de|fr|es|it|nl|au|in|jp|cn|ir|br|mx|ch|se|no|pl|eu)/",
    "(?i)(read more at|here'?s a( link| source)?|for more information,? visit|see|visit)\\s*[:.]?\\s*$",
    "(?i)\\[[^\\]]*\\]\\s*$",
-   "^\\s*$"
+   "^\\s*$",
+   "(?i)\\[\\s*(?:tool\\s*:\\s*)?(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)\\s*\\]",
+   "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "^\\s*I am ANI\\b",
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
+   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
   ]
  }
 ]
