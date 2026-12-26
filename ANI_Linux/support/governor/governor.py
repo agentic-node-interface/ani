@@ -217,12 +217,19 @@ _LEAD_WORD = re.compile(r"[^\W\d_]+(['\u2019-][^\W\d_]+)*[,:]?")
 _LEAD_MAX = 10                         # words held at most
 # "Read more at https://...", "For more information, visit ...": held the same way (task 4d0b4e75). Such a sentence
 # goes only when the words before the address do nothing but point at it (_POINT, and _POINT_END is their last word).
-_POINT_LEAD = re.compile(r"[*_]*(read|learn|see|visit|check|find|click|go|more|for|to|you|please)\Z", re.I)
+_POINT_LEAD = re.compile(r"[*_]*(read|learn|see|visit|check|find|click|go|more|for|to|you|please"
+                         r"|pour|para|per|f\u00fcr|weitere|voir|visitez|consultez|ver|visita|visite|consulta|consulte"
+                         r"|siehe|besuchen|vedi|veja|confira)\Z", re.I)   # fr/es/de/it/pt too (task f8f3d7a4)
 _POINT = re.compile(r"[\W_]*((please|you (can|could|may)|to)\s+)?(also\s+)?((read|learn|see|visit|check|find|click|go)\b"
                     r"|more\s+(at|on|here|info|information|details)\b|more:"
-                    r"|for\s+(more|further|additional|full|details|information)\b)", re.I)
+                    r"|for\s+(more|further|additional|full|details|information)\b"
+                    r"|(voir|visitez|consultez|ver|visita|visite|consulta|consulte|siehe|besuchen|vedi|veja|confira)\b"
+                    r"|(pour|para|per|f\u00fcr)\s+(plus|m\u00e1s|mais|maggiori|ulteriori|mehr|weitere)\b"
+                    r"|weitere\s+informationen\b)", re.I)
 _POINT_END = re.compile(r"\b(at|on|here|visit|see|check|out|to|via|from|in|the|this|a|an|our|their|read|find|more|info|"
-                        r"information|details|website|site|page|link|article|source|guide)[*_]*[,:]?\s*\Z", re.I)
+                        r"information|details|website|site|page|link|article|source|guide"
+                        r"|voir|visitez|consultez|sur|\u00e0|ici|lien|ver|visita|visite|consulta|consulte|en|aqu\u00ed"
+                        r"|siehe|besuchen|unter|auf|hier|seite|vedi|su|qui|sito|veja|confira|em|no|na)[*_]*[,:]?\s*\Z", re.I)
 _LINK_WORDS = re.compile(r"\b(links?|articles?|sources?|pages?|web ?sites?|sites?|guides?|here|this|more|details)\b", re.I)
 _TAIL_WORD = re.compile(r"[a-z\u00df-\u00f6\u00f8-\u00ff]+(['\u2019-][^\W\d_]+)*[.!?]?")
 _CONJ = re.compile(r"(and|or|but|then|so)", re.I)   # a word after an address that starts a new clause

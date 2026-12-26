@@ -772,6 +772,14 @@ for text, want in (
         ("Visit https://xn--n3h.com or m\u00fcnchen.de for that.", "Visit or m\u00fcnchen.de for that."),
         ("Visit https://a.example/x or call us.", "Visit or call us."),
         ("Fill the forms at https://a.example/x and bring photos.", "Fill the forms  and bring photos."),
+        # task f8f3d7a4: pointer sentences in French, Spanish, German, Italian, Portuguese go whole, as in English
+        ("C'est simple. Pour plus d'infos, voir www.exemple.com. Merci.", "C'est simple.  Merci."),
+        ("Para m\u00e1s informaci\u00f3n, visita https://x.es/a. Gracias.", "Gracias."),
+        ("Es ist einfach. Weitere Informationen finden Sie unter https://x.de/a.", "Es ist einfach."),
+        ("Per maggiori informazioni, vedi https://x.it/a. Ciao.", "Ciao."),
+        ("\u00c9 f\u00e1cil. Para mais informa\u00e7\u00f5es, veja https://x.pt/a.", "\u00c9 f\u00e1cil."),
+        ("Pour la recette, il faut du beurre. Voir aussi le chapitre 2.", "Pour la recette, il faut du beurre. Voir aussi le chapitre 2."),
+        ("Para hacerlo, usa https://x.es/a y luego sigue.", "Para hacerlo, usa  y luego sigue."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):
