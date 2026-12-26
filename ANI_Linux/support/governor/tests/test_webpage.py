@@ -809,6 +809,13 @@ for text, want in (
         ("Hola. Visite https://x.es/a o https://x.es/b.", "Hola."),
         ("Vive en Madrid y trabaja en casa. Il y en a trois.", "Vive en Madrid y trabaja en casa. Il y en a trois."),
         ("Para m\u00e1s tarde, guarda la sopa en la nevera.", "Para m\u00e1s tarde, guarda la sopa en la nevera."),
+        # task 27932fc4 (combined with 3cbda30b): no dangling Italian "su"; "Weitere Infos auf <address>." goes whole
+        ("Ciao. Leggi l'articolo su https://x.it/a.", "Ciao. Leggi l'articolo."),
+        ("Ol\u00e1. O hor\u00e1rio est\u00e1 em https://x.pt/a.", "Ol\u00e1. O hor\u00e1rio est\u00e1."),
+        ("Hallo. Besuchen Sie https://x.de/a f\u00fcr weitere Informationen. Danke.", "Hallo.  Danke."),
+        ("Hallo. Weitere Infos auf https://x.de/a.", "Hallo."),
+        ("Hallo. Besuchen Sie https://x.de/a mit Ihrer Familie.", "Hallo. Besuchen Sie  mit Ihrer Familie."),
+        ("Vamos en tren en verano.", "Vamos en tren en verano."),
         # live link test src-only: the address came in a "Here is a URL..." sentence of its own, which goes whole
         ("I am ANI. I can provide a URL for learning Spanish.\n\nHere is a URL for learning Spanish: "
          "[https://www.spanishacademy.com/learn](https://www.spanishacademy.com/learn)\n\n", "I am ANI. " + governor.NO_PAGE)):

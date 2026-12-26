@@ -225,7 +225,7 @@ _POINT = re.compile(r"[\W_]*((please|you (can|could|may)|to)\s+)?(also\s+)?((rea
                     r"|for\s+(more|further|additional|full|details|information)\b"
                     r"|(voir|visitez|consultez|ver|visita|visite|consulta|consulte|siehe|besuchen|vedi|veja|confira)\b"
                     r"|(pour|para|per|f\u00fcr)\s+(plus|m\u00e1s|mais|maggiori|ulteriori|mehr|weitere)\b"
-                    r"|weitere\s+informationen\b)", re.I)
+                    r"|weitere\s+(informationen|infos)\b)", re.I)
 _POINT_END = re.compile(r"\b(at|on|here|visit|see|check|out|to|via|from|in|the|this|a|an|our|their|read|find|more|info|"
                         r"information|details|website|site|page|link|article|source|guide)[*_]*[,:]?\s*\Z", re.I)
 # A pointer sentence goes whole only when EVERY word before the address is a pointing word of one language
@@ -324,8 +324,8 @@ def _promise_only(text):
         if w not in _FILLER:
             return bool(_PROMISED.match(w))
     return True                        # "Here are some:" -- nothing but the promise
-_DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to|en|em|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?\Z|:\Z", re.I)
-_HOLD_TAIL = re.compile(r"((\s*\S*:)?,?\s+(at|on|via|from|visit|see|to|en|em|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?"
+_DANGLE_END = re.compile(r"(^|\s+)(at|on|via|from|visit|see|to|en|em|su|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?\Z|:\Z", re.I)
+_HOLD_TAIL = re.compile(r"((\s*\S*:)?,?\s+(at|on|via|from|visit|see|to|en|em|su|sur|\u00e0|voir|siehe|unter|auf|vedi|veja)[*_]*:?"
                         r"|\s*\S*:|,)?\s*\Z", re.I)   # a last comma waits too: "produit, voir <address>." -> "produit."   # "great: see"
 _OHOLD = 20                            # words of a sentence held at most while waiting for a link word
 
