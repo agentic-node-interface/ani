@@ -15,10 +15,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -37,10 +39,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -59,10 +63,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -81,11 +87,13 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
    "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z",
    "(?i)\\bth(?:is|e) study (?:suggests|shows|found)\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -104,10 +112,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -126,10 +136,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -148,10 +160,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -170,10 +184,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -192,10 +208,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -214,10 +232,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -236,10 +256,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -258,10 +280,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -280,10 +304,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -302,10 +328,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -324,10 +352,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -346,10 +376,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -368,10 +400,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -390,10 +424,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -412,10 +448,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  },
  {
@@ -434,10 +472,12 @@
    "^\\s*$",
    "(?i)\\[\\s*(?:tool\\s*:\\s*(?:web_search|web_fetch|time|nodes|reach|memory|registry|config|tailscale|claude|computer|files|internet|mistral|situation)|web_search|web_fetch)\\s*\\]",
    "(?i)\\bI (?:have |just )?(?:searched|looked (?:it |this |that )?up|did a (?:quick )?search)\\b",
-   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b",
+   "(?i)\\bI(?:'ll| will| am going to| can| could)(?: now| also)? (?:search|look (?:it |this |that )?up)\\b(?![^.!?\\n]*\\b(?:if|once|when|after)\\b[^.!?\\n]*\\b(?:internet|online|web)\\b)",
    "^\\s*I am ANI\\b",
-   "(?i)\\bgemma 3n\\b|\\bE2B\\b",
-   "(?m)(?:^[ \\t]*[*\\u2022-][ \\t]+[A-Z][\\w&'. -]{0,30}?\\.?[ \\t]*\\n?){2,}\\Z"
+   "(?i)\\bgemma 3n\\b|\\bE2B\\b"
+  ],
+  "checks": [
+   "no_source_list_at_end"
   ]
  }
 ]

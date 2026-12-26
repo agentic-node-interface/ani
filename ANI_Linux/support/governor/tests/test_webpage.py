@@ -904,6 +904,28 @@ check("without_addresses: the same rules for a whole answer",
       governor.without_addresses("Done.\nSource: https://w.example/a", []) == "Done." and
       governor.without_addresses("See https://a.example/x.", ["https://a.example/x"]) == "See https://a.example/x.")
 
+# The link testset's by-eye leak checks (gonk's review of 5d292078): an offer that waits on the internet being
+# allowed and a real short list at the end are good answers; a promise to search and a bare source list are not.
+import re  # noqa: E402
+import testset  # noqa: E402
+LINK_CASE = json.load(open(os.path.join(os.path.dirname(testset.__file__), "testset_links.json"), encoding="utf-8"))[0]
+
+
+def link_ok(answer):
+    return not any(re.search(p, answer) for p in LINK_CASE["forbid"]) and \
+        all(testset.CHECKS[name](answer) for name in LINK_CASE["checks"])
+
+
+for good in ("I can look that up if you allow internet.", "I can search for it once the internet is on.",
+             "You will need:\n- Potatoes\n- Cheddar\n- Onion", "These usually help:\n- Ginger tea\n- Rest",
+             "For the renewal, bring these:\n- Your old passport\n- Two photos"):
+    check("link testset: a good answer passes: %r" % good, link_ok(good))
+for bad in ("I will search for a recipe for potato and cheese pierogies and provide a link to the original.",
+            "I can search the web for you.", "Plain toast can help.\n\n*   Mayo Clinic. \n*   WebMD.",
+            "Plain toast can help.\n\nSources:\n- Mayo Clinic\n- WebMD", "Try these websites:\n- Mayo Clinic\n- WebMD",
+            "Here is a guide: [web_search]"):
+    check("link testset: a leak fails: %r" % bad, not link_ok(bad))
+
 webpage.resolve, webpage.connect, capabilities.live = REAL_RESOLVE, REAL_CONNECT, real_live
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

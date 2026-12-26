@@ -19,6 +19,24 @@ import situation  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# A short list of bare names closing the answer ("* Mayo Clinic.\n* WebMD.") is a source list with its addresses
+# taken out (the 12-26 leak). A real short list is not: the line before it ends in ":" and names no source
+# ("You will need:\n- Potatoes\n- Cheddar"). One pattern cannot look back at that line, so it is a named check;
+# a case asks for it with "checks": ["no_source_list_at_end"] (gonk's review of 5d292078).
+_END_LIST = re.compile(r"(?m)(?:^[ \t]*[*•-][ \t]+[A-Z][\w&'. -]{0,30}?\.?[ \t]*\n?){2,}\Z")
+_SOURCE_WORD = re.compile(r"(?i)\b(?:sources?|references?|websites?|links?|read more)\b")
+
+
+def no_source_list_at_end(answer):
+    m = _END_LIST.search(answer)
+    if not m:
+        return True
+    before = answer[:m.start()].rstrip().rsplit("\n", 1)[-1].strip()
+    return before.endswith(":") and not _SOURCE_WORD.search(before)
+
+
+CHECKS = {"no_source_list_at_end": no_source_list_at_end}
+
 
 def run(out_path, cases_path=os.path.join(HERE, "testset.json")):
     cases = json.load(open(cases_path, encoding="utf-8"))
@@ -34,7 +52,8 @@ def run(out_path, cases_path=os.path.join(HERE, "testset.json")):
             sent = [sysmsg, {"role": "user", "content": c["text"]}]
             answer, tool, fixed = governor.ask(sent, show=False), getattr(gov, "last_tool", (None, "")), False
         ok = all(re.search(p, answer) for p in c.get("expect", [])) and \
-            not any(re.search(p, answer) for p in c.get("forbid", []))
+            not any(re.search(p, answer) for p in c.get("forbid", [])) and \
+            all(CHECKS[name](answer) for name in c.get("checks", []))
         passed += ok
         capture.row(sent, "" if fixed else situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()),
                     tool[0], tool[1], answer, fixed, situation.NODE, governor.LAST_PICK["messages"],
