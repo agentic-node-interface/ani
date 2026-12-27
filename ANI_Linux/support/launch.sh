@@ -53,6 +53,12 @@ if ask_adult_on "${HOME:-}/.config/ani/ask-adult" && [ ! -f "$AF" ] && [ "${ANI_
     *) echo "ANI is for adults only (18 or older)."; exit 3 ;;
   esac
 fi
+# A line to show ANI is on its way (task be09ca24): the upgrade check, the pod and the model load take a while and
+# print nothing. Only in a terminal, and once (the launcher runs itself again after an upgrade).
+if [ -t 1 ] && [ -z "${ANI_STARTING_SHOWN:-}" ]; then
+  echo "Starting ANI... this can take a minute."
+  ANI_STARTING_SHOWN=1; export ANI_STARTING_SHOWN
+fi
 # The Mac's Podman VM starts only after the 18+ answer: a "no" (or no keyboard) starts nothing.
 [ "$(uname -s)" = "Darwin" ] && podman machine start >/dev/null 2>&1
 case "$0" in /*) ANI_LAUNCHER=$0 ;; *) ANI_LAUNCHER=$(cd "$(dirname "$0")" && pwd)/$(basename "$0") ;; esac

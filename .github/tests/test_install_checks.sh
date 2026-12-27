@@ -640,6 +640,15 @@ ad_launch() {  # an install from before the question: the launcher asks once, be
       yes) grep -q "Are you 18 or older?" "$S/tty" && grep -qx how=asked "$H5/.config/ani/adult-confirmed" && has "pod create" || return 1 ;;
     esac; done; }
 check "18+: an install from before the question is asked once by the launcher; no or no keyboard opens nothing" ad_launch
+starting_line() {  # task be09ca24: said once, in a terminal only, after the 18+ answer and before the slow steps
+  n=$(grep -n 'echo "Starting ANI\.\.\. this can take a minute\."' "$HERE/launch.sh" | cut -d: -f1)
+  a=$(grep -n 'Are you 18 or older?' "$HERE/launch.sh" | tail -1 | cut -d: -f1)
+  u=$(grep -n 'upgrade.sh" check' "$HERE/launch.sh" | head -1 | cut -d: -f1)
+  m=$(grep -n 'podman machine start' "$HERE/launch.sh" | head -1 | cut -d: -f1)
+  [ -n "$n" ] && [ "$n" -gt "$a" ] && [ "$n" -lt "$u" ] && [ "$n" -lt "$m" ] &&
+  grep -q '\[ -t 1 \] && \[ -z "${ANI_STARTING_SHOWN:-}" \]' "$HERE/launch.sh" &&
+  ! grep -q "Starting ANI" "$S/out"; }   # $S/out: the launcher runs just above, with its output in a file
+check "Launcher says \"Starting ANI...\" once in a terminal, before the upgrade check and the pod; never into a file" starting_line
 # The flag (Phil 2026-12-26 23:58, task ee91bb9e): off by default; ANI_ASK_ADULT or the file ~/.config/ani/ask-adult turns it on.
 ad_off() { ASK=""; adult_install no; rc=$?; ASK=1  # "no" would be typed, but nothing asks
   [ "$rc" = 0 ] && grep -q "Ready. ANI is installed." "$S/out" && ! grep -q "18 or older" "$S/tty" "$S/out" && [ ! -e "$AF3" ]; }
