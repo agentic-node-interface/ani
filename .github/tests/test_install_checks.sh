@@ -292,7 +292,7 @@ upgrade() {  # upgrade <answer|-> [tty] : runs the installed launcher; key and m
   rm -f "$S/calls" "$S/rcs"; : > "$S/key"; : > "$S/mem"
   if [ "$1" = - ]; then in=/dev/null; else printf '%s\n' "$1" > "$S/in"; in="$S/in"; fi
   # ANI_EVENT_CHECK=0: no background watcher, which outlived the run and printed into the next case's output on CI.
-  S="$S" PUB="$PUB" PATH="$T/lbin:$PATH" ANI_TEST_TTY=${2-1} ANI_EVENT_CHECK=0 \
+  S="$S" PUB="$PUB" PATH="$T/lbin:$PATH" ANI_TEST_TTY=${2-1} ANI_EVENT_CHECK=0 ANI_ASK_UPGRADE="${ASKUP-terminal}" \
     sh "$INST/ani-chat" < "$in" > "$S/out" 2>&1
 }
 ver() { sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' "$INST/gov/manifest.json"; }
@@ -320,6 +320,9 @@ up_same() { publish "$CURV"; installed; upgrade yes && [ ! -s "$S/out" ] && ! ha
 check "Same version published: nothing is offered" up_same
 up_notty() { publish 9.9.9; installed; upgrade yes "" && ! grep -q "newer version" "$S/out" && ! has "build" && [ "$(ver)" = "$CURV" ]; }
 check "Nobody at the keyboard: nothing is offered, the chat starts" up_notty
+up_chat() { publish 9.9.9; installed; ASKUP=chat upgrade yes && [ ! -s "$S/out" ] && has "curl" && ! has "build" && ! has "tag " &&
+  [ "$(ver)" = "$CURV" ] && [ "$(count "$GOV")" = 1 ] && memory_kept; }
+check "At the start nothing is asked in the terminal: the current version starts, the chat makes the offer" up_chat
 up_bad() { publish 9.9.9; echo "# changed" >> "$PUB/governor/gate.py"; installed; upgrade yes &&
   grep -q "did not work, nothing was changed" "$S/out" && ! has "build" && [ "$(ver)" = "$CURV" ] &&
   cmp -s "$INST/gov/gate.py" "$HERE/governor/gate.py" && [ "$(count "$GOV")" = 1 ] && memory_kept; }

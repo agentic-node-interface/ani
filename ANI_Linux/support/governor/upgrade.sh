@@ -1,10 +1,10 @@
 #!/bin/sh
 # ANI in-place upgrade. Runs OUTSIDE the pod, from the launcher (launch.sh), before the pod starts:
 #
-#   sh upgrade.sh check LAUNCHER   looks for a newer ANI; offers it with one yes; on yes upgrades in place
+#   sh upgrade.sh check LAUNCHER   at the start: looks for a newer ANI; upgrades in place when automatic upgrades are on
 #   sh upgrade.sh look LAUNCHER    looks only: prints "<version> signed|built", "newest", or nothing (could not tell)
 #   sh upgrade.sh apply LAUNCHER   upgrades with no question: the person said yes in the chat, or automatic is on
-#   sh upgrade.sh watch LAUNCHER   while ANI is open: looks every 6 hours, tells the governor (ANI_RESTART_IN/OUT)
+#   sh upgrade.sh watch LAUNCHER   while ANI is open: looks at once, then every 6 hours, tells the governor (ANI_RESTART_IN/OUT)
 #   sh upgrade.sh standing FOLDER  sets automatic upgrades on or off when the person said so in the chat (see below)
 #   sh upgrade.sh quiet            waits (2 minutes at most) until no question from a phone is being answered
 #   sh upgrade.sh trial LAUNCHER   starts the version just installed; if it cannot start, puts the one before it back
@@ -39,6 +39,12 @@
 # that word and runs this install's own `permissions.sh allow|revoke upgrades`. Anything else in the file changes
 # nothing. What the box gains by it: signed versions, checked here as always, install without a question. It cannot
 # name an address, a version or a file, and no other permission is ever set this way.
+#
+# Asked in the chat, from the start (Phil 2026-12-27 bootstrapping order: memory, internet permission, functions,
+# self-update; task cc1a268c). `check` no longer asks its own yes/Enter question in the terminal before the chat
+# opens: it upgrades only when automatic upgrades are on, and otherwise starts the version in place. `watch` then
+# looks at once (not six hours in), and the governor asks in the chat: update now, always, or not now. Only where no
+# chat can ask (ANI_ASK_UPGRADE=terminal; the install checks use it) is the terminal question still put.
 #
 # Going back: before the switch the files, the launcher and the image in use are kept in GOVDIR.previous (image tag
 # localhost/ani-governor:previous), with a file "unproven" that run_pod.sh removes once the new version can chat.
@@ -150,7 +156,7 @@ automatic() { [ "$(sh "$GOVDIR/permissions.sh" upgrades 2>/dev/null)" = on ]; }
 
 if [ "$MODE" = watch ]; then
   IN=${ANI_RESTART_IN:?}; OUT=${ANI_RESTART_OUT:?}      # on this computer; the governor can only read IN
-  EVERY=${ANI_LOOK_EVERY:-21600}; next=$(( $(date +%s) + EVERY )); last=0; word=unknown; ov=""; os=no
+  EVERY=${ANI_LOOK_EVERY:-21600}; next=$(( $(date +%s) + ${ANI_LOOK_FIRST:-0} )); last=0; word=unknown; ov=""; os=no
   # The offer the governor reads: the version, whether it is a signed one, and whether it installs without a question.
   offer() { auto=off; [ "$os" = yes ] && automatic && auto=on
     printf 'version=%s\nauto=%s\nsigned=%s\n' "$ov" "$auto" "$os" > "$IN/offer.new" && mv "$IN/offer.new" "$IN/offer"; }
@@ -242,6 +248,8 @@ if [ "$MODE" = look ]; then if [ -n "$GREF" ]; then echo "$NEW signed"; else ech
 if [ "$MODE" = check ] && [ -n "$GREF" ] && automatic; then
   printf '\nA newer version of ANI is ready (%s, you have %s), and automatic upgrades are on. Your memory is kept.\n' "$NEW" "$CUR"
 elif [ "$MODE" = check ]; then
+  # The chat asks (selfrestart.py, told by `watch` right after the start). Here only where no chat can.
+  [ "${ANI_ASK_UPGRADE:-chat}" = terminal ] || exit 0
   # Only ask when someone is there to answer (ANI_TEST_TTY lets the tests answer on standard input).
   [ -t 0 ] || [ -n "${ANI_TEST_TTY:-}" ] || exit 0
   printf '\nA newer version of ANI is ready (%s, you have %s). Your memory is kept.\n' "$NEW" "$CUR"

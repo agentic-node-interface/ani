@@ -341,6 +341,28 @@ def test_watch_tells_the_governor_signed_and_takes_always_while_the_chat_is_open
         w.wait()
 
 
+def test_watch_looks_as_soon_as_ani_starts():
+    # Task cc1a268c: nobody asked and no six hours passed, yet the offer is there for the governor.
+    d, env = box()
+    conf(d, "off")
+    gov = d + "/gov"
+    os.makedirs(gov)
+    put(gov, "upgrade.sh", LOOK)
+    put(gov, "look", "9.9.9 signed\n")
+    shutil.copy(GOV + "/permissions.sh", gov + "/permissions.sh")
+    os.makedirs(d + "/in")
+    os.makedirs(d + "/out")
+    env.update(GOVDIR=gov, ANI_RESTART_IN=d + "/in", ANI_RESTART_OUT=d + "/out", ANI_WATCH_STEP="0.2")
+    w = subprocess.Popen(["sh", GOV + "/upgrade.sh", "watch", d + "/ani-chat"], env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert wait_for(lambda: read(d + "/in/offer") == "version=9.9.9\nauto=off\nsigned=yes\n"), read(d + "/in/offer")
+        assert not os.path.exists(d + "/out/check")
+    finally:
+        w.kill()
+        w.wait()
+
+
 def run_pod(ask, auto, upgrades="off", change=""):
     d, env = box()
     conf(d, upgrades)

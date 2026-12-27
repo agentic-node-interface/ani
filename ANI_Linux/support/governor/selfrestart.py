@@ -12,6 +12,8 @@ an upgrade to the newest version ANI's own release job signed.
                                 or "restart", read by run_pod.sh after exit code 44
 
 The answer is read from what the person typed right after ANI's own question, never from the model or a website.
+The computer's side looks as soon as ANI starts, so a newer version is offered in the chat at the start (after a few
+quiet seconds, before the person has typed), not hours in (task cc1a268c).
 With automatic upgrades on, that setting is the permission: ANI says so and restarts after ten quiet minutes. Unsaved
 chat always stops a restart.
 
@@ -34,6 +36,7 @@ import gate
 
 RESTART_NOW = 44            # not 43: an ANI from before 12-13 wiped its memory on that code
 ASK_AFTER = float(os.environ.get("ANI_RESTART_ASK_AFTER", "60"))        # seconds without typing before ANI asks
+ASK_FIRST = float(os.environ.get("ANI_RESTART_ASK_FIRST", "8"))         # ... at the start, before anything is typed
 AUTO_AFTER = float(os.environ.get("ANI_RESTART_AUTO_AFTER", "600"))     # ... before an automatic restart
 POLL = 5.0
 
@@ -195,6 +198,7 @@ class Restarter:
         self.pending = ""           # "upgrade" / "restart": ANI asked, the very next line is read as the answer
         self.signed = False         # the version asked about is a signed one: "always" may be answered
         self.asked = set()          # versions already offered in this chat: each is offered once
+        self.spoken = False         # the person has typed a line in this chat: after that ANI waits for a pause
 
     def ask(self, version="", signed=False):
         self.pending, self.signed = ("upgrade" if version else "restart"), bool(version and signed)
@@ -294,7 +298,7 @@ class Restarter:
         if not found:
             return ""
         version, auto, signed = found
-        if seconds < (AUTO_AFTER if auto else ASK_AFTER) or (not auto and version in self.asked) or half_typed():
+        if seconds < (AUTO_AFTER if auto else ASK_AFTER if self.spoken else ASK_FIRST) or (not auto and version in self.asked) or half_typed():
             return ""
         if auto:
             if not self.go("upgrade"):
@@ -316,4 +320,5 @@ class Restarter:
                 return None
             if got == "asked":
                 print(prompt, end="", flush=True)
+        self.spoken = True
         return line("")

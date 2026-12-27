@@ -129,6 +129,21 @@ def test_update_with_nothing_new_and_with_no_answer():
         sr.time = real
 
 
+def test_at_the_start_the_offer_comes_after_a_few_quiet_seconds():
+    # Task cc1a268c: before the person has typed anything ANI asks at once; later it waits for a pause.
+    real, sr.half_typed = sr.half_typed, lambda: False
+    try:
+        r = one()
+        put(IN, "offer", "version=9.9.9\nauto=off\n")
+        assert r.quiet(5) == "" and r.quiet(10) == "asked" and r.pending == "upgrade"
+        r = one()
+        r.spoken = True                                     # a line was typed in this chat
+        put(IN, "offer", "version=9.9.9\nauto=off\n")
+        assert r.quiet(10) == "" and r.quiet(61) == "asked"
+    finally:
+        sr.half_typed = real
+
+
 def test_quiet_rules():
     real, sr.half_typed = sr.half_typed, lambda: False
     try:
@@ -169,7 +184,7 @@ def terminal(auto, keys, ask="0.6"):
     put(IN, "offer", "version=9.9.9\nauto=%s\n" % auto)
     pid, fd = pty.fork()
     if pid == 0:
-        os.environ.update(ANI_RESTART_ASK_AFTER=ask, ANI_RESTART_AUTO_AFTER=ask)
+        os.environ.update(ANI_RESTART_ASK_AFTER=ask, ANI_RESTART_ASK_FIRST=ask, ANI_RESTART_AUTO_AFTER=ask)
         os.execv(sys.executable, [sys.executable, "-c", CHAT])
     for wait, data in keys:
         time.sleep(wait)
