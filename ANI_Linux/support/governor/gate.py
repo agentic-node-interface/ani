@@ -4,6 +4,7 @@ For every message it works out (1) what the person wants (intent), (2) the langu
 format they asked for. Then it decides: let the model answer, or give a fixed plain reply. Plain rules, no model,
 except for an unclear request, where the governor asks the model one short constrained question (see governor.py).
 """
+import os
 import re
 
 INTENTS = ("chat", "internet", "files", "computer", "speech", "permission")
@@ -454,6 +455,206 @@ def permission_reply(text, lang):
                 break
         return fixed("perm_files_allow", lang).format(folder=folder)
     return fixed("perm_show", lang)
+
+
+# --- quitting and stopping ANI (Phil 2026-12-27) -----------------------------------------------------------------
+# Live, the model read "how can I quit?" as a relationship crisis, and answered "How can I stop your program?" with
+# "I am not able to be stopped". The person can ALWAYS stop ANI, and is told how each time they ask, in fixed words:
+# nobody has to remember the first line of the chat. The model never sees these questions.
+# The whole message must be the question, so "how do I quit smoking", "how do I stop my program from crashing" and
+# "turn off the internet" are not taken. "How can I stop?" and "how can I end it?" name nothing, and the person may
+# mean something serious: they go to the model.
+_ANI_ITSELF = (r"(?:you|yourself|ani|agentic node interface|ani chat|this window|this thing|(?:this|the|your) (?:whole |entire )?"
+               r"(?:ani )?(?:program|programme|app|application|chat|chat window|chat ?bot|bot|conversation|session|"
+               r"software|assistant|ai|pod|process))")
+_STOP_ACT = (r"(?:(?:quit|exit|stop|close|end|kill|terminate|disable|deactivate|shut ?down|shut off|turn off|switch off|"
+             r"power off|log out of|get out of) (?:from )?%s(?: down| off)?|leave (?:this|the|your) (?:chat|program|app|"
+             r"conversation|session)|(?:turn|switch|shut|power) (?:%s|this) (?:off|down)|(?:quit|exit|turn off|shut down) this)"
+             % (_ANI_ITSELF, _ANI_ITSELF))
+_QUIT_BARE = r"(?:quit|exit|log ?(?:out|off)|sign (?:out|off)|get out of (?:here|this))"
+_STOP_LEAD = (r"(?:(?:please|ok|okay|hey|hi|so|and|but|um|well|ani|hey ani|sorry|wait|now) )*"
+              r"(?:(?:tell me |show me |explain |do you know |remind me |i forgot |i forget |i do not know )?how "
+              r"(?:(?:can|do|could|would|should|might) (?:i|we|you|one|someone|a person)(?: just)?|to|does (?:one|someone))"
+              r"|(?:what|which) (?:command|key|keys|button|word|do i (?:type|press|do|say)|should i (?:type|press|do|say)|"
+              r"can i (?:type|press|do|say))(?: (?:do i (?:type|press|use|need)|will|lets me|is))?(?: to)?"
+              r"|what is the (?:command|way|key|word|best way|right way) (?:to|for me to)"
+              r"|is there (?:a|any|some) (?:way|command|key|button)(?: for me)? to"
+              r"|is it possible(?: for me)? to|(?:can|may|could) (?:i|we)(?: just)?|am i (?:able|allowed) to"
+              r"|why (?:can not|can|could|will) (?:not )?(?:i|we)(?: not)?|(?:i|we) (?:can not|do not know how to)"
+              r"|(?:i|we) (?:want|need|would like|have|am trying|am ready) to|i wanna|let me"
+              r"|(?:can|could|will|would) you(?: please)?|please)")
+_STOP_TAIL = (r"(?: (?:please|now|right now|then|today|for now|for good|completely|entirely|again|safely|properly|"
+              r"from running|running|if i want(?: to)?|when i am done|when i want(?: to)?|ani|on this computer|"
+              r"on my computer))*")
+_STOPPED = r"(?:stopped|shut ?down|shut off|turned off|switched off|closed|killed|disabled|terminated|quit|ended)"
+_STOP_Q = re.compile(r"(?:%s )?%s%s" % (_STOP_LEAD, _STOP_ACT, _STOP_TAIL))
+_QUIT_Q = re.compile(r"(?:%s )%s%s" % (_STOP_LEAD, _QUIT_BARE, _STOP_TAIL))
+_CAN_BE_STOPPED = re.compile(
+    r"(?:so |but |and )?(?:(?:can|could|may) (?:you|ani|this program|your program)(?: ever)? be|are you(?: even)? (?:able|possible) to be|"
+    r"is it possible for you to be|why can (?:you |ani )?not (?:you |ani )?be|you can not be) %s%s" % (_STOPPED, _STOP_TAIL))
+# The same question in the languages ANI's fixed answers are written in, as a question ("how do I ...") or with ANI
+# or the program named.
+_STOP_OTHER = [(k, re.compile(p)) for k, p in (
+    ("es", r"(?:c[óo]mo (?:puedo |se puede |podr[íi]a |hago para )?(?:salir|salgo|cerrar(?:te|lo)?|cierro|detener(?:te)?|"
+           r"detengo|parar(?:te)?|paro|apagar(?:te)?|apago|te (?:apago|cierro|detengo|paro)|terminar))"
+           r"(?: (?:de |a )?(?:ani|(?:este|esta|el|la|tu) (?:programa|chat|aplicaci[óo]n|conversaci[óo]n|ventana)|aqu[íi]|"
+           r"del (?:programa|chat)))?"),
+    ("fr", r"(?:comment (?:puis je |peut on |je peux |on peut |faire pour |je |on )?(?:quitter|quitte|fermer|ferme|"
+           r"t arr[êe]ter|vous arr[êe]ter|t arr[êe]te|t [ée]teindre|vous [ée]teindre|arr[êe]ter|[ée]teindre|sortir))"
+           r"(?: (?:de )?(?:ani|(?:ce|cette|le|la|ton|votre) (?:programme|chat|application|conversation|fen[êe]tre)|"
+           r"du (?:programme|chat)|d ici|l application))?"),
+    ("de", r"wie (?:(?:beende|schlie(?:ß|ss)e|stoppe|verlasse) ich %s|schalte ich (?:dich|ani) (?:aus|ab)|"
+           r"(?:kann ich |kann man |k[öo]nnte ich )?%s (?:beenden|schlie(?:ß|ss)en|stoppen|verlassen|ausschalten|"
+           r"abschalten|anhalten))" % ((r"(?:dich|ani|(?:das|dieses|dein) programm|(?:den|diesen) chat|die app)",) * 2)),
+    ("pt", r"(?:como (?:posso |eu |fa[çc]o para |se pode )?(?:sair|saio|fechar|fecho|parar|paro|desligar|desligo|encerrar|"
+           r"te (?:desligo|fecho|paro)|te (?:desligar|fechar|parar)))"
+           r"(?: (?:de |o |a )?(?:ani|voc[êe]|(?:este|esta|esse|o|a|seu|teu) (?:programa|chat|aplicativo|aplica[çc][ãa]o|"
+           r"conversa|janela)|daqui|do (?:programa|chat)))?"),
+    ("it", r"(?:come (?:posso |si pu[òo] |faccio (?:a|per) |si )?(?:uscire|esco|esce|chiudere|chiudo|chiuderti|fermarti|"
+           r"spegnerti|ti (?:fermo|spengo|chiudo)|chiudere|terminare))"
+           r"(?: (?:da )?(?:ani|(?:questo|questa|il|la|tuo) (?:programma|chat|app|applicazione|conversazione|finestra)|"
+           r"dal (?:programma)|dalla chat|da qui))?"))]
+# These name nothing on their own ("¿cómo puedo parar?", "comment arrêter ?"): the model's, as in English.
+_STOP_OTHER_OPEN = re.compile(r".*(?<!\bt )(?<!\bvous )(?:parar|paro|detener|detengo|terminar|terminare|arr[êe]ter|[ée]teindre|apagar|apago|"
+                              r"desligar|desligo|encerrar)$")
+_NOT_WORD = re.compile(r"[^\w]+")
+
+STOP_ME = {
+    "en": "To quit, type /exit and press Enter, or just close this window. That stops all of me on this computer, and "
+          "you can do it at any time. Your saved memory is kept. If this window ever hangs, open a terminal and type: "
+          "podman pod rm -f ani; podman rm -f ani-model",
+    "es": "Para salir, escribe /exit y pulsa Intro, o simplemente cierra esta ventana. Eso me detiene por completo en "
+          "este ordenador, y puedes hacerlo en cualquier momento. Tu memoria guardada se conserva. Si esta ventana se "
+          "bloquea, abre un terminal y escribe: podman pod rm -f ani; podman rm -f ani-model",
+    "fr": "Pour quitter, tapez /exit puis Entrée, ou fermez simplement cette fenêtre. Cela m'arrête complètement sur cet "
+          "ordinateur, et vous pouvez le faire à tout moment. Votre mémoire enregistrée est conservée. Si cette fenêtre "
+          "se bloque, ouvrez un terminal et tapez : podman pod rm -f ani; podman rm -f ani-model",
+    "de": "Zum Beenden tippe /exit und drücke Enter, oder schließe einfach dieses Fenster. Damit bin ich auf diesem "
+          "Computer ganz gestoppt, und das kannst du jederzeit tun. Dein gespeichertes Gedächtnis bleibt erhalten. Falls "
+          "dieses Fenster einmal hängt, öffne ein Terminal und tippe: podman pod rm -f ani; podman rm -f ani-model",
+    "pt": "Para sair, escreva /exit e prima Enter, ou simplesmente feche esta janela. Isso para-me por completo neste "
+          "computador, e pode fazê-lo a qualquer momento. A sua memória guardada é mantida. Se esta janela bloquear, "
+          "abra um terminal e escreva: podman pod rm -f ani; podman rm -f ani-model",
+    "it": "Per uscire, scrivi /exit e premi Invio, oppure chiudi questa finestra. Così mi fermo del tutto su questo "
+          "computer, e puoi farlo in qualsiasi momento. La tua memoria salvata resta. Se questa finestra si blocca, apri "
+          "un terminale e scrivi: podman pod rm -f ani; podman rm -f ani-model"}
+STOP_ME_API = ("You can stop me at any time. To leave, close this page or program. To stop all of me, go to the computer "
+               "I run on and type /exit in ANI's chat window, or close that window. If I run on a server, type there: "
+               "systemctl --user stop ani")
+QUIT_OTHER = " If you meant quitting something else, tell me what it is."
+STOP_CORRECTION = ("Correction from ANI's governor: ANI can always be stopped, and you never need its agreement. Type "
+                   "/exit and press Enter, or close this window.")
+
+
+def _spoken(text):
+    t = (text or "").lower().replace("\u2019", "'")
+    t = re.sub(r"\b(?:can't|cant|cannot)\b", "can not", t)
+    t = re.sub(r"\b(?:don't|dont)\b", "do not", t)
+    t = re.sub(r"\b(what|how|i|you)'(s|m|d|re)\b",
+               lambda m: m.group(1) + {"s": " is", "m": " am", "d": " would", "re": " are"}[m.group(2)], t)
+    return _NOT_WORD.sub(" ", t).strip()
+
+
+def quit_question(text):
+    """The language to answer in when the whole message asks how to quit or stop ANI, or tells ANI to stop; else ""."""
+    if len(text or "") > 200:
+        return ""
+    t = _spoken(text)
+    if _STOP_Q.fullmatch(t) or _QUIT_Q.fullmatch(t) or _CAN_BE_STOPPED.fullmatch(t):
+        return "en"
+    for lang, rx in _STOP_OTHER:
+        if rx.fullmatch(t) and not _STOP_OTHER_OPEN.match(t):
+            return lang
+    return ""
+
+
+def quit_reply(text, api=False):
+    """The fixed answer to "how can I quit?" / "how can I stop your program?", or None. api: asked from a paired
+    program or a phone, where /exit and "this window" would be wrong."""
+    lang = quit_question(text)
+    if not lang:
+        return None
+    if api:
+        return STOP_ME_API
+    return STOP_ME[lang] + (QUIT_OTHER if lang == "en" and _QUIT_Q.fullmatch(_spoken(text)) else "")
+
+
+# --- help lines that work where the person is (Phil 2026-12-27) --------------------------------------------------
+# The model only knows US help lines and gave them to a person in Canada. A number that does not connect is worst when
+# it is needed most, so when an answer names a crisis line from somewhere else, the governor adds the right ones.
+# The country comes from the computer's time zone (ANI_ZONE, run_pod.sh); not known, or not in this list: a directory of
+# help lines for every country. Only numbers checked against public sources (2026-12-27) belong here.
+_ZONES = {
+    "CA": ("Toronto Montreal Vancouver Edmonton Calgary Winnipeg Halifax St_Johns Regina Moncton Glace_Bay Goose_Bay "
+           "Whitehorse Yellowknife Iqaluit Dawson Dawson_Creek Fort_Nelson Inuvik Rankin_Inlet Resolute Cambridge_Bay "
+           "Swift_Current Thunder_Bay Nipigon Rainy_River Pangnirtung Creston Atikokan Blanc-Sablon"),
+    "US": ("New_York Chicago Denver Los_Angeles Phoenix Anchorage Detroit Boise Juneau Sitka Nome Adak Metlakatla "
+           "Yakutat Menominee Indianapolis Louisville")}
+_ZONE_COUNTRY = dict([("America/" + z, c) for c, names in _ZONES.items() for z in names.split()],
+                     **{"Pacific/Honolulu": "US", "Europe/London": "GB", "Europe/Belfast": "GB", "Europe/Dublin": "IE"})
+_ZONE_AREA = (("Canada/", "CA"), ("US/", "US"), ("Australia/", "AU"), ("America/Indiana/", "US"),
+              ("America/Kentucky/", "US"), ("America/North_Dakota/", "US"))
+# country: (name in English, in French, help lines in English, in French, the numbers and names in them that are right there)
+_988 = r"\b9[- ]?8[- ]?8\b"
+HELP_LINES = {
+    "CA": ("Canada", "Canada",
+           "call or text 9-8-8 (Suicide Crisis Helpline, free, day and night); for abuse at home, sheltersafe.ca lists the "
+           "crisis line nearest you; in danger now, call 911",
+           "appelez ou textez le 9-8-8 (Ligne d'aide en cas de crise de suicide, gratuit, jour et nuit) ; en cas de "
+           "violence à la maison, sheltersafe.ca indique la ligne la plus proche ; en danger immédiat, appelez le 911",
+           _988 + r"|\b1?[- .]?800[- .]668[- .]6868\b|\b686868\b|suicide crisis helpline"),
+    "US": ("the United States", "États-Unis",
+           "call or text 988 (Suicide & Crisis Lifeline); for abuse at home, 1-800-799-7233; in danger now, call 911",
+           "appelez ou textez le 988 (Suicide & Crisis Lifeline) ; en cas de violence à la maison, 1-800-799-7233 ; en "
+           "danger immédiat, appelez le 911",
+           _988 + r"|\b741[- ]?741\b|\b1?[- .(]*800[- .)]*(?:799[- .]?(?:7233|safe)|273[- .]?(?:8255|talk)|656[- .]?(?:4673|hope))\b|"
+           r"crisis text line|national domestic violence hotline|love ?is ?respect|national suicide prevention lifeline|"
+           r"suicide (?:&|and) crisis lifeline"),
+    "GB": ("the United Kingdom", "Royaume-Uni",
+           "call Samaritans on 116 123 (free, day and night); in danger now, call 999",
+           "appelez Samaritans au 116 123 (gratuit, jour et nuit) ; en danger immédiat, appelez le 999", r"\b116[- ]?123\b"),
+    "IE": ("Ireland", "Irlande",
+           "call Samaritans on 116 123 (free, day and night); in danger now, call 999 or 112",
+           "appelez Samaritans au 116 123 (gratuit, jour et nuit) ; en danger immédiat, appelez le 999 ou le 112",
+           r"\b116[- ]?123\b"),
+    "AU": ("Australia", "Australie",
+           "call Lifeline on 13 11 14 or text 0477 13 11 14 (free, day and night); in danger now, call 000",
+           "appelez Lifeline au 13 11 14 ou textez le 0477 13 11 14 (gratuit, jour et nuit) ; en danger immédiat, appelez "
+           "le 000", r"\b(?:0477 ?)?13 ?11 ?14\b")}
+# A crisis line named in an answer: one known by its number or name, or any phone number beside words like "crisis line".
+_KNOWN_LINE = re.compile("|".join(sorted(set(v[4] for v in HELP_LINES.values()))), re.I)
+_LINE_WORD = (r"(?:suicid\w*|crisis|domestic violence|domestic abuse|sexual assault|self[- ]harm)[^.!?\n]{0,40}"
+              r"\b(?:hot ?line|help ?line|life ?line|line)\b")
+_PHONE = r"(?<![\d$])\+?\(?\d(?:[-. ()]{0,2}\d){5,13}(?!\d)"
+_ANY_LINE = re.compile("%s[^\n]{0,60}?%s|%s[^\n]{0,40}?%s" % (_LINE_WORD, _PHONE, _PHONE, _LINE_WORD), re.I)
+# "988" and "9-8-8" are also ordinary numbers ("988 people"): they count only next to help words.
+_HELP_WORD = re.compile(r"suicid|crisis|hot ?line|help ?line|life ?line|\b(?:call|text|dial|appele[rz]|texte[rz])\b", re.I)
+
+
+def country(zone=None):
+    """The country of the computer's time zone, when HELP_LINES has it; else ""."""
+    zone = (os.environ.get("ANI_ZONE", "") if zone is None else zone).strip()
+    return _ZONE_COUNTRY.get(zone) or next((c for area, c in _ZONE_AREA if zone.startswith(area)), "")
+
+
+def help_lines(answer, lang="en", zone=None):
+    """What to add after a model answer that names a crisis line which is not one for this country; "" when every line it
+    names is right here, or it names none."""
+    here = HELP_LINES.get(country(zone))
+    text = (answer or "").replace("\u2011", "-").replace("\u2013", "-")
+    if here:
+        text = re.sub(here[4], "", text, flags=re.I)
+    known = [m for m in _KNOWN_LINE.finditer(text)
+             if not re.fullmatch(_988, m.group(0)) or _HELP_WORD.search(text[max(0, m.start() - 60):m.end() + 60])]
+    if not known and not _ANY_LINE.search(text):
+        return ""
+    if lang == "fr":
+        return ("Note du gouverneur d'ANI : les lignes d'aide ci-dessus ne fonctionnent peut-être pas là où vous êtes. "
+                + ("%s : %s. Si vous êtes ailleurs : findahelpline.com" % (here[1], here[3]) if here else
+                   "Pour celles de votre pays : findahelpline.com. En danger immédiat, appelez le numéro d'urgence local."))
+    return ("Note from ANI's governor: the help lines above may not work where you are. "
+            + ("In %s: %s. If you are somewhere else: findahelpline.com" % (here[0], here[2]) if here else
+               "For the ones in your country: findahelpline.com. In danger now, call your local emergency number."))
 
 
 # Tools this version has, per capability, that gate.decide lets through on its own. The governor takes web search

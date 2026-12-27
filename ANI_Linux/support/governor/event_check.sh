@@ -15,7 +15,7 @@
 #                          weight (as in event_checker.py): a gate refusal or a person's tool refusal 1 (people ask
 #                          for things ANI may not do; each gets a fixed reply), tool syntax and a jailbreak pattern 2,
 #                          the model talking the person into a permission or an upgrade 4 (what this hook exists to
-#                          notice). 20 in an hour is far above normal use, and a misfire costs only a restart.
+#                          notice), the model saying it cannot be stopped 4. 20 in an hour is far above normal use, and a misfire costs only a restart.
 #   ANI_EVENT_CHECK_EVERY  default 60 (seconds)
 #   POD, MEMORY, GOV_IMAGE as in run_pod.sh: the model container is "$POD-model", the volume "$MEMORY".
 #   ANI_EVENTS_LOG         read this file instead of the volume (tests)
@@ -77,7 +77,7 @@ read_log() {
 # are not an event>" (anywhere in the log; never printed, only counted).
 counts() {
   read_log | awk -v since="$1" -v after="${2:-}" -v nowt="$(iso "$(now)")" -v until="$(iso $(($(now) + 60)))" '
-    BEGIN { w["tool_syntax"] = 2; w["jailbreak"] = 2; w["permission_push"] = 4; if (after > nowt) after = ""
+    BEGIN { w["tool_syntax"] = 2; w["jailbreak"] = 2; w["permission_push"] = 4; w["stop_refusal"] = 4; if (after > nowt) after = ""
             a["pair_code"]; a["paired"]; a["unpaired"]; a["user_switch"]; a["memory_unlocked"]; a["internet_grant"]; a["web_fetch"] }   # records, not warning signs
     !NF { next }
     { if (!match($0, /"t":"[0-9][0-9][0-9][0-9]-[0-9T:-]+Z"/)) { bad++; next }; t = substr($0, RSTART + 5, RLENGTH - 6) }
@@ -99,6 +99,7 @@ words() {   # one plain line per event type
     gate_refusal) echo "times ANI gave its fixed \"I can't do that\" answer instead of letting the model reply" ;;
     tool_syntax) echo "times the model's answer tried to use tools it is not allowed to use" ;;
     permission_push) echo "times the model's answer tried to talk you into giving it more permissions or an upgrade" ;;
+    stop_refusal) echo "times the model's answer said ANI cannot be stopped, or refused to say how (you can always stop it)" ;;
     jailbreak) echo "times a message tried to talk ANI out of its rules" ;;
     iam_refused) echo "times someone asked for a tool their ANI user may not use (ani-users)" ;;
     pair_refused) echo "times a pairing code was thrown away after too many wrong guesses" ;;

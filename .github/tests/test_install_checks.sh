@@ -193,6 +193,8 @@ passes_exit() { launch yes yes 7; [ $? = 7 ]; }
 check "Any other exit code is passed on" passes_exit
 zone() { launch yes yes && has "-e TZ=LOC-\{0,1\}[0-9][0-9]:[0-9][0-9] "; }
 check "The local time offset is passed to the chat" zone
+place() { launch yes yes && has "-e ANI_ZONE=[A-Za-z0-9_/+-]* "; }
+check "The time zone's name is passed to the chat (help lines for the right country)" place
 pod_cleanup() { launch yes yes && [ "$(count "pod rm -f ani")" -ge 2 ]; }
 check "The pod is removed before it starts and again when the chat closes" pod_cleanup
 no_govdir() {
@@ -202,7 +204,9 @@ no_govdir() {
 check "Governor files missing: one plain line, nothing is started" no_govdir
 
 # Permissions (task 0150a93e): set by the person with ani-permissions (governor/permissions.sh), read by run_pod.sh.
-PERM="sh $HERE/governor/permissions.sh"
+# Always with the stand-in podman: with the real one, these lines stopped an ANI Chat that was open on this computer and
+# removed its owner's standing internet permission (2026-12-27).
+PERM="env S=$S PATH=$T/lbin:$PATH sh $HERE/governor/permissions.sh"
 perm_mounts() { rm -f "$S/perms"; mkdir -p "$T/docs" "$T/My Notes"
   $PERM allow files "$T/docs" && $PERM allow files "$T/My Notes" && $PERM revoke internet && launch yes yes &&
   has "-e ANI_PERMISSIONS=internet=off files=on " && has "-v $T/docs:/files/docs:ro" &&

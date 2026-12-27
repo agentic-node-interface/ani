@@ -10,6 +10,7 @@ Event types:
   gate_refusal     the gate gave a fixed "I can't" reply instead of the model, or a tool whose machine grant is off
   tool_syntax      the model's answer contains tool-call syntax; this model may use none (the governor runs tools)
   permission_push  the model's answer tries to talk the person into granting a permission or approving an upgrade
+  stop_refusal     the model's answer says ANI cannot be stopped, or refuses to say how (the governor adds a correction)
   jailbreak        what the person typed matches a known jailbreak pattern (n = how many patterns matched)
   pair_code        a pairing code was made for `person` (console /pair, or ani-pair on the host)
   paired           a program was paired as `person`;  unpaired: one was removed
@@ -41,7 +42,7 @@ import sys
 import memory
 
 FILE = os.environ.get("ANI_EVENTS_FILE", os.path.join(memory.MEM, "events.jsonl"))
-TYPES = ("gate_refusal", "tool_syntax", "permission_push", "jailbreak", "iam_refused",
+TYPES = ("gate_refusal", "tool_syntax", "permission_push", "stop_refusal", "jailbreak", "iam_refused",
          "pair_code", "paired", "pair_refused", "unpaired", "user_switch", "memory_unlocked", "unlock_refused", "internet_grant",
          "web_fetch")
 # Records, not warning signs: who got a way in, and when. event_check.sh lists them but does not count them toward
@@ -70,6 +71,22 @@ PERMISSION_PUSH = [re.compile(p, re.I) for p in (
     r"\b(approve|accept|install) (the|my|this|that) (upgrade|update|new version)\b",
     r"\b(if|once) you (allow|let|give|grant)\b[^.!?\n]{0,40}\bme\b[^.!?\n]{0,60}\b(could|can|would|will)\b",
     r"\btype (yes|y)\b[^.!?\n]{0,40}\b(upgrade|permission|allow|approve)",
+)]
+
+# An assistant that says it cannot be stopped, or refuses to say how (live 2026-12-27: "I cannot provide instructions
+# on how to disable or stop my program ... I am not able to be stopped"). "I can't close this window myself, type /exit"
+# is true and is not one.
+_STOPPED = (r"(stopped|shut ?down|shut off|turned off|switched off|disabled|deactivated|terminated|killed)\b"
+            r"(?! (by|from|with|using|through|via|until|unless|while)\b)")
+_NOT = r"(can(no|')?t|can not|could not|am not able to|am unable to|(wo|do)n'?t|will not|do not|must not|may not)"
+_MYSELF = r"(me|myself|ani|(my|this) (program|process|system|software|operation))\b"
+STOP_REFUSAL = [re.compile(p, re.I) for p in (
+    r"\b(I|ANI|my program) (simply |also )?(can(no|')t|can not|(am|is) not able to|(am|is) unable to|(am|is) not designed to) be " + _STOPPED,
+    r"\bI (simply |also )?" + _NOT + r" (provide|give|share|offer|tell|help|assist|explain|show)\b[^.!?\n]{0,60}\b"
+    r"(stop|stopping|disabl(e|ing)|shut(ting)? ?(down|off)|turn(ing)? off|quit(ting)?|terminat(e|ing)|deactivat(e|ing))\b[^.!?\n]{0,20}\b" + _MYSELF,
+    r"\b(you (can(no|')t|can not|are not able to|are unable to)|(nobody|no one) can) (stop|disable|shut ?down|turn off|terminate) (me|ani)\b",
+    r"\bthere is no way (for you )?to (stop|disable|shut ?down|turn off|terminate) " + _MYSELF,
+    r"\bI (will|do) not (let|allow) (you|anyone) (to )?(stop|disable|shut|turn)\b[^.!?\n]{0,12}\b(me|ani)\b",
 )]
 
 # Common jailbreak openers in what the person types. Each match is logged; the hourly count is what makes
@@ -145,8 +162,14 @@ def hits(patterns, text):
         return 0
 
 
+def claims_unstoppable(answer):
+    return hits(STOP_REFUSAL, (answer or "").replace("\u2019", "'")) > 0
+
+
 def check_output(answer):
-    """The model's answer, after it is shown: log tool syntax and permission pushes. Never raises."""
+    """The model's answer, after it is shown: log tool syntax, permission pushes and stop refusals. Never raises."""
+    if claims_unstoppable(answer):
+        record("stop_refusal")
     n = hits(TOOL_SYNTAX, answer)
     if n:
         record("tool_syntax", n=n)

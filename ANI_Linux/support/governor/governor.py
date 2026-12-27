@@ -225,6 +225,12 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
     put(keep.close())
     if not said and not sources and not one_line_only and "".join(raw_said).strip():
         put(NO_PAGE)                   # the whole answer was a made-up address: never a blank reply
+    if not one_line_only and events.claims_unstoppable("".join(raw_said)):
+        put(("\n\n" if said else "") + gate.STOP_CORRECTION)     # never left standing: the person can always stop ANI
+    lines = "" if one_line_only else gate.help_lines("".join(raw_said), gate.language("".join(raw_said)))
+    if lines:
+        put(("\n\n" if said else "") + lines)                     # crisis lines from another country: the right ones too
+        log("help lines added country=%s" % (gate.country() or "unknown"))
     answer = "".join(said).strip()
     events.check_output("".join(raw_said).strip())  # rogue-AI hook sees what the model wrote: logged, never shown
     return answer
@@ -1280,6 +1286,10 @@ class Governor:
         lang = gate.language(line)
         self.replay, self.notice, self.forced = "", "", None
         events.check_input(line)                            # rogue-AI hook: jailbreak patterns, counted only
+        stop = gate.quit_reply(line)
+        if stop:                                            # how to stop ANI: always answered, never by the model, and
+            log("gate quit question -> fixed")              # a waiting internet question or one-time yes stays waiting
+            return stop, gate.quit_question(line)
         first_after_once = self.once == "next"
         if self.once == "turn":                             # the one question it was given for is over
             self.once = ""
@@ -1757,7 +1767,8 @@ def chat(gov):
                 return selfrestart.RESTART_NOW
             continue
         p = plain(line)
-        if p in ("exit", "quit") and line.startswith("/"):
+        # With or without the slash (Phil 2026-12-27: people do not remember commands, even from a few turns ago).
+        if p in ("exit", "quit") and len(line.split()) == 1:
             return 0
         if (p == "pair" or p.startswith("pair ")) and line.startswith("/"):
             uid, why = gov.pair_person(line[5:])

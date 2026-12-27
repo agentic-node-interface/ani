@@ -91,6 +91,10 @@ if ! podman image exists "$GOV_IMAGE"; then
 fi
 z=$(date +%z); zs=${z%????}; zh=${z#?}; zm=${zh#??}; zh=${zh%??}
 if [ "$zs" = "-" ]; then ZONE="LOC$zh:$zm"; else ZONE="LOC-$zh:$zm"; fi
+# The zone's name (America/Toronto), only to pick help lines for the right country (gate.py help_lines). Empty if unknown.
+PLACE=$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*/zoneinfo/||p')
+[ -n "$PLACE" ] || PLACE=$(head -n 1 /etc/timezone 2>/dev/null)
+case "$PLACE" in *[!A-Za-z0-9_/+-]*) PLACE= ;; esac
 if [ -t 0 ]; then TTY="-it"; else TTY="-i"; fi
 podman volume exists "$MEMORY" 2>/dev/null || podman volume create "$MEMORY" >/dev/null
 in_podman() { podman secret inspect "$KEYNAME" >/dev/null 2>&1; }
@@ -392,7 +396,7 @@ while :; do
     # The API gets the SAME permissions as the console governor ($PERMS, from the person's ani-permissions file):
     # with the test override alone it fell back to the manifest default, internet on (task 0eae7868). A change with
     # ani-permissions stops the governor, and the loop below removes the whole pod and starts both again.
-    podman run -d --pod "$POD" --name "$POD-api" $BOX $SOCK -e "TZ=$ZONE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=$PERMS" \
+    podman run -d --pod "$POD" --name "$POD-api" $BOX $SOCK -e "TZ=$ZONE" -e "ANI_ZONE=$PLACE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=$PERMS" \
       -v "$MEMORY:/memory:ro" ${UNRES:+-v "$UNRES:/memory/unresolved:z"} $APILOG $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
   fi
   if [ "${ANI_EVENT_CHECK:-1}" = 1 ] && [ -f "$HERE/event_check.sh" ]; then
@@ -432,7 +436,7 @@ while :; do
     rc=$(head -n 1 "$RUN/api.rc" 2>/dev/null); case "$rc" in ''|*[!0-9]*) rc=1 ;; esac
   else
   exec 3<&0
-  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK -e \"TZ=\$ZONE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \$RMOUNT \
+  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK -e \"TZ=\$ZONE\" -e \"ANI_ZONE=\$PLACE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \$RMOUNT \
     -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\" <&3 &"
   # In the background with the terminal as its input, then `wait`: a shell acts on a signal only between commands,
   # and podman itself outlives a closed window, so with the chat in the foreground the HUP trap never ran.

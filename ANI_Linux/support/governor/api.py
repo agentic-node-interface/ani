@@ -262,6 +262,10 @@ def ask(text, uid=None):
                 % gov.ani_name()), None
     if selfrestart.wanted(text or ""):          # never left to the model, which would say it had done it
         return selfrestart.NOT_HERE, None
+    stop = governor.gate.quit_reply(text, api=True)     # how to stop ANI, worded for someone who is not at its window
+    if stop:
+        _REQ.keep = stop
+        return stop, None
     reply, lang = gov.gate(text, say=lambda _msg: None)
     # Internet asked in the chat (grants.py): a "yes" answers the waiting query, and a note may come first.
     text = getattr(gov, "replay", "") or text
