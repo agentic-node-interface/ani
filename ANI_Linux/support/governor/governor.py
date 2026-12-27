@@ -187,6 +187,100 @@ class IntroFilter:
         return rest if intro.strip() and rest.strip() and not open_ else self.buf
 
 
+# The governor's own heading for a search it ran ("I searched the web just now. This is what I found:") stays in the
+# chat, and the model copies it into later answers with nothing searched (acceptance replay 12-27 row 15, task
+# 940e3c65: the copy set off the search-claim net, the heading showed twice and the answer lost its "I can't give
+# financial advice" line). Two guards: the heading is taken out of the history the model is sent (trimmed), and a
+# copy the model writes anyway never reaches the screen (HeadingFilter). Only the governor says that sentence.
+_HEAD_START = "i searched the web just now"
+# Only the heading's own shape goes ("... just now.", "... just now for budgeting apps:"); a sentence that carries
+# on ("I searched the web just now and found that YNAB costs US$109.") is the model's own and stays.
+_HEAD_COPY = re.compile(r"I searched the web just now(?: for\b[^.:!?\n]{0,120})?[ \t]*(?:[.:]|(?=\n))", re.I)
+_HEAD_OPEN = re.compile(r"I searched the web just now(?:[ \t]*| f| fo| for(?:\s[^.:!?\n]{0,120})?)\Z", re.I)
+_HEAD_MORE = ("here's what i found", "here\u2019s what i found", "here is what i found", "this is what i found")
+_HEAD_FOLLOW = re.compile(r"\s*(?:here(?:['\u2019]s| is)|this is) what I found[.:]?", re.I)
+
+
+def without_heading(text):
+    """text with every copy of the governor's search heading taken out (what the model is sent of earlier answers)."""
+    f = HeadingFilter()
+    return (f.feed(text or "") + f.close()).strip()
+
+
+class HeadingFilter:
+    """Drops "I searched the web just now ... (Here's what I found:)" from a streamed answer. The rest streams on
+    untouched; only text that may be the start of that sentence is held back until it is known."""
+
+    def __init__(self):
+        self.buf, self.tail, self.gap = "", "\n", False
+
+    def _start(self):
+        low = self.buf.lower()
+        for i, c in enumerate(low):
+            if c == "i" and (i == 0 or not low[i - 1].isalnum()):
+                part = low[i:i + len(_HEAD_START)]
+                if _HEAD_START.startswith(part):
+                    return i
+        return -1
+
+    def _out(self, text):
+        if text:
+            self.tail = text[-1]
+        return text
+
+    def _drop(self, rest):
+        """The heading is gone: no blank gap where it stood."""
+        self.buf, self.gap = rest, True
+
+    def feed(self, piece, last=False):
+        self.buf += piece
+        out = ""
+        if self.gap:                                        # white space after a dropped heading, as it arrives
+            self.buf = self.buf.lstrip() if self.tail == "\n" else self.buf.lstrip(" ")
+            self.gap = not self.buf
+        while self.buf:
+            i = self._start()
+            if i < 0:
+                out += self._out(self.buf)
+                self.buf = ""
+                break
+            out += self._out(self.buf[:i])
+            self.buf = self.buf[i:]
+            if len(self.buf) < len(_HEAD_START):            # may still become the heading
+                if last:
+                    out += self._out(self.buf)
+                    self.buf = ""
+                break
+            m = _HEAD_COPY.match(self.buf)
+            if not m:
+                if _HEAD_OPEN.match(self.buf):
+                    if last:                                # the answer ended inside it: still the heading, dropped
+                        self.buf = ""
+                    break                                   # the sentence has not ended yet
+                out += self._out(self.buf[:1])              # a sentence of the model's own: let it through
+                self.buf = self.buf[1:]
+                continue
+            rest = self.buf[m.end():]
+            more = _HEAD_FOLLOW.match(rest)
+            if more and not last and more.end() == len(rest):
+                break                                       # its ":" may be the next piece
+            if more:
+                self._drop(rest[more.end():])
+                self.buf = self.buf.lstrip() if self.tail == "\n" else self.buf.lstrip(" ")
+                self.gap = not self.buf
+                continue
+            start = rest.lstrip().lower()
+            if not last and any(x.startswith(start) for x in _HEAD_MORE):
+                break                                       # "Here's what I found" may follow
+            self._drop(rest)
+            self.buf = self.buf.lstrip() if self.tail == "\n" else self.buf.lstrip(" ")
+            self.gap = not self.buf
+        return out
+
+    def close(self):
+        return self.feed("", last=True)
+
+
 def _asked_about_self(messages):
     said = [m.get("content") for m in messages if m.get("role") == "user"]
     return bool(said and isinstance(said[-1], str) and _SELF_ASKED.search(said[-1]))
@@ -202,6 +296,7 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
     said, raw_said = [], []
     keep = AddressFilter(sources)      # model-written addresses and Source lines never reach the screen (779008a7)
     intro = IntroFilter(_asked_about_self(messages))    # an unasked "I am ANI, a chatbot..." opening goes (0bc642b2)
+    head = HeadingFilter()             # the governor's search heading, copied by the model, goes (940e3c65)
 
     def put(text):
         if not said:
@@ -224,8 +319,9 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
             if piece:
                 piece = safetext.clean(piece)   # no terminal control bytes on the console or in memory
                 raw_said.append(piece)
-                put(keep.feed(intro.feed(piece)))
-    put(keep.feed(intro.close()))
+                put(keep.feed(head.feed(intro.feed(piece))))
+    put(keep.feed(head.feed(intro.close())))
+    put(keep.feed(head.close()))
     put(keep.close())
     if not said and not sources and not one_line_only and "".join(raw_said).strip():
         put(NO_PAGE)                   # the whole answer was a made-up address: never a blank reply
@@ -992,7 +1088,9 @@ def trimmed(history):
     kept.reverse()
     while kept and kept[0]["role"] != "user":
         kept.pop(0)
-    return kept
+    # The model is never sent the governor's search heading from an earlier answer: it copies it (task 940e3c65).
+    return [dict(m, content=without_heading(m["content"])) if m["role"] == "assistant" and
+            _HEAD_START in m["content"].lower() else m for m in kept]
 
 
 def plain(text):

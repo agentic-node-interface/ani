@@ -175,6 +175,7 @@ def said(gov, answer, line="sure"):
     return got, out.getvalue()
 
 
+REAL_ASK = g.ask
 g.ask = lambda sent, show=True, sources=(), **k: "YNAB costs $109 a year."
 g.Governor.system = lambda self, lang: {"role": "system", "content": "s"}
 CLAIM = "Okay. I'll search for budgeting apps and financial planning websites.\n\nMint is one."
@@ -208,5 +209,62 @@ check("the web rule asks for the currency of each price", "which currency" in g.
 check("an offer to search is not a claim that a search ran (acceptance row 27)",
       not g.CLAIMS_SEARCH.search("I can search the web for information on common desires. Would you like me to do that?")
       and g.CLAIMS_SEARCH.search("I'll search for budgeting apps.") and g.CLAIMS_SEARCH.search("I searched the web just now."))
+# --- 5. the governor's search heading, copied by the model (task 940e3c65, acceptance row 15) ----------------------
+def streamed(text, n):
+    f, out = g.HeadingFilter(), ""
+    for i in range(0, len(text), n):
+        out += f.feed(text[i:i + n])
+    return out + f.close()
+
+
+ROW15 = ("Yes, I can help. I can't give financial advice.\n\nI searched the web just now for resources on personal "
+         "finance. Here's what I found:\n\n*   **Budgeting Apps:** Mint.\n\nI searched the web just now. This is what "
+         "I found:\nMore.")
+CLEAN = "Yes, I can help. I can't give financial advice.\n\n*   **Budgeting Apps:** Mint.\n\nMore."
+got = {streamed(ROW15, n) for n in range(1, len(ROW15) + 1)}
+check("a copied heading never reaches the screen, however the answer is cut into pieces", got == {CLEAN}, got)
+check("with the copy gone the answer claims no search, so the net stays quiet and the can't line stays",
+      not g.CLAIMS_SEARCH.search(CLEAN) and "can't give financial advice" in CLEAN)
+for own in ("I searched the web just now and found that YNAB costs US$109.", "I searched the web yesterday for it.",
+            "In Iceland I saw it. I", "I search", "I searched the web just now formally."):
+    got = {streamed(own, n) for n in (1, 2, 5, 999)}
+    check("the model's own sentence stays: %s" % own, got == {own}, got)
+check("an answer that ends inside the heading: dropped", streamed("Sure. I searched the web just now for", 3) == "Sure. ")
+H = [{"role": "user", "content": "sure"},
+     {"role": "assistant", "content": CLAIM + "\n\n" + g.SEARCHED_NOW + "\nYNAB costs $109 a year.\nSources:\n  1. https://example.org/a"},
+     {"role": "user", "content": "thanks"}, {"role": "assistant", "content": "You are welcome."}]
+sent = g.trimmed(H + [{"role": "user", "content": "Can you help me manage my money?"}])
+check("the model is not sent the governor's heading from an earlier answer",
+      not any("searched the web just now" in m["content"] for m in sent) and "YNAB costs $109 a year." in sent[1]["content"]
+      and sent[3] is H[3] and g.SEARCHED_NOW in H[1]["content"], sent)
+
+RAN = []
+
+
+def fake_post(want):
+    class R:
+        def __enter__(self):
+            return iter([b'data: {"choices":[{"delta":{"content":"I searched the web just now. "}}]}\n',
+                         b'data: {"choices":[{"delta":{"content":"Here\'s what I found:\\nYNAB costs US$109."}}]}\n',
+                         b"data: [DONE]\n"])
+
+        def __exit__(self, *a):
+            return False
+    RAN.append(want)
+    return R()
+
+
+g.ask, g.post = REAL_ASK, fake_post
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    found = g.ask([{"role": "user", "content": "x"}], show=True)
+check("ask: the copy is neither shown nor returned", found == "YNAB costs US$109." and out.getvalue() == found,
+      (found, out.getvalue()))
+g.ask = lambda sent, show=True, sources=(), **k: REAL_ASK(sent, show=show, sources=sources)
+gov = governor()
+gov.last_tool = ("none", "")
+got, shown = said(gov, CLAIM)
+check("the heading shows once in a late search, when the model copied it into what it found",
+      got.count("searched the web just now") == 1 and shown.count(g.SEARCHED_NOW) == 1, got)
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
