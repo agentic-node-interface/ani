@@ -117,6 +117,9 @@ CONF=${ANI_PERMISSIONS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions}
 export ANI_PERMISSIONS_FILE="$CONF"
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # shell-quote one word
 # Sets PERMS (for the governor) and FMOUNT (quoted -v options, one per allowed folder, read-only).
+# The settings a running ANI was started with. "upgrades" is left out: upgrade.sh reads it each time it looks, and it
+# can change while the chat is open ("always keep me updated"), which must not look like a reason to start again.
+snap() { grep -v '^upgrades=' "$CONF" 2>/dev/null; }
 permissions() {
   PERMS=${ANI_PERMISSIONS:-$(sh "$HERE/permissions.sh" settings)}
   FMOUNT=""; USED=" "
@@ -365,7 +368,7 @@ while :; do
   fi
   # Pairing (PAIRING.md): the console makes the codes, the API checks them and the tokens. Shared volume, both read-write.
   PAIRMOUNT="-v ${PAIR_VOLUME:-ani-pairing}:/pairing"
-  permissions; SNAP=$(cat "$CONF" 2>/dev/null)      # before the API starts: it needs $PERMS too
+  permissions; SNAP=$(snap)      # before the API starts: it needs $PERMS too
   # The API's memory mount is read-only, so its events and log went nowhere (task 48853b78): every refusal and
   # jailbreak count over the API was lost and ani-events saw the console only. It gets one small folder of its own
   # to append to; event_check.sh counts that file together with the console's.
@@ -449,6 +452,8 @@ while :; do
   # 44: the person said yes to a restart, or automatic upgrades are on (selfrestart.py).
   if [ "$rc" = 44 ]; then
     want=""; [ -f "$RUN/restart/out/request" ] && want=$(head -c 20 "$RUN/restart/out/request" | head -n 1)
+    # "always keep me updated", answered just before this restart: the watcher above may not have seen it yet.
+    [ -z "${ANI_LAUNCHER:-}" ] || sh "$HERE/upgrade.sh" standing "$RUN/restart/out" >/dev/null 2>&1
     if [ "$want" = upgrade ] && [ -n "${ANI_LAUNCHER:-}" ]; then
       POD="$POD" GOV_IMAGE="$GOV_IMAGE" sh "$HERE/upgrade.sh" apply "$ANI_LAUNCHER"
       if [ $? = 10 ]; then
@@ -462,7 +467,7 @@ while :; do
     continue
   fi
   # Stopped by ani-permissions after a change: start again with the new permissions.
-  if [ "$rc" != 0 ] && [ "$rc" != 42 ] && [ "$(cat "$CONF" 2>/dev/null)" != "$SNAP" ]; then
+  if [ "$rc" != 0 ] && [ "$rc" != 42 ] && [ "$(snap)" != "$SNAP" ]; then
     echo "Starting ANI again with the new permissions..."
     continue
   fi

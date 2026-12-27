@@ -90,6 +90,9 @@ jobs:
       - name: ANI restarts itself into a new version, asks first, falls back when it cannot start (test_selfrestart.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_selfrestart.py
+      - name: Version question answered by the governor, update now or always or not now (test_self_update.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_self_update.py
       - name: Phone page (only one of the pair and ask boxes shows, fits the visible height)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_chat_page.py

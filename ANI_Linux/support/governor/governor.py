@@ -1745,7 +1745,8 @@ def chat(gov):
     def all_saved():                        # before a restart: every turn of this chat is on disk
         return all([not m.held or m.flush() for m in [gov.mem] + waiting])
 
-    again = selfrestart.Restarter(lambda: gov.user.id == registry.OWNER, all_saved, lambda: gov.asking is not None, log)
+    again = selfrestart.Restarter(lambda: gov.user.id == registry.OWNER, all_saved, lambda: gov.asking is not None, log,
+                                version=gov.manifest.get("version"))
     selfrestart.ready()
     while True:
         try:

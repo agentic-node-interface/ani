@@ -9,7 +9,7 @@
 #   ani-permissions allow voice             ANI may hear and speak (off until the person allows it)
 #   ani-permissions revoke voice            ANI may not hear or speak
 #   ani-permissions allow upgrades          ANI may install its own signed new versions without asking, and restart
-#                                           itself to use them (off: it asks each time). Set here, never in the chat
+#                                           itself to use them (off: it asks each time). Also set in the chat: "always"
 #   ani-permissions revoke upgrades         ANI asks before every upgrade
 #   ani-permissions allow files FOLDER      ANI may read FOLDER (read-only); give it once per folder
 #   ani-permissions revoke files [FOLDER]   take one folder back, or all of them

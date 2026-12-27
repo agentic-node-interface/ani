@@ -70,8 +70,8 @@ def test_restart_asks_first_then_yes():
 
 def test_a_newer_version_is_named_and_yes_asks_for_the_upgrade():
     r = one()
-    put(IN, "offer", "version=9.9.9\nauto=off\n")
-    assert r.command("is there a new version of you?") == sr.NEW % "9.9.9"
+    put(IN, "offer", "version=9.9.9\nauto=off\nsigned=yes\n")
+    assert r.command("is there a new version of you?") == sr.HAVE_NONE + " " + sr.NEW % "9.9.9"
     assert r.answer("sure") == (sr.YES, True) and got("request") == "upgrade"
 
 
@@ -96,8 +96,11 @@ def test_only_the_owner():
     assert one(owner=False).command("restart yourself") == sr.OWNER_ONLY
 
 
-def test_automatic_is_never_set_from_the_chat():
-    assert one().command("turn on automatic updates") == sr.AUTO_HOW and os.listdir(OUT) == []
+def test_automatic_is_set_from_the_chat_by_one_word_only():
+    # Since 2026-12-27 (task aeb897b0) the owner may say it in the chat; the governor leaves only "on" or "off".
+    assert one().command("turn on automatic updates") == sr.ALWAYS and os.listdir(OUT) == ["auto"]
+    assert got("auto") == "on"
+    assert one(owner=False).command("turn on automatic updates") == sr.OWNER_ONLY and os.listdir(OUT) == []
 
 
 def test_a_bad_offer_is_no_offer():
@@ -110,7 +113,7 @@ def test_a_bad_offer_is_no_offer():
 
 def test_update_with_nothing_new_and_with_no_answer():
     r = one()
-    assert r.command("update yourself", say=lambda _t: put(IN, "checked", ""), wait=0.1) == sr.UNKNOWN
+    assert r.command("update yourself", say=lambda _t: put(IN, "checked", ""), wait=0.1) == sr.HAVE_NONE + " " + sr.UNKNOWN
     assert got("check") == ""
 
     class Clock:                                            # the computer's side answers while ANI waits
@@ -121,7 +124,7 @@ def test_update_with_nothing_new_and_with_no_answer():
             put(IN, "checked", "123 7 newest\n")
     real, sr.time = sr.time, Clock
     try:
-        assert r.command("update yourself", say=lambda _t: None, wait=5) == sr.NEWEST
+        assert r.command("update yourself", say=lambda _t: None, wait=5) == sr.HAVE_NONE + " " + sr.NEWEST
     finally:
         sr.time = real
 

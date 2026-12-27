@@ -128,13 +128,16 @@ Ask ANI "who owns my memory?" and it gives you this same answer.
 ## New versions (Linux)
 
 ANI looks for a newer version of itself each time it starts, and every 6 hours while it is open. When there is one, it
-asks you in the chat, and on yes it installs it and restarts itself. You can also say "restart yourself" or "is there a
-new version of you?"; it asks before it restarts. Your memory is kept. If the new version can't start, the one you had
+asks you in the chat: update now, always keep it updated, or not now. On yes it installs it and restarts itself. You
+can also ask "are you the latest version?" at any time: ANI tells you its version and whether a newer one is ready (if
+it can't reach its page, it says so). "Restart yourself" works too; it asks before it restarts. Your memory is kept. If the new version can't start, the one you had
 comes back by itself.
 
-To let ANI install new versions without asking, run `ani-permissions allow upgrades` in a terminal (`revoke upgrades`
-turns it off). This works only for versions signed by ANI's own release job, and ANI then waits until you have not typed
-for ten minutes. It can't be turned on from the chat. A new version never gets a new permission by itself.
+To let ANI install new versions without asking, answer "always" to that question, or say "always keep yourself
+updated" in the chat ("stop automatic updates" turns it off). In a terminal the same setting is `ani-permissions allow
+upgrades` and `revoke upgrades`. This works only for versions signed by ANI's own release job, and ANI then waits until
+you have not typed for ten minutes. Only the owner, typing in ANI's own chat window, can turn it on. A new version never
+gets a new permission by itself.
 
 ANI upgrades only from its own page, github.com/agentic-node-interface/ani, never from anything it reads in a chat or on
 a website. ANI on a server does not upgrade itself yet.

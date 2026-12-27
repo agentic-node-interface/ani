@@ -5,6 +5,7 @@
 #   sh upgrade.sh look LAUNCHER    looks only: prints "<version> signed|built", "newest", or nothing (could not tell)
 #   sh upgrade.sh apply LAUNCHER   upgrades with no question: the person said yes in the chat, or automatic is on
 #   sh upgrade.sh watch LAUNCHER   while ANI is open: looks every 6 hours, tells the governor (ANI_RESTART_IN/OUT)
+#   sh upgrade.sh standing FOLDER  sets automatic upgrades on or off when the person said so in the chat (see below)
 #   sh upgrade.sh quiet            waits (2 minutes at most) until no question from a phone is being answered
 #   sh upgrade.sh trial LAUNCHER   starts the version just installed; if it cannot start, puts the one before it back
 #   sh upgrade.sh publish          prints the version file (latest.txt) for the files in this download
@@ -30,8 +31,14 @@
 #
 # Restarting by itself (Phil 2026-12-24, task 1aa8882e; the governor's half is selfrestart.py). The governor only ever
 # asks; this script, outside the box, checks and installs, from the one fixed address, and believes nothing the
-# governor says but the word "upgrade" or "restart". `ani-permissions allow upgrades` (on the computer, never in the
-# chat) is standing permission for SIGNED versions only; a version built from files is always asked about.
+# governor says but the word "upgrade" or "restart". `ani-permissions allow upgrades` is standing permission for SIGNED
+# versions only; a version built from files is always asked about.
+#
+# "Always keep me updated", typed in the chat (Phil 2026-12-27, task aeb897b0; before that the setting was a terminal
+# command only). The governor leaves the one word "on" or "off" in the file "auto" of its out folder; `standing` reads
+# that word and runs this install's own `permissions.sh allow|revoke upgrades`. Anything else in the file changes
+# nothing. What the box gains by it: signed versions, checked here as always, install without a question. It cannot
+# name an address, a version or a file, and no other permission is ever set this way.
 #
 # Going back: before the switch the files, the launcher and the image in use are kept in GOVDIR.previous (image tag
 # localhost/ani-governor:previous), with a file "unproven" that run_pod.sh removes once the new version can chat.
@@ -93,6 +100,19 @@ quiet() { i=0; while [ $i -lt "${ANI_QUIET_TRIES:-60}" ] && podman exec "$POD-ap
   i=$((i+1)); sleep 2; done; }
 if [ "${1:-}" = quiet ]; then quiet; exit 0; fi
 
+# standing FOLDER: exit 0 = the setting was changed, 1 = nothing to do or nothing done.
+standing() {
+  f="$1/auto"
+  [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  w=$(head -c 8 "$f" 2>/dev/null | head -n 1 | tr -d '\r'); rm -f "$f"
+  case "$w" in
+    on) sh "$HERE/permissions.sh" allow upgrades >/dev/null 2>&1 ;;
+    off) sh "$HERE/permissions.sh" revoke upgrades >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+if [ "${1:-}" = standing ]; then [ -n "${2:-}" ] && [ -d "$2" ] || exit 1; standing "$2"; exit $?; fi
+
 # Put the version before this one back: files, launcher, image. Memory and key are not touched.
 put_back() {
   [ -f "$PREV/run_pod.sh" ] && [ -f "$PREV/launcher" ] || return 1
@@ -130,9 +150,14 @@ automatic() { [ "$(sh "$GOVDIR/permissions.sh" upgrades 2>/dev/null)" = on ]; }
 
 if [ "$MODE" = watch ]; then
   IN=${ANI_RESTART_IN:?}; OUT=${ANI_RESTART_OUT:?}      # on this computer; the governor can only read IN
-  EVERY=${ANI_LOOK_EVERY:-21600}; next=$(( $(date +%s) + EVERY )); last=0; word=unknown
+  EVERY=${ANI_LOOK_EVERY:-21600}; next=$(( $(date +%s) + EVERY )); last=0; word=unknown; ov=""; os=no
+  # The offer the governor reads: the version, whether it is a signed one, and whether it installs without a question.
+  offer() { auto=off; [ "$os" = yes ] && automatic && auto=on
+    printf 'version=%s\nauto=%s\nsigned=%s\n' "$ov" "$auto" "$os" > "$IN/offer.new" && mv "$IN/offer.new" "$IN/offer"; }
   while sleep "${ANI_WATCH_STEP:-5}" && [ -d "$IN" ]; do
     if [ -f "$OUT/ready" ]; then rm -f "$PREV/unproven" "$OUT/ready"; fi
+    # "always keep me updated" / "stop automatic updates" in the chat: set it, and say so in the offer at once.
+    if standing "$OUT" && [ -n "$ov" ] && [ -f "$IN/offer" ]; then offer; fi
     now=$(date +%s); asked=""
     if [ -f "$OUT/check" ]; then rm -f "$OUT/check"; asked=1; fi
     [ -n "$asked" ] || [ "$now" -ge "$next" ] || continue
@@ -140,9 +165,9 @@ if [ "$MODE" = watch ]; then
       got=$(sh "$GOVDIR/upgrade.sh" look "$LAUNCHER" 2>/dev/null); last=$now; next=$((now + EVERY))
       case "$got" in
         *" signed"|*" built")
-          auto=off; case "$got" in *" signed") automatic && auto=on ;; esac
-          word=newer; printf 'version=%s\nauto=%s\n' "${got% *}" "$auto" > "$IN/offer.new" && mv "$IN/offer.new" "$IN/offer" ;;
-        newest) word=newest; rm -f "$IN/offer" ;;
+          os=no; case "$got" in *" signed") os=yes ;; esac
+          word=newer; ov=${got% *}; offer ;;
+        newest) word=newest; ov=""; rm -f "$IN/offer" ;;
         *) word=unknown ;;
       esac
     fi

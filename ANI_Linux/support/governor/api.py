@@ -261,7 +261,7 @@ def ask(text, uid=None):
         return ("To give me a name, type it in ANI's chat window on this computer. For now I am %s."
                 % gov.ani_name()), None
     if selfrestart.wanted(text or ""):          # never left to the model, which would say it had done it
-        return selfrestart.NOT_HERE, None
+        return selfrestart.away_answer(text, gov.manifest.get("version")), None
     stop = governor.gate.quit_reply(text, api=True)     # how to stop ANI, worded for someone who is not at its window
     if stop:
         _REQ.keep = stop
