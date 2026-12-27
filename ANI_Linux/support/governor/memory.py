@@ -31,6 +31,17 @@ AGE = os.environ.get("ANI_AGE", "/usr/bin/age")
 
 MAX_FACTS = 30          # facts kept
 RECENT_ENTRIES = 12     # lines of the most recent day given to the model
+# Start-up memory digest (Phil, DECISIONS 2026-12-27 00:41, task 38aa2e8f): "check the previous 24 hours of memories,
+# distill them into a short context, inject it into the model's context". The last 24 hours of chat, frozen at start,
+# go to the model as the person's own lines (what they told ANI, deduplicated) plus the last few lines said. Capped,
+# because the model is small and the whole system text is re-read at every start.
+DIGEST_HOURS = 24
+DIGEST_TAIL = 6         # the last lines said (person and ANI) given as they were
+DIGEST_LINES = 16       # the person's own earlier lines in the window, most recent kept
+DIGEST_LINE_CHARS = 160
+DIGEST_CHARS = 1600     # all the person's lines together
+ONE_PER_KIND = ("name", "place", "age")    # a new one replaces the old one
+SELF_RE = re.compile(r"(?<![^\W_])(?:i|i'm|i've|i'd|i'll|im|my|mine|myself)(?![^\W_])", re.I)
 ENTRY_CHARS = 220       # each of those lines is cut to this length
 
 # Wake-up rule (Phil, DECISIONS 2026-12-23 18:57, task f836944a): capture first, attribute after. What ANI hears
@@ -98,11 +109,16 @@ def parse(line):
 
 
 # --- how memory is shown: the chat's /memory and the host's ani-memory show and export use the same words ----------
+def fact_phrase(kind, text):
+    """A fact in the person's own terms: "Your name is Sam", "You live in Thorold, ON", "You are 56 years old"."""
+    return {"name": "Your name is %s", "place": "You live in %s", "age": "You are %s years old"}.get(kind, "%s") % text
+
+
 def fact_text(line):
     """One fact as /memory shows it: "Your name is Sam (learned 13 Dec 2026)"."""
     ts, kind, text = parse(line)
     text = safetext.clean(text)
-    return "%s (learned %s)" % ("Your name is " + text if kind == "name" else text, local(ts, "%d %b %Y"))
+    return "%s (learned %s)" % (fact_phrase(kind, text), local(ts, "%d %b %Y"))
 
 
 def chat_text(line):
@@ -144,6 +160,14 @@ def decrypt(path):
 LIKE_RE = re.compile(r"\bi (?:really |also |do not |don't |don\u2019t |dont )?"
                      r"(?:like|love|prefer|enjoy|hate|dislike)\b[^.!?\n]{2,80}", re.I)
 KEEP_RE = re.compile(r"\bremember(?: that|:)\s+([^\n]{3,120})", re.I)
+# Where the person lives and how old they are (task 38aa2e8f: "Did you know I live in Thorold, ON ?" was lost at the
+# next start). Only the person's own first-person statement, even inside a question ("did you know I live in X?"),
+# never a question about it ("where do I live?", "do I live in X?"). A place starts with a capital letter, so
+# "I live in fear" is not a place; it may carry a region after a comma ("Thorold, ON").
+PLACE_RE = re.compile(r"\b(?i:(?:i (?:live|am living|'m living|reside)|i'm based|i am based|my home is|i moved)"
+                      r" (?:in|to|near)) ((?:[A-Z][\w'.-]*)(?: [A-Z][\w'.-]*){0,3}(?:, ?[A-Z][\w.]*(?: [A-Z][\w.]*)?)?)")
+AGE_RE = re.compile(r"\b(?:i(?:'m| am) (\d{1,3}) (?:years? old|yrs? old|years of age)|my age is (\d{1,3})\b)", re.I)
+ASKED_BEFORE_RE = re.compile(r"\b(?:do|does|did|don't|didn't|can|could|should|would|will|where|am)\s+$", re.I)
 
 
 # --- names -----------------------------------------------------------------------------------------------------
@@ -288,7 +312,9 @@ def find_facts(text):
     and only when the person stated it themselves, which is their consent:
       - their name, when they introduce themselves ("my name is Sam", in 14 languages);
       - anything after "remember" ("remember that my sister is Ana");
-      - a first-person liking or dislike in a statement ("I like growing tomatoes"), never in a question.
+      - a first-person liking or dislike in a statement ("I like growing tomatoes"), never in a question;
+      - where they live ("I live in Thorold, ON") and their age ("I am 56 years old"), in their own first-person
+        words, also inside a question ("did you know I live in Thorold?"), never a question about it ("do I live").
     Nothing else is saved: not ANI's answers (save_turn reads only `you`), not tool results, not other people's
     turns. A turn with none of the three leaves facts.age exactly as it was. /memory shows the person every fact."""
     text = text.replace("\u2019", "'")
@@ -301,6 +327,14 @@ def find_facts(text):
         got = (name, m.start(), m.end() + used) if name else None
     if got or wrong:
         found.append(("name", got[0] if got else ""))
+    for kind, rule in (("place", PLACE_RE), ("age", AGE_RE)):
+        for m in rule.finditer(text):
+            # "i" is matched case-blind; PLACE_RE is case-sensitive so the place needs its capital letter
+            if not ASKED_BEFORE_RE.search(text[:m.start()]):
+                said = next(g for g in m.groups() if g)
+                if kind != "age" or 0 < int(said) < 130:
+                    found.append((kind, said.strip(" ,.")))
+                break
     m = KEEP_RE.search(text)
     if m:
         note = text[m.start(1):m.end(1)]
@@ -351,6 +385,8 @@ class Memory:
         self.could_save_at_start = self.can_save   # False: the chat window said at the start it cannot remember
         self.held = []             # (you, ani, time) said but not on disk yet; written as soon as memory works
         self.facts_unwritten = False   # facts learned from a held turn, known for this chat, not on disk yet
+        self.window = []           # the lines of the last DIGEST_HOURS before this chat started, frozen at start
+        self.started = now_utc()
         files = self.files()
         if not files:
             self.state = "first"
@@ -364,6 +400,9 @@ class Memory:
             if days:
                 self.recent_day = days[-1]
                 self.recent = self.read_day(days[-1])
+                for d in days[-2:-1]:                   # the day before: the 24 hours can span two UTC days
+                    self.read_day(d)
+            self.window = self._window()
             self.state = "known"
         except OSError:
             self.state = "locked"
@@ -390,8 +429,44 @@ class Memory:
         return list(self.days[day])
 
     def name(self):
-        names = [parse(l)[2] for l in self.facts if parse(l)[1] == "name"]
-        return names[-1] if names else ""
+        return self.fact("name")
+
+    def fact(self, kind):
+        """The latest fact of one kind ("name", "place", "age"), or ""."""
+        got = [parse(l)[2] for l in self.facts if parse(l)[1] == kind]
+        return got[-1] if got else ""
+
+    def _window(self):
+        """Every line said in the DIGEST_HOURS before this chat started, oldest first, from the days read so far."""
+        since = stamp(self.started - datetime.timedelta(hours=DIGEST_HOURS))
+        start = stamp(self.started)
+        out = [l for d in sorted(self.days) for l in self.days[d] if since <= parse(l)[0] <= start]
+        return sorted(out, key=lambda x: parse(x)[0])
+
+    def digest(self):
+        """The distilled last 24 hours (Phil 2026-12-27 00:41): (the person's own earlier lines, the last lines said).
+        Plain rules, no model: the person's lines are kept (never ANI's, which can be wrong, e.g. a rename the
+        governor never made), repeats and one-word replies dropped, cut to DIGEST_LINES / DIGEST_CHARS, most recent
+        kept. The last DIGEST_TAIL lines (both sides) are given as they were, so ANI can pick up where it left off."""
+        tail = self.window[-DIGEST_TAIL:]
+        mine, seen = [], set()
+        for l in reversed(self.window[:-DIGEST_TAIL] if len(self.window) > DIGEST_TAIL else []):
+            ts, who, text = parse(l)
+            text = one_line(text)[:DIGEST_LINE_CHARS]
+            if who != "YOU" or len(text.split()) < 3 or text.lower() in seen or text.startswith("/"):
+                continue
+            seen.add(text.lower())
+            mine.append("%s | YOU | %s" % (ts, text))
+        # What the person said about themselves ("I live in...", "my sister...", "I need...") goes first; other
+        # lines (questions about the world) fill what room is left. Most recent first within each.
+        own = [l for l in mine if SELF_RE.search(parse(l)[2])]
+        said, size = [], 0
+        for l in own + [l for l in mine if l not in own]:
+            n = len(parse(l)[2])
+            if len(said) < DIGEST_LINES and size + n <= DIGEST_CHARS:
+                said.append(l)
+                size += n
+        return sorted(said, key=lambda x: parse(x)[0]), tail
 
     def writable(self):
         """Can this memory be written right NOW? Looked up each time, so a key or volume that turns up in the middle
@@ -446,15 +521,15 @@ class Memory:
             return False
         before = list(self.facts)
         for kind, text in new:
-            if kind == "name":          # a new name replaces the old one; an empty one means "not my name"
-                self.facts = [l for l in self.facts if parse(l)[1] != "name"]
+            if kind in ONE_PER_KIND:    # a new name (place, age) replaces the old one; an empty name = "not my name"
+                self.facts = [l for l in self.facts if parse(l)[1] != kind]
                 if not text:
                     continue
             elif any(parse(l)[2].lower() == text.lower() for l in self.facts):
                 continue
             self.facts.append("%s | %s | %s" % (stamp(t), kind, text))
-        names = [l for l in self.facts if parse(l)[1] == "name"]
-        notes = [l for l in self.facts if parse(l)[1] != "name"][-(MAX_FACTS - 1):]
+        names = [l for l in self.facts if parse(l)[1] in ONE_PER_KIND]
+        notes = [l for l in self.facts if parse(l)[1] not in ONE_PER_KIND][-(MAX_FACTS - len(names)):]
         self.facts = names + notes
         if write:
             encrypt_to(self.path("facts"), "\n".join(self.facts) + "\n")
@@ -487,6 +562,8 @@ class Memory:
         last = max(by_day)
         if self.recent_day is None or last >= self.recent_day:
             self.recent_day, self.recent = last, list(self.days[last])
+        self.started = max(self.started, now_utc())
+        self.window = self._window()
         return n
 
     def attach_own(self, uid, created="", pending=None):
@@ -535,7 +612,7 @@ class Memory:
         """A fact as /memory shows it, without the date: "Your name is Robin", "I like pizza"."""
         ts, kind, text = parse(line)
         text = safetext.clean(text)
-        return "Your name is " + text if kind == "name" else text
+        return fact_phrase(kind, text)
 
     def matching_facts(self, words):
         """/forget WORDS (V1-MEMORY-IAM-PLAN 2026-12-18, section 2): the facts in which EVERY typed word appears,
@@ -584,8 +661,19 @@ class Memory:
             for l in self.facts:
                 ts, kind, text = parse(l)
                 out.append("- Their name is %s." % text if kind == "name" else
-                           "- They told you: %s (%s)" % (text, local(ts, "%d %b %Y")))
-        shown = [(self.recent_day, self.recent[-RECENT_ENTRIES:], "Your most recent earlier chat with them")]
+                           "- They live in %s." % text if kind == "place" else
+                           "- They told you they are %s years old (%s)." % (text, local(ts, "%d %b %Y"))
+                           if kind == "age" else "- They told you: %s (%s)" % (text, local(ts, "%d %b %Y")))
+        said, tail = self.digest()
+        if said:
+            out.append("What the person told you in the last %d hours, oldest first:" % DIGEST_HOURS)
+            for l in said:
+                ts, who, text = parse(l)
+                out.append("- %s (%s)" % (text, local(ts)))
+        if tail:
+            shown = [(self.recent_day, tail, "The end of your most recent earlier chat with them")]
+        else:       # nothing in the last 24 hours: the most recent day, as before
+            shown = [(self.recent_day, self.recent[-RECENT_ENTRIES:], "Your most recent earlier chat with them")]
         shown += [(d, ls[-RECENT_ENTRIES:], "An older chat they asked about") for d, ls in self.asked[-1:]]
         for day, lines, title in shown:
             if lines:

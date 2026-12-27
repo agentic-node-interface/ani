@@ -15,6 +15,7 @@ import datetime
 import http.client
 import json
 import os
+import re
 import socket
 import threading
 
@@ -311,6 +312,23 @@ def tool_config(line):
 USE_OF = {"tailscale": "tailscale", "web_search": "web_search", "web_fetch": "web_fetch", "time": "situation", "reach": "situation", "registry": "situation", "nodes": "nodes", "memory": "memory"}
 
 
+# A search about the weather and the like with no place in it is about where the person lives (task 38aa2e8f: after
+# a restart "What is the weather forecast?" came back for Florida). Only when memory knows the place and the person
+# named none: "weather in Paris" stays Paris.
+LOCAL_RE = re.compile(r"\b(weather|forecast|temperature|snow(ing|fall)?|rain(ing)?|storms?|sunrise|sunset|"
+                      r"near me|nearby|local)\b", re.I)
+NAMED_PLACE_RE = re.compile(r"\b(in|at|for|near|around|of)\s+[A-Z]")
+
+
+def local_query(line, mem):
+    place = mem.fact("place") if mem is not None and hasattr(mem, "fact") else ""
+    if not place or not LOCAL_RE.search(line or "") or NAMED_PLACE_RE.search(line):
+        return line
+    if place.split(",")[0].strip().lower() in line.lower():
+        return line
+    return line.rstrip(" ?.!") + " in " + place
+
+
 def run_tool(name, caps, mem, line=""):
     """The governor runs the one tool the model asked for. Returns a plain sentence, or '' for none."""
     if name in USE_OF:
@@ -332,7 +350,7 @@ def run_tool(name, caps, mem, line=""):
         if name == "config":
             return tool_config(line)
         if name == "web_search":
-            return web_search(line) if search_ready() else "Web search is not working right now."
+            return web_search(local_query(line, mem)) if search_ready() else "Web search is not working right now."
         if name == "tailscale":
             return tool_tailscale()
         if name == "web_fetch":
