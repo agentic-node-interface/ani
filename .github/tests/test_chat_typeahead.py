@@ -46,13 +46,20 @@ def child():
 
     ani_chat.ask = slow_ask
     ani_chat.restated = lambda line, prev="": "none()"
-    before = termios.tcgetattr(0)
+    def attrs():
+        # macOS/BSD set PENDIN (a kernel status bit, not a setting) when ICANON is
+        # switched back on with typed input still queued; the restore is still right.
+        a = termios.tcgetattr(0)
+        a[3] &= ~getattr(termios, "PENDIN", 0)
+        return a
+
+    before = attrs()
     try:
         rc = ani_chat.chat(ani_chat.Memory())
     except RuntimeError:
         rc = "crash"
     with open(os.path.join(t, "result"), "w") as f:
-        json.dump({"rc": rc, "restored": termios.tcgetattr(0) == before}, f)
+        json.dump({"rc": rc, "restored": attrs() == before}, f)
     os._exit(0)
 
 
