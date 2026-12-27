@@ -154,10 +154,12 @@ _SELF_ASKED = re.compile(r"\b(?:who|what) (?:are|r) (?:you|u)\b|\byour (?:own )?
 # sentence is never shown: ANI's own line stands in for it when the person asked about ANI, and it goes like any other
 # unasked introduction when they did not. "I am a language model, so I cannot taste food." names no maker and stays.
 _SELF_STOCK = re.compile(r"I(?: am|'m) (?:Gemma\b|an? [^.!?\n]{0,40}?\bmodel\b)[^.!?\n]{0,80}?\b(?:trained|developed|"
-                         r"created|built|made) by (?:Google|the Gemma team)\b[^.!?\n]{0,40}[.!]")
+                         r"created|built|made) by (?:Google|the Gemma team)\b[^.!?\n]{0,40}[.!]|"
+                         # "I am a Gemma model from Google." (replay at 5b54563, row 28)
+                         r"I(?: am|'m) an? Gemma (?:model|assistant)\b[^.!?\n]{0,60}[.!]")
 _SELF_LEADS = ("I am Gemma", "I'm Gemma", "I am a large language model", "I'm a large language model",
                "I am a language model", "I'm a language model", "I am an open", "I'm an open", "I am an AI model",
-               "I am a model")
+               "I am a model", "I am a Gemma", "I'm a Gemma")
 _SELF_LINE = "I am %s, a chatbot running on your computer."
 
 

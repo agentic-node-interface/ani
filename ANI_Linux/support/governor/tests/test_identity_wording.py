@@ -57,13 +57,20 @@ check("row 31: the introduction in the middle of an unasked answer goes",
       got == "I understand you said I crashed. I am currently back online. What can I do for you?", got)
 check("row 31: one calm line", len(got) <= 220 and "Gemma" not in got and "chatbot" not in got, got)
 
+got = run("I am back online. I apologize for the interruption. I am a language model created by the Gemma team. "
+          "I don't have an age. I am a computer program.")
+check("row 31 at 5b54563: the stock line in the middle of an unasked answer goes", got ==
+      "I am back online. I apologize for the interruption. I don't have an age. I am a computer program.", got)
+
 # 2. Gemma's stock lines, every wording seen, every piece size.
 STOCK = ("I am a large language model, trained by Google.",
          "I'm a large language model, trained by Google.",
          "I am a large language model trained by Google DeepMind.",
          "I am Gemma, an open-weights AI model created by the Gemma team at Google DeepMind.",
          "I am an open weights model, created by the Gemma team.",
-         "I am a language model developed by Google!")
+         "I am a language model developed by Google!",
+         "I am a language model created by the Gemma team.",      # replay at 5b54563, rows 28 and 31
+         "I am a Gemma model from Google.")
 for s in STOCK:
     for step in (1, 4, 500):
         got = run(s + " Paris is the capital of France.", step=step)
