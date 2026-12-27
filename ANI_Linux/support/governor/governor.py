@@ -1240,7 +1240,12 @@ class Governor:
         if away and fn == "rename" and args["target"] != "agent":
             log("intent: rename user -> answer as usual (not at the chat window)")
             return None
-        log("intent: %s%s -> fixed" % (fn, " " + args["target"] if fn == "rename" else ""))
+        log("intent: %s%s -> %s" % (fn, " " + args["target"] if fn == "rename" else "", "ask" if args.get("ask") else "fixed"))
+        if args.get("ask"):                     # "go by Bob" names nobody: ask, and name ANI only on the person's yes
+            if away:
+                return NAME_AWAY % self.ani_name(), "fixed"
+            self.offered = args["name"]
+            return intent.OFFER % args["name"], "agent"
         if fn == "rename" and args["target"] == "agent":
             return (NAME_AWAY % self.ani_name(), "fixed") if away else (self.give_name(args["name"]), "agent")
         if fn == "rename":
@@ -2083,6 +2088,13 @@ def _chat(gov):
                 print("\n" + note)
             continue
         typeahead.hold()                        # from here to the next prompt typed keys are kept, not shown
+        offered, gov.offered = getattr(gov, "offered", ""), ""
+        said = intent.offer_answer(line) if offered else None  # the answer to "Do you want my name to be Bob?"
+        if said is not None:
+            answer = safetext.clean(gov.give_name(offered) if said else "Okay. I am still %s." % gov.ani_name())
+            print("\n" + answer)
+            history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+            continue
         gov.prev = history[-1]["content"] if history else ""    # ANI's last answer: "sure" after an offer to search
         reply, lang = gov.gate(line)
         if gov.replay:                          # "yes" to the internet question: the waiting query is answered now

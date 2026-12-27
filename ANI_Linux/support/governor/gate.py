@@ -127,7 +127,7 @@ LANG_NAMES = {"en": "English", "es": "Spanish", "fr": "French", "pt": "Portugues
               "hi": "Hindi", "ar": "Arabic", "fa": "Persian", "ru": "Russian", "id": "Indonesian", "de": "German",
               "ja": "Japanese", "ko": "Korean", "it": "Italian"}
 STOP = {
-    "en": "the you what who how is are i my me can do your and of to it this that please a an for at in on with "
+    "en": "the as you what who how is are i my me can do your and of to it this that please a an for at in on with "
           "from about be have has will should would there some any one give tell need not all or if get why when where",
     "es": "el la los las qué que quién quien cómo como eres es mi me puedes por favor y de un una hola gracias",
     "fr": "le la les qui que quoi comment es tu je mon moi peux vous et de un une bonjour merci est",
@@ -159,6 +159,7 @@ def language(text):
     if re.search(r"[ß]|\b\w*[äöü]\w*\b", text.lower()) and not re.search(r"[ãõç]", text.lower()):
         return "de"
     scores = {k: sum(w in s for w in words) for k, s in STOP.items()}
+    scores["pt"] += bool(re.search(r"[ãõ]", text.lower()))     # "as casas são bonitas": "as" is English too
     best = max(scores, key=lambda k: (scores[k], k == "en"))
     return best if scores[best] > 0 else "en"
 

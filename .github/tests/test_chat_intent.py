@@ -196,5 +196,32 @@ if CAN_AGE:
 else:
     print("(no sh here: the memory-on-disk checks 3 run on Linux and macOS)")
 
+# 4. Naming orders and titles (governor task be7edb73): the second recording, and "go by Bob" asks before naming.
+with open(os.path.join(GOV, "tests", "fixtures", "intent_recorded_2.jsonl"), encoding="utf-8") as f:
+    ROWS2 = [json.loads(l) for l in f if l.strip()]
+if intent is not None:
+    drift2 = []
+    for r in ROWS2:
+        theirs = intent.accept(*intent.read(r["raw"]), r["line"]) if intent.worth_asking(r["line"]) else None
+        mine = c.accept_call(*c.read_call(r["raw"]), r["line"]) if c.worth_asking(r["line"]) else None
+        if mine != theirs:
+            drift2.append((r["line"], mine, theirs))
+    check("4: the governor's call on all %d lines of the second recording" % len(ROWS2), not drift2, drift2)
+EXTRA["go by Bob"] = 'rename(target="user", name="Bob")'
+EXTRA["address me as Dr. Bell"] = 'rename(target="user", name="Dr. Bell")'
+out, mem = run(["go by Bob"])
+check("4: 'go by Bob' -> the name question, nothing renamed", "Do you want my name to be Bob? (yes or no)" in out
+      and "From now on" not in out, out)
+out, mem = run(["go by Bob", "no"])
+check("4: 'no' keeps the name", "I am still" in out and "From now on" not in out, out)
+out, mem = run(["go by Bob", "tell me a joke", "yes"])
+check("4: a 'yes' two lines later names nothing", "From now on" not in out, out)
+out, mem = run(["go by Bob", "yes", "what is your name"])
+check("4: 'go by Bob' then 'yes' renames ANI", "From now on my name is Bob." in out and mem.ani_name() == "Bob", out)
+check("4: 'address me as Dr. Bell' names the person, title kept",
+      c.accept_call(*c.read_call(EXTRA["address me as Dr. Bell"]), "address me as Dr. Bell")
+      == ("rename", {"target": "user", "name": "Dr. Bell"}) and dict(c.find_facts("my name is Dr. Bell"))["name"] == "Dr. Bell"
+      and dict(c.find_facts("call me Sam. Bell is my town"))["name"] == "Sam")
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
