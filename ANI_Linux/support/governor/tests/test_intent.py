@@ -64,6 +64,8 @@ def fake_ask(messages, **kw):
     MODEL.append(messages)
     if "being named" in messages[0]["content"]:
         return "keep"
+    if "pick another name for you" in messages[-1]["content"]:
+        return "To give me a name, type: I'll call you NAME."      # the hint the model is told to give
     return "What name would you like me to use?" if "name you something else" in messages[-1]["content"] else "Okay."
 
 
@@ -257,6 +259,23 @@ MODEL.clear()
 out = console(new_gov(), ["I want your name to be Zed"])
 check("no answer from the model for the restating -> the normal answer, no rename", len(MODEL) == 1
       and identity.load()["name"] == "Luna", out)
+
+# After ANI's own hint on how to name it, a short line with a name is the name (task be2442f1).
+governor.restated = fake_restated
+EXTRA["How about Kai?"] = 'rename(target="agent", name="Kai")'
+EXTRA["How about Moe?"] = 'rename(target="agent", name="Moe")'
+check("the naming hint counts as ANI asking for a name", intent.asked_name("To give me a name, type: I'll call you NAME.")
+      and not intent.asked_name("To quit, type /exit.") and not intent.asked_name("I can give you a name for that plant."))
+out = console(new_gov(), ["what is the tallest mountain", "How about Moe?"])
+check("a name offered after an ordinary answer is not a rename", identity.load()["name"] == "Luna", out)
+HINT = "To give me a name, type: I'll call you NAME."
+check("after the hint the model's 'user' target is read as ANI, unless the line is about the person",
+      intent.accept("rename", {"target": "user", "name": "Kai"}, "How about Kai?", HINT) == ("rename", {"target": "agent", "name": "Kai"})
+      and intent.accept("rename", {"target": "user", "name": "Kai"}, "my name is Kai", HINT) == ("rename", {"target": "user", "name": "Kai"})
+      and intent.accept("rename", {"target": "user", "name": "Kai"}, "How about Kai?", "Mount Everest is the tallest.") is None)
+out = console(new_gov(), ["can I pick another name for you", "How about Kai?"])
+check("'How about Kai?' right after the naming hint renames ANI, by the governor", identity.load()["name"] == "Kai"
+      and "my name is Kai" in out, (identity.load()["name"], out))
 
 # the log never carries what the person typed
 with open(os.environ["ANI_LOG"], encoding="utf-8") as f:

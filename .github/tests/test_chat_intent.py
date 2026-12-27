@@ -67,6 +67,25 @@ if intent is not None:
             same_call.append((r["line"], mine, theirs))
     check("1: read and accept give the governor's call on all recorded lines", not same_call, same_call)
     check("1: the menu the model sees is the governor's", c.INTENT_SYSTEM == intent.SYSTEM and c.INTENT_USER == intent.USER)
+    # Lines the recording does not cover (governor 24c9495, task be2442f1: a name right after the naming hint).
+    HINT = "To give me a name, type: I'll call you NAME."
+    more = [('rename(target="user", name="Bob")', "How about Bob?", HINT),
+            ('rename(target="user", name="Bob")', "Bob", HINT),
+            ('rename(target="user", name="Bob")', "my name is Bob", HINT),
+            ('rename(target="agent", name="Bob")', "How about Bob?", "What name would you like me to use?"),
+            ('rename(target="user", name="Bob")', "How about Bob?", "Okay."),
+            ("quit()", "how do I quit", HINT)]
+    drift = []
+    for raw, line, prev in more:
+        theirs = intent.read(raw)
+        theirs = intent.accept(theirs[0], theirs[1], line, prev)
+        mine = c.accept_call(*c.read_call(raw), line, prev)
+        if mine != theirs or c.asked_name(prev) != intent.asked_name(prev) or \
+                c.worth_asking(line, prev) != intent.worth_asking(line, prev):
+            drift.append((line, prev, mine, theirs))
+    check("1: and on lines the recording does not cover (the naming hint)", not drift, drift)
+    check("1: 'How about Bob?' after the naming hint renames ANI",
+          c.accept_call(*c.read_call(more[0][0]), more[0][1], HINT) == ("rename", {"target": "agent", "name": "Bob"}))
 
 
 # 2. The chat loop: a stand-in model, typed lines from a list.

@@ -67,14 +67,18 @@ _YOU = re.compile(r"\b(?:you|your|yours|yourself|u|ur)\b", re.I)
 _ME = re.compile(r"\b(?:i|i'm|im|i'd|me|my|mine|myself)\b", re.I)
 _NET = re.compile(r"\b(?:internet|online|offline)\b", re.I)
 _CAP_WORD = re.compile(r"(?<=\s)[A-Z][^\W\d_]+")
-_NAME_ASKED = re.compile(r"\bname\b[^?]*\?\s*$", re.I)
+# ... or by saying how to name it ("To give me a name, type: I'll call you NAME."): the next short line is the name
+# just as much ("How about Bob?", task be2442f1: the model said "Okay, Bob" and nothing was renamed).
+_NAME_ASKED = re.compile(r"\bname\b[^?]*\?\s*$|\bto give me a name\b[^?\n]*$", re.I)
+_HINT = re.compile(r"\bto give me a name\b[^?\n]*$", re.I)
 _CALL = re.compile(r"([A-Za-z][A-Za-z0-9 _-]{0,40}?)\s*\((.*?)\)", re.S)
 
 WANTED = os.environ.get("ANI_WANTED_FILE", os.path.join(memory.MEM, "wanted-functions.jsonl"))
 
 
 def asked_name(prev):
-    """True when ANI's last answer ended by asking for a name ("What name would you like me to use?")."""
+    """True when ANI's last answer ended by asking for a name ("What name would you like me to use?") or by saying
+    how to give it one."""
     return bool(_NAME_ASKED.search((prev or "")[-200:]))
 
 
@@ -142,6 +146,10 @@ def accept(fn, args, line, prev=""):
         if target not in REGISTRY["rename"]["acts_on"] or not name:
             return None
         answering = asked_name(prev) and len(line.split()) <= 4
+        # Right after ANI said how to give it a name, a short line that says nothing about the person names ANI,
+        # whichever target the model wrote (the hint's "I'll call you NAME" made it write "user"; task be2442f1).
+        if target == "user" and answering and _HINT.search((prev or "")[-200:]) and not _ME.search(line):
+            target = "agent"
         if target == "agent" and not (_YOU.search(line) or answering):
             return None
         if target == "user" and not _ME.search(line):
