@@ -292,6 +292,10 @@ def _ask(text, uid=None):
         # read-only here, so a place they only asked about is said as that, with no yes/no question.
         _REQ.keep = governor.where_reply(mem, away=True)[0]
         return _REQ.keep, None
+    if (getattr(mem, "on", False) and getattr(mem, "state", "") != "locked" and hasattr(mem, "wants")
+            and governor.WANT_Q.match((text or "").replace("\u2019", "'"))):
+        _REQ.keep = governor.want_reply(mem)        # what they said they want: their own lines, quoted (task 7c7690b7)
+        return _REQ.keep, None
     reply, lang = gov.gate(text, say=lambda _msg: None)
     if (reply is None and lang == "en" and not getattr(gov, "replay", "") and getattr(gov, "forced", None) is None
             and governor.intent.worth_asking(text, "")):

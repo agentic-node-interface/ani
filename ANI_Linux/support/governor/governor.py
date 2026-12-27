@@ -2020,6 +2020,23 @@ _PLACE_YES = re.compile(r"^\W*(yes|yeah|yep|yup|correct|right|that's right|that 
 _PLACE_NO = re.compile(r"^\W*(no|nope|nah|not really|i don't|i do not|it isn't|it is not)\b", re.I)
 
 
+# --- what the person said they want (task 7c7690b7) --------------------------------------------------------------
+# "What do I desire?" is answered by the governor from the person's own lines, never by the model (which in 3 of 14
+# replays named the questions they had asked, or searched the web for "desire"). Their words are quoted, not restated.
+WANT_Q = re.compile(r"^\W*(?:(?:do|did|can) you (?:know|remember|tell me) )?what (?:do i|i|is it (?:that )?i|did i say i) "
+                    r"(?:desire|want|wish for)\W*$|^\W*what (?:are|were) my (?:desires|wants|wishes)\W*$", re.I)
+WANT_TOLD = "Going by what you told me, you said: %s."
+WANT_UNKNOWN = ("You have not told me what you want in our recent chats. I only know the questions you asked me.")
+
+
+def want_reply(mem):
+    """The governor's answer to "What do I desire?": the person's own "I need/want ..." lines, quoted."""
+    said = ['"%s"' % (w[0].upper() + w[1:]) for w in mem.wants()]
+    if not said:
+        return WANT_UNKNOWN
+    return WANT_TOLD % (said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1])
+
+
 def where_reply(mem, away=False):
     """(the governor's answer to "Where do I live?", the place it asked about or "")."""
     place, kind = mem.home_guess()
@@ -2451,6 +2468,8 @@ def _chat(gov):
             answer = place_answer(mem, asked_place, line) if asked_place else None
             if answer is None and WHERE_Q.match(line.replace("\u2019", "'")):
                 answer, gov.place_q = where_reply(mem)
+            if answer is None and WANT_Q.match(line.replace("\u2019", "'")):
+                answer = want_reply(mem)
             if answer is not None:
                 print("\n" + answer)
                 history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]

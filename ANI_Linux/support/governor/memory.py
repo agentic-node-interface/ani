@@ -212,6 +212,19 @@ def places_in(text):
 
 
 ASKED_BEFORE_RE = re.compile(r"\b(?:do|does|did|don't|didn't|can|could|should|would|will|where|am)\s+$", re.I)
+# What the person said they want or need, in their own first-person words (task 7c7690b7: "What do I desire?" was
+# answered by the model, which named the questions the person had asked, not "I need a girlfriend"). Never a question
+# ("do I need a visa?"), never an order to ANI ("I want you to..."), never "I want to know/ask/see".
+WANT_RE = re.compile(r"(?<![^\W_])i(?: (?:really |just |still |also )?(?:need|want|desire|wish for|would like|"
+                     r"would love|am looking for)|'d (?:really )?(?:like|love)|'m looking for)"
+                     r"(?! (?:you|to (?:know|ask|see|check|hear|find out))(?![^\W_]))\s+[^.!?\n]{2,80}", re.I)
+MAX_WANTS = 3
+
+
+def wants_in(text):
+    """The person's own "I need/want ..." statements in one typed line, as they wrote them."""
+    text = one_line(text.replace("\u2019", "'"))
+    return [m.group(0).strip() for m in WANT_RE.finditer(text) if not ASKED_BEFORE_RE.search(text[:m.start()])]
 
 
 # --- names -----------------------------------------------------------------------------------------------------
@@ -502,6 +515,22 @@ class Memory:
             if got:
                 return got, kind
         return "", ""
+
+    def wants(self):
+        """What the person said they want or need, in their own words, most recent first, at most MAX_WANTS: from
+        the chats read at start (the last days) and this chat, held turns included. Read-only; nothing is saved as a
+        fact (the save rule is unchanged)."""
+        if not self.on or self.state == "locked":
+            return []
+        lines = sorted((l for d in self.days for l in self.days[d]), key=lambda x: parse(x)[0])
+        said = [parse(l)[2] for l in lines if parse(l)[1] == "YOU"] + [you for you, ani, t in self.held]
+        out, seen = [], set()
+        for text in reversed(said):
+            for w in reversed(wants_in(text)):
+                if w.lower() not in seen:
+                    seen.add(w.lower())
+                    out.append(w)
+        return out[:MAX_WANTS]
 
     def told_place(self, place):
         """The person answered yes to ANI's own "is that where you live?" (the governor checked the line was theirs
