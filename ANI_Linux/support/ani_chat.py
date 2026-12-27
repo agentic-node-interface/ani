@@ -144,9 +144,11 @@ def decrypt(path):
 
 # --- memory ----------------------------------------------------------------------------------------------------
 NOT_NAMES = {"later", "back", "when", "if", "tomorrow", "maybe", "a", "an", "the", "not", "now", "please",
-             "anytime", "sometime", "soon", "again", "on", "at", "in", "so", "very", "just"}
+             "anytime", "sometime", "soon", "again", "on", "at", "in", "so", "very", "just",
+             "today", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+             "morning", "evening", "afternoon"}
 NAME_RE = re.compile(r"\b(?:my name is|my name's|my name\u2019s|call me|i'm called|i\u2019m called|i am called)\s+"
-                     r"([^\W\d_][\w'\u2019-]{0,30})", re.I)
+                     r"((?:(?:dr|mr|mrs|ms|mx|prof|rev)\.\s+(?=[A-Z]))?[^\W\d_][\w'\u2019-]{0,30})", re.I)   # "Dr. Bell"
 LIKE_RE = re.compile(r"\bi (?:really |also |do not |don't |don\u2019t |dont )?"
                      r"(?:like|love|prefer|enjoy|hate|dislike)\b[^.!?\n]{2,80}", re.I)
 KEEP_RE = re.compile(r"\bremember(?: that|:)\s+([^\n]{3,120})", re.I)
@@ -590,7 +592,7 @@ INTENT_USER = '%sThe person says: "%s"\nHow would you write this as a single lin
 INTENT_PREV = 'The assistant just said: "%s"\n'
 INTENT_MAX_LINE = 120
 _SUBJECT = re.compile(
-    r"\b(?:name[ds]?|rename|call(?:ed)?|go(?:es)? by|quit|exit|leave|close|get out|log ?out|log ?off|stop|shut|"
+    r"\b(?:name[ds]?|rename|call(?:ed)?|go(?:es)? by|address(?:ed|ing)? (?:me|you|as)|refer(?:ring)? to (?:me|you)|quit|exit|leave|close|get out|log ?out|log ?off|stop|shut|"
     r"version|up to date|update[ds]?|latest|newest|internet|online|offline)\b", re.I)
 _YOU = re.compile(r"\b(?:you|your|yours|yourself|u|ur)\b", re.I)
 _ME = re.compile(r"\b(?:i|i'm|im|i'd|me|my|mine|myself)\b", re.I)
@@ -601,6 +603,13 @@ _CAP_WORD = re.compile(r"(?<=\s)[A-Z][^\W\d_]+")
 _NAME_ASKED = re.compile(r"\bname\b[^?]*\?\s*$|\bto give me a name\b[^?\n]*$", re.I)
 _HINT = re.compile(r"\bto give me a name\b[^?\n]*$", re.I)
 _CALL = re.compile(r"([A-Za-z][A-Za-z0-9 _-]{0,40}?)\s*\((.*?)\)", re.S)
+# "go by Bob": an order that opens with a naming word, ends with the name and names nobody. The model writes
+# target="user" for every such line, "go by Walmart" too, so ANI asks first (governor intent.py, task be7edb73).
+_ORDER = re.compile(r"\s*(?:(?:please|ok|okay|hey|now|so)[\s,]+)*(?:name[ds]?|rename|call(?:ed)?|go(?:es)? by)\b", re.I)
+_TAIL = re.compile(r"(?:[\s,]+(?:please|now|from now on|then|ok|okay))*[\s.!]*$", re.I)
+NAME_OFFER = "Do you want my name to be %s? (yes or no)"
+_YES = re.compile(r"\W*(?:yes|yeah|yep|yup|y|ok|okay|sure|please|please do|go ahead|do it|yes please)\W*$", re.I)
+_NO = re.compile(r"\W*(?:no|nope|nah|n|no thanks|no thank you|don't|do not)\W*$", re.I)
 _ONE_NAME = re.compile(r"[^\W\d_]{1,20}(?:['-][^\W\d_]{1,20})?")
 WANTED = os.environ.get("ANI_WANTED_FILE", os.path.join(MEM, "wanted-functions.jsonl"))
 
@@ -619,6 +628,18 @@ def valid_name(word):
     if len(w) > 20 or not _ONE_NAME.fullmatch(w) or w.lower() in NOT_NAMES:
         return ""
     return w[:1].upper() + w[1:]
+
+
+def offer_answer(line):
+    """The person's answer to NAME_OFFER: True for yes, False for no, None for anything else."""
+    return True if _YES.match(line or "") else False if _NO.match(line or "") else None
+
+
+def person_name(name):
+    """The name as the person's own name would be kept ("Phil", "Dr. Bell"): this program's own rule for
+    "my name is NAME" must read exactly this name, else ""."""
+    got = dict(find_facts("my name is %s" % name)).get("name", "") if name else ""
+    return got if got.lower() == (name or "").lower() else ""
 
 
 def asked_name(prev):
@@ -648,6 +669,8 @@ def intent_messages(line, prev=""):
 def read_call(text):
     """The model's reply as (function, args), read loosely. ("", {}) when nothing can be read. Nothing is run."""
     text = (text or "").strip().strip("`").strip()
+    if re.search(r"\bnone\s*\(", text):          # a reply that also says none() is no command
+        return "none", {}
     m = _CALL.match(text)
     if not m:
         word = re.sub(r"[\s-]+", "_", text.lower().strip(" .;"))
@@ -681,14 +704,23 @@ def accept_call(fn, args, line, prev=""):
     if fn not in INTENT_FUNCTIONS:
         return None
     if fn == "rename":
-        target, name = args.get("target"), valid_name(_written(args.get("name", ""), line))
-        if target not in ("agent", "user") or not name:
+        target, written = args.get("target"), _written(args.get("name", ""), line)
+        if target not in ("agent", "user"):
+            return None
+        name = valid_name(written)
+        if not name and target == "user":
+            name = person_name(written)         # "Dr. Bell": a person's name may carry a title
+        if not name:
             return None
         answering = asked_name(prev) and len(line.split()) <= 4
         # Right after ANI said how to give it a name, a short line that says nothing about the person names ANI,
         # whichever target the model wrote (governor 24c9495, task be2442f1).
         if target == "user" and answering and _HINT.search((prev or "")[-200:]) and not _ME.search(line):
             target = "agent"
+        if (target == "user" and not answering and not _ME.search(line) and not _YOU.search(line)
+                and valid_name(written) and written[:1].isupper() and _ORDER.match(line)
+                and _TAIL.fullmatch(line[line.lower().rfind(written.lower()) + len(written):])):
+            return fn, {"target": "agent", "name": name, "ask": True}      # "go by Bob": ask before naming ANI
         if target == "agent" and not (_YOU.search(line) or answering):
             return None
         if target == "user" and not _ME.search(line):
@@ -741,6 +773,8 @@ def intent_reply(mem, line, prev=""):
     if call is None:
         return None
     fn, args = call
+    if args.get("ask"):                         # "go by Bob" names nobody: the chat loop names ANI only on a yes
+        return NAME_OFFER % args["name"], "offer", args["name"]
     if fn == "rename" and args["target"] == "agent":
         if mem.state == "locked":
             return "I can't change my name right now: I could not open my memory. I am %s." % mem.ani_name(), "agent"
@@ -835,6 +869,7 @@ def chat(mem):
 
 def _chat(mem):
     history = []
+    offered = ""                            # the name in ANI's "Do you want my name to be Bob?", for one turn
     system = lambda: {"role": "system", "content": system_text(mem.ani_name()) + mem.for_model()}
     if mem.state == "first" and mem.on and not mem.can_save:
         print("\nNote: ANI's memory could not be set up, so this chat will not be remembered.")
@@ -898,6 +933,20 @@ def _chat(mem):
         hold()                              # from here to the next prompt typed keys are kept, not shown
         prev = history[-1]["content"] if history else ""
         got = None
+        said = offer_answer(line) if offered else None
+        if said is not None:                # the answer to "Do you want my name to be Bob?"
+            name, offered = offered, ""
+            if not said:
+                answer = "Okay. I am still %s." % mem.ani_name()
+            elif mem.state == "locked":
+                answer = "I can't change my name right now: I could not open my memory. I am %s." % mem.ani_name()
+            else:
+                mem.set_ani_name(name)
+                answer = "Thank you. From now on my name is %s." % name
+            print("\n" + answer)
+            history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+            continue
+        offered = ""
         if p not in ("who are you", "what are you") and worth_asking(line, prev):
             # No fixed rule took it, and it may be a command to ANI in the person's own wording (task 15bfb51d).
             try:
@@ -905,6 +954,8 @@ def _chat(mem):
             except KeyboardInterrupt:       # Ctrl+C while the model restates: stops this turn, as for an answer
                 print()
                 continue
+            if got and got[1] == "offer":
+                offered, got = got[2], (got[0], "agent")
             if got and got[1] == "agent":   # ANI's new name: not a fact about the person, not a saved turn
                 print("\n" + got[0])
                 history += [{"role": "user", "content": line}, {"role": "assistant", "content": got[0]}]

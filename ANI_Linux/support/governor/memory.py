@@ -293,6 +293,7 @@ for _weak in (False, True):
             NAME_RULES.append((_phrases(_pair[_weak], _lang not in NO_SPACES), _lang, _weak))
 NOT_MY_NAME_RE = _phrases(NOT_MY_NAME, False)
 IT_IS_RE = re.compile(r"(?<![^\W_])(?:it's|it is)(?=\s)", re.I)       # "that's not my name, it's Robin"
+TITLE_RE = re.compile(r"\s*(dr|mr|mrs|ms|mx|prof|rev|sr|sra|mme|hr)\.\s+(?=[^\W\d_])", re.I)   # a title written with its full stop
 JA_KO_AFTER_RE = re.compile(r"(?:私は|わたしは|僕は|저는\s*)?([^\s、。！？]{1,10}?)(?:이)?(?:と申します|といいます|と言います|"
                             r"라고\s*합니다|라고\s*해요)")
 
@@ -314,6 +315,11 @@ def _name_after(rest, lang, weak):
             word = word[:4]
         bad = not word or any(word.startswith(w) for w in NOT_NAMES if not w.isascii())
         return ("", 0) if bad else (word, m.end())
+    titled = TITLE_RE.match(rest)                 # "Dr. Bell": the full stop after a title does not end the name
+    if titled:
+        name, used = _name_after(rest[titled.end():], lang, weak)
+        if name and name[0].isupper():
+            return ("%s. %s" % (titled.group(1)[:1].upper() + titled.group(1)[1:].lower(), name))[:40], titled.end() + used
     tokens = list(re.finditer(r"[^%s]+|[^\s]" % STOP_CHARS, rest))[:4]
     if not tokens:
         return "", 0

@@ -31,6 +31,7 @@ import gate  # noqa: E402
 import governor  # noqa: E402
 import identity  # noqa: E402
 import intent  # noqa: E402
+import memory  # noqa: E402
 
 passed = failed = 0
 
@@ -98,6 +99,8 @@ def console(gov, lines):
 
 
 def key(call):
+    if call and call[1].get("ask"):
+        return "ask:" + call[1]["name"]
     return "none" if not call else ":".join([call[0]] + [str(v) for v in call[1].values()])
 
 
@@ -132,8 +135,9 @@ for r in ROWS:
         not_asked += not go
         if call:
             fired.append((r["line"], key(call)))
-    elif key(call).lower() == r["want"].lower() or {key(call), r["want"]} == {"quit", "stop"}:
-        right += 1          # quit and stop share one fixed answer (how to leave, how to stop)
+    elif (key(call).lower() == r["want"].lower() or {key(call), r["want"]} == {"quit", "stop"}
+          or (r["line"], key(call)) == ("go by Bob", "ask:Bob")):
+        right += 1          # quit and stop share one fixed answer; "go by Bob" gets the yes/no name question
     elif call:
         wrong.append((r["line"], key(call)))
     else:
@@ -141,16 +145,55 @@ for r in ROWS:
 check("recorded: no ordinary question fires a function (32 lines)", fired == [], fired)
 check("recorded: about half of the ordinary questions never reach the model", not_asked >= 15, not_asked)
 check("recorded: no command gets the wrong function", wrong == [], wrong)
-check("recorded: at least 28 of 30 command wordings get their function", right >= 28, (right, missed))
-check("recorded: the two left to the model are 'go by Bob' and 'Dr. Bell'",
-      sorted(missed) == ["go by Bob", "please address me as Dr. Bell"], missed)
+check("recorded: all 30 command wordings get their function (task be7edb73)", right == 30 and missed == [], (right, missed))
+check("recorded: 'please address me as Dr. Bell' names the person, title kept",
+      intent.accept(*intent.read(RECORDED[("please address me as Dr. Bell", "")]), "please address me as Dr. Bell")
+      == ("rename", {"target": "user", "name": "Dr. Bell"}))
+check("recorded: 'go by Bob' names nobody, so it is a question to the person, not a rename",
+      intent.accept(*intent.read(RECORDED[("go by Bob", "")]), "go by Bob")
+      == ("rename", {"target": "agent", "name": "Bob", "ask": True}))
+
+# --- the second recording (2026-12-27 03:10, task be7edb73): naming orders, titles, and lines that only look like them
+with open(os.path.join(HERE, "fixtures", "intent_recorded_2.jsonl"), encoding="utf-8") as f:
+    ROWS2 = [json.loads(l) for l in f if l.strip()]
+fired2, asks2, bad2 = [], [], []
+for r in ROWS2:
+    go = intent.worth_asking(r["line"])
+    call = intent.accept(*intent.read(r["raw"]), r["line"]) if go else None
+    k = key(call)
+    if r["kind"] == "ordinary":
+        (asks2 if k.startswith("ask:") else fired2 if call else []).append((r["line"], k))
+    elif k.lower() != ("none" if r["want"] == "left" else r["want"].lower()):
+        bad2.append((r["line"], k, r["want"]))
+check("recording 2: no ordinary line fires a function (%d lines)" % sum(r["kind"] == "ordinary" for r in ROWS2),
+      fired2 == [], fired2)
+check("recording 2: every command wording does what is wanted (rename, the name question, or left to the model)",
+      bad2 == [], bad2)
+check("recording 2: the name question is put for a place or shop only when it is written like a name",
+      sorted(l for l, _ in asks2) == ["go by Amazon", "go by Toronto", "go by Uber", "go by Walmart"], asks2)
+for line in ("go by car", "go by Friday", "go by what Bob said", "go by Bob's house", "who goes by Bono", "call Bob",
+             "stop Bob", "call the dog Max", "name the baby Luna", "rename Bob", "Go by Niagara Falls"):
+    raw = next(r["raw"] for r in ROWS2 if r["line"] == line)
+    check("recording 2: %r neither renames nor asks" % line, intent.accept(*intent.read(raw), line) is None, raw)
+check("a reply that also says none() is no command",
+      intent.read('internet("on") and none() "is Dr. Bell online"') == ("none", {})
+      and intent.read('rename(target="agent", name="Bob"); quit()')[0] == "rename")
+check("a person's name may carry a title or two words; ANI's name is one word",
+      intent.person_name("Dr. Bell") == "Dr. Bell" and intent.person_name("Sam Smith") == "Sam Smith"
+      and intent.person_name("on the lease") == ""
+      and intent.accept("rename", {"target": "agent", "name": "Dr. Bell"}, "you are Dr. Bell now") is None)
+check("'address me as' reaches the model; the noun 'address' does not",
+      intent.worth_asking("address me as Dr. Bell") and intent.worth_asking("refer to me as Phil")
+      and not intent.worth_asking("what is my address") and not intent.worth_asking("address the letter to Dr. Bell"))
+check("yes and no to the name question", intent.offer_answer("yes") is True and intent.offer_answer("Sure.") is True
+      and intent.offer_answer("no") is False and intent.offer_answer("nope!") is False
+      and intent.offer_answer("yes what is the weather") is None and intent.offer_answer("who is Bob") is None)
 # what the model wrote for these without the checks: the reason the checks exist
 for line, why in (("what is the latest version of Ubuntu", "version() with no 'you'"),
                   ("my name is on the lease, is that a problem?", "a name that is not a name"),
                   ("is my phone up to date", "internet(on) first")):
     raw = RECORDED[(line, "")]
-    check("check stops: %s (%s)" % (line, why), intent.read(raw)[0] != "none"
-          and intent.accept(*intent.read(raw), line) is None, raw)
+    check("check stops: %s (%s)" % (line, why), intent.accept(*intent.read(raw), line) is None, raw)
 check("a name the person did not write is refused", intent.accept("rename", {"target": "agent", "name": "Leo"},
                                                                "can you pick a good name for you") is None)
 check("internet(on) without the word internet is refused", intent.accept("internet", {"state": "on"}, "can you look it up") is None)
@@ -276,6 +319,28 @@ check("after the hint the model's 'user' target is read as ANI, unless the line 
 out = console(new_gov(), ["can I pick another name for you", "How about Kai?"])
 check("'How about Kai?' right after the naming hint renames ANI, by the governor", identity.load()["name"] == "Kai"
       and "my name is Kai" in out, (identity.load()["name"], out))
+
+# "go by Bob" names nobody: ANI asks, and only the person's yes names it (task be7edb73)
+EXTRA["go by Bob"] = 'rename(target="user", name="Bob")'
+EXTRA["address me as Dr. Bell"] = 'rename(target="user", name="Dr. Bell")'
+out = console(new_gov(), ["go by Bob"])
+check("'go by Bob' -> the name question, nothing renamed yet", "Do you want my name to be Bob? (yes or no)" in out
+      and identity.load()["name"] == "Kai", out)
+out = console(new_gov(), ["go by Bob", "no"])
+check("'no' to the name question keeps the name", "I am still Kai." in out and identity.load()["name"] == "Kai", out)
+out = console(new_gov(), ["go by Bob", "what is the tallest mountain", "yes"])
+check("a 'yes' two lines later names nothing", identity.load()["name"] == "Kai" and "From now on" not in out, out)
+out = console(new_gov(), ["go by Bob", "yes"])
+check("'go by Bob' then 'yes' -> renamed and saved", "From now on my name is Bob." in out
+      and identity.load()["name"] == "Bob", out)
+check("and Bob survives a restart", "My name is Bob." in console(new_gov(), ["what is your name?"]))
+g = new_gov()
+out = console(g, ["address me as Dr. Bell"])
+check("'address me as Dr. Bell' -> the person's name is Dr. Bell, ANI keeps its own", g.mem.name() == "Dr. Bell"
+      and "Dr. Bell" in out and identity.load()["name"] == "Bob", (g.mem.name(), out))
+check("'my name is Dr. Bell' keeps the title too (the fixed wording)", memory.find_name("my name is Dr. Bell")[0] == "Dr. Bell"
+      and memory.find_name("call me Mrs. Mary Smith ok")[0] == "Mrs. Mary Smith"
+      and memory.find_name("my name is Sam. Bell is my town")[0] == "Sam")
 
 # the log never carries what the person typed
 with open(os.environ["ANI_LOG"], encoding="utf-8") as f:

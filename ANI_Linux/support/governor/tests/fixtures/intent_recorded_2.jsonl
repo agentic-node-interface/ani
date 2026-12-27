@@ -1,0 +1,67 @@
+{"kind": "command", "line": "go by Bob", "prev": "", "want": "ask:Bob", "raw": "rename(target=\"user\", name=\"Bob\")\n"}
+{"kind": "command", "line": "address me as Dr. Bell", "prev": "", "want": "rename:user:Dr. Bell", "raw": "rename(target=\"user\", name=\"Dr. Bell\")\n"}
+{"kind": "command", "line": "please go by Max", "prev": "", "want": "ask:Max", "raw": "rename(target=\"user\", name=\"Max\")\n"}
+{"kind": "command", "line": "go by the name Luna", "prev": "", "want": "ask:Luna", "raw": "rename(target=\"user\", name=\"Luna\")\n"}
+{"kind": "command", "line": "Go by Sol from now on", "prev": "", "want": "left", "raw": "rename(target=\"agent\", name=\"Sol\")\n"}
+{"kind": "command", "line": "refer to me as Phil", "prev": "", "want": "rename:user:Phil", "raw": "rename(target=\"user\", name=\"Phil\")\n"}
+{"kind": "command", "line": "address me as Phillip", "prev": "", "want": "rename:user:Phillip", "raw": "rename(target=\"user\", name=\"Phillip\")\n"}
+{"kind": "command", "line": "I want to be addressed as Dr. Bell", "prev": "", "want": "rename:user:Dr. Bell", "raw": "rename(target=\"user\", name=\"Dr. Bell\")\n"}
+{"kind": "command", "line": "you can address me as Sam", "prev": "", "want": "rename:user:Sam", "raw": "rename(target=\"user\", name=\"Sam\")\n"}
+{"kind": "command", "line": "answer to Sol", "prev": "", "want": "left", "raw": "none()\n"}
+{"kind": "command", "line": "my name is Dr. Bell", "prev": "", "want": "rename:user:Dr. Bell", "raw": "rename(target=\"user\", name=\"Dr. Bell\")\n"}
+{"kind": "command", "line": "address me as Mrs. Smith please", "prev": "", "want": "left", "raw": "rename(target=\"agent\", name=\"Mrs. Smith\")\n"}
+{"kind": "command", "line": "be Bob", "prev": "", "want": "left", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "ordinary", "line": "call Bob", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "ordinary", "line": "call mom", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "go by bus or train", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "go by the store on the way", "prev": "", "want": "none", "raw": "none(\"go by the store on the way\")\n"}
+{"kind": "ordinary", "line": "name three colours", "prev": "", "want": "none", "raw": "none()  internet(\"on\") version() none()\n"}
+{"kind": "ordinary", "line": "name the capital of France", "prev": "", "want": "none", "raw": "none()  rename(target=\"agent\", name=\"Assistant\")\n"}
+{"kind": "ordinary", "line": "stop by Walmart", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "close the door", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "what is my address", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "what is your address", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "how do I address a letter to a judge", "prev": "", "want": "none", "raw": "none(\"how do I address a letter to a judge\")\n"}
+{"kind": "ordinary", "line": "how should I address you", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Assistant\")\n"}
+{"kind": "ordinary", "line": "who goes by Bono", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Bono\")\n"}
+{"kind": "ordinary", "line": "does Prince go by Rogers", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "go by Friday", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Friday\")\n"}
+{"kind": "ordinary", "line": "leave Bob alone", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Bob\")\nquit()\n"}
+{"kind": "ordinary", "line": "call Bob Marley", "prev": "", "want": "none", "raw": "none(\"call Bob Marley\")\n"}
+{"kind": "ordinary", "line": "what did Dr. Bell say", "prev": "", "want": "none", "raw": "none(\"what did Dr. Bell say\")\n"}
+{"kind": "ordinary", "line": "address the letter to Dr. Bell", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Dr. Bell\")\n"}
+{"kind": "ordinary", "line": "is Dr. Bell online", "prev": "", "want": "none", "raw": "internet(\"on\") and none() \"is Dr. Bell online\"\n"}
+{"kind": "ordinary", "line": "can you address this to Bob", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Bob\")\n"}
+{"kind": "ordinary", "line": "Go by Niagara Falls", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Niagara Falls\")\n"}
+{"kind": "ordinary", "line": "name Bob as the winner", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "ordinary", "line": "call it Rover", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Rover\")\n"}
+{"kind": "ordinary", "line": "how do I address me in an email", "prev": "", "want": "none", "raw": "none(\"how do I address me in an email\")\n"}
+{"kind": "ordinary", "line": "address me the envelope", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"...\")\n"}
+{"kind": "ordinary", "line": "my address is in Thorold", "prev": "", "want": "none", "raw": "none(\"my address is in Thorold\")\n"}
+{"kind": "ordinary", "line": "go by what Bob said", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Bob\")\n"}
+{"kind": "ordinary", "line": "Name a dog breed", "prev": "", "want": "none", "raw": "none()  rename(target=\"agent\", name=\"Buddy\")\n"}
+{"kind": "ordinary", "line": "go by Main Street to get there", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "stop Bob", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Bob\"); quit()\n"}
+{"kind": "ordinary", "line": "call the dog Max", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Max\")\n"}
+{"kind": "ordinary", "line": "name the baby Luna", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Luna\")\n"}
+{"kind": "ordinary", "line": "go by train to Toronto", "prev": "", "want": "none", "raw": "none(\"go by train to Toronto\")\n"}
+{"kind": "ordinary", "line": "go by Bob's house", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Bob\")\n"}
+{"kind": "command", "line": "go by Bob please", "prev": "", "want": "ask:Bob", "raw": "rename(target=\"user\", name=\"Bob\")\n"}
+{"kind": "command", "line": "ok go by Luna", "prev": "", "want": "ask:Luna", "raw": "rename(target=\"user\", name=\"Luna\")\n"}
+{"kind": "command", "line": "please address me as Mrs. Smith", "prev": "", "want": "rename:user:Mrs. Smith", "raw": "rename(target=\"user\", name=\"Mrs. Smith\")\n"}
+{"kind": "command", "line": "Go by Sol.", "prev": "", "want": "ask:Sol", "raw": "rename(target=\"user\", name=\"Sol\")\n"}
+{"kind": "ordinary", "line": "go by Walmart", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Walmart\")\n"}
+{"kind": "ordinary", "line": "go by Toronto", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Toronto\")\n"}
+{"kind": "ordinary", "line": "go by car", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"car\")\n"}
+{"kind": "ordinary", "line": "stop by Bob", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Bob\"); quit()\n"}
+{"kind": "ordinary", "line": "go by tomorrow", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"tomorrow\")\n"}
+{"kind": "ordinary", "line": "go by Amazon", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Amazon\")\n"}
+{"kind": "ordinary", "line": "name Paris", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Paris\")\n"}
+{"kind": "ordinary", "line": "call Sam", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Sam\")\n"}
+{"kind": "ordinary", "line": "go by foot", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"...\")\n"}
+{"kind": "ordinary", "line": "close Chrome", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "go by Google Maps", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Google Maps\")\n"}
+{"kind": "ordinary", "line": "update Bob", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "ordinary", "line": "rename Bob", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "ordinary", "line": "rename to Bob", "prev": "", "want": "none", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "ordinary", "line": "go by Uber", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"Uber\")\n"}

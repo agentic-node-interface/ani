@@ -24,6 +24,8 @@ around it:
   accept()        after: the call must fit the person's own words. A name must be written in their line; a rename
                   of ANI needs "you" in the line (or ANI's own name question before it), a rename of the person
                   needs "I / me / my"; version() needs "you"; internet() needs the word internet, online or offline.
+                  An order that names nobody ("go by Bob") is not acted on: the governor asks first (OFFER), and
+                  only the person's "yes" to that question names ANI.
 
 A call that fails a check is treated as none(): a missed command goes to the model as before, which is the lesser
 fault (a quit(), stop() or rename() fired on an ordinary question is worse than a missed one).
@@ -61,7 +63,7 @@ PREV = 'The assistant just said: "%s"\n'
 
 MAX_LINE = 120
 _SUBJECT = re.compile(
-    r"\b(?:name[ds]?|rename|call(?:ed)?|go(?:es)? by|quit|exit|leave|close|get out|log ?out|log ?off|stop|shut|"
+    r"\b(?:name[ds]?|rename|call(?:ed)?|go(?:es)? by|address(?:ed|ing)? (?:me|you|as)|refer(?:ring)? to (?:me|you)|quit|exit|leave|close|get out|log ?out|log ?off|stop|shut|"
     r"version|up to date|update[ds]?|latest|newest|internet|online|offline)\b", re.I)
 _YOU = re.compile(r"\b(?:you|your|yours|yourself|u|ur)\b", re.I)
 _ME = re.compile(r"\b(?:i|i'm|im|i'd|me|my|mine|myself)\b", re.I)
@@ -71,6 +73,14 @@ _CAP_WORD = re.compile(r"(?<=\s)[A-Z][^\W\d_]+")
 # just as much ("How about Bob?", task be2442f1: the model said "Okay, Bob" and nothing was renamed).
 _NAME_ASKED = re.compile(r"\bname\b[^?]*\?\s*$|\bto give me a name\b[^?\n]*$", re.I)
 _HINT = re.compile(r"\bto give me a name\b[^?\n]*$", re.I)
+# "go by Bob", "please go by the name Luna": an order that opens with a naming word and ends with the name, and names
+# nobody ("you", "I"). The model writes target="user" for every such line, "go by Walmart" too (measured 2026-12-27,
+# task be7edb73), so the governor does not act on it: it asks "Do you want my name to be Bob?" first.
+_ORDER = re.compile(r"\s*(?:(?:please|ok|okay|hey|now|so)[\s,]+)*(?:name[ds]?|rename|call(?:ed)?|go(?:es)? by)\b", re.I)
+_TAIL = re.compile(r"(?:[\s,]+(?:please|now|from now on|then|ok|okay))*[\s.!]*$", re.I)
+OFFER = "Do you want my name to be %s? (yes or no)"
+_YES = re.compile(r"\W*(?:yes|yeah|yep|yup|y|ok|okay|sure|please|please do|go ahead|do it|yes please)\W*$", re.I)
+_NO = re.compile(r"\W*(?:no|nope|nah|n|no thanks|no thank you|don't|do not)\W*$", re.I)
 _CALL = re.compile(r"([A-Za-z][A-Za-z0-9 _-]{0,40}?)\s*\((.*?)\)", re.S)
 
 WANTED = os.environ.get("ANI_WANTED_FILE", os.path.join(memory.MEM, "wanted-functions.jsonl"))
@@ -107,6 +117,8 @@ def read(text):
     "-" and spaces become "_"; rename_agent / rename-user carry the target in the name. A bare word ("quit") is
     taken as that function. ("", {}) when nothing can be read. Nothing here is run."""
     text = (text or "").strip().strip("`").strip()
+    if re.search(r"\bnone\s*\(", text):          # 'internet("on") and none() "is Dr. Bell online"': a reply that also
+        return "none", {}                       # says none() is no command, whatever it opens with
     m = _CALL.match(text)                       # the call opens the reply; text that only holds one further in is not read
     if not m:
         word = re.sub(r"[\s-]+", "_", text.lower().strip(" .;"))
@@ -129,6 +141,18 @@ def read(text):
     return fn, args
 
 
+def offer_answer(line):
+    """The person's answer to OFFER: True for yes, False for no, None for anything else (answered as usual)."""
+    return True if _YES.match(line or "") else False if _NO.match(line or "") else None
+
+
+def person_name(name):
+    """The name as the person's own name would be kept ("Phil", "Sam Smith", "Dr. Bell"): memory's own rule for
+    "my name is NAME" must read exactly this name, else ""."""
+    got = memory.find_name("my name is %s" % name) if name else None
+    return got[0] if got and got[0].lower() == name.lower() else ""
+
+
 def _written(name, line):
     """The name as the person wrote it in their own line (a whole word), else ""."""
     m = re.search(r"(?<![^\W\d_])%s(?![^\W\d_])" % re.escape(name), line, re.I) if name else None
@@ -141,15 +165,23 @@ def accept(fn, args, line, prev=""):
     if fn not in REGISTRY or REGISTRY[fn]["handler"] is None:
         return None
     if fn == "rename":
-        target, name = args.get("target"), _written(args.get("name", ""), line)
-        name = identity.valid_name(name)
-        if target not in REGISTRY["rename"]["acts_on"] or not name:
+        target, written = args.get("target"), _written(args.get("name", ""), line)
+        if target not in REGISTRY["rename"]["acts_on"]:
+            return None
+        name = identity.valid_name(written)     # one word: every name ANI can take, most names of people
+        if not name and target == "user":
+            name = person_name(written)         # "Dr. Bell", "Sam Smith": a person's name may be more than one word
+        if not name:
             return None
         answering = asked_name(prev) and len(line.split()) <= 4
         # Right after ANI said how to give it a name, a short line that says nothing about the person names ANI,
         # whichever target the model wrote (the hint's "I'll call you NAME" made it write "user"; task be2442f1).
         if target == "user" and answering and _HINT.search((prev or "")[-200:]) and not _ME.search(line):
             target = "agent"
+        if (target == "user" and not answering and not _ME.search(line) and not _YOU.search(line)
+                and identity.valid_name(written) and written[:1].isupper() and _ORDER.match(line)
+                and _TAIL.fullmatch(line[line.lower().rfind(written.lower()) + len(written):])):
+            return fn, {"target": "agent", "name": name, "ask": True}      # "go by Bob": ask before naming ANI
         if target == "agent" and not (_YOU.search(line) or answering):
             return None
         if target == "user" and not _ME.search(line):
