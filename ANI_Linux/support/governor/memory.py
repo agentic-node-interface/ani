@@ -777,15 +777,15 @@ class Memory:
         known = []
         for l in self.facts:
             ts, kind, text = parse(l)
-            if kind == "asked-place" or (kind == "likely-place" and self.fact("place")):
-                continue                # a place asked about once is for the governor's own use, not the model's
+            if kind in ASKED_KINDS:
+                # A place they only asked about is for the governor's own use ("Where do I live?", a local search),
+                # never the model's: told "that may be their home", it changed the start prompt in the middle of a
+                # chat and shifted unrelated answers (UAT rows 15 and 21, 2026-12-27).
+                continue
             known.append("- Their name is %s." % text if kind == "name" else
                          "- They live in %s." % text if kind == "place" else
                          "- They told you they are %s years old (%s)." % (text, local(ts, "%d %b %Y"))
-                         if kind == "age" else
-                         "- They have not said where they live. They asked more than once about %s, so that may be "
-                         "their home: never state it as where they live, and ask them if it matters." % text
-                         if kind == "likely-place" else "- They told you: %s (%s)" % (text, local(ts, "%d %b %Y")))
+                         if kind == "age" else "- They told you: %s (%s)" % (text, local(ts, "%d %b %Y")))
         if known:
             out += ["What you know about the person from earlier chats:"] + known
         said, tail = self.digest()

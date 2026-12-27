@@ -85,9 +85,8 @@ check("another place asked once does not replace the likely one", m.home_guess()
 r = memory.Memory()
 check("restart: the likely place is on disk", r.home_guess() == ("Thorold, Ontario", "likely-place"), r.facts)
 p = r.for_model()
-check("restart: the model is told it MAY be their home and must not state it",
-      "asked more than once about Thorold, Ontario" in p and "never state it as where they live" in p
-      and "They live in" not in p, p)
+check("restart: the model is not told the place as a fact about them (the governor answers that itself)",
+      "They live in" not in p and "What you know about the person" not in p, p)
 check("restart: 'What is the weather forecast?' is searched for Thorold",
       situation.local_query("What is the weather forecast?", r) == "What is the weather forecast in Thorold, Ontario")
 check("restart: a named place is kept", situation.local_query("weather in Paris", r) == "weather in Paris")
