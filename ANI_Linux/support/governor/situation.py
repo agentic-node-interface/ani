@@ -317,11 +317,15 @@ USE_OF = {"tailscale": "tailscale", "web_search": "web_search", "web_fetch": "we
 # named none: "weather in Paris" stays Paris.
 LOCAL_RE = re.compile(r"\b(weather|forecast|temperature|snow(ing|fall)?|rain(ing)?|storms?|sunrise|sunset|"
                       r"near me|nearby|local)\b", re.I)
+WEATHER_RE = re.compile(r"\b(weather|forecast|temperature|snow(ing|fall)?|rain(ing)?|storms?)\b", re.I)
 NAMED_PLACE_RE = re.compile(r"\b(in|at|for|near|around|of)\s+[A-Z]")
 
 
 def local_query(line, mem):
-    place = mem.fact("place") if mem is not None and hasattr(mem, "fact") else ""
+    # Where they said they live, else the place they keep asking about, else the last one they asked about (task
+    # 23e86a55): "What is the weather forecast?" after two asks about Thorold, Ontario is about Thorold.
+    place = (mem.home_guess()[0] if hasattr(mem, "home_guess") else mem.fact("place") if hasattr(mem, "fact") else
+             "") if mem is not None else ""
     if not place or not LOCAL_RE.search(line or "") or NAMED_PLACE_RE.search(line):
         return line
     if place.split(",")[0].strip().lower() in line.lower():

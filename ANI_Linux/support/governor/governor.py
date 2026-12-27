@@ -1022,6 +1022,7 @@ class Governor:
             log("capability %s=%s (%s)" % (n, "on" if on else "off", why))
         self.formats = tuple(self.manifest.get("formats", ["typed"]))
         self.mem = memory.Memory(memory.folder(self.user))   # only this person's folder, never anyone else's
+        self.place_q = ""                   # the place in ANI's own "is that where you live?", for the next line only
         if self.mem.on:
             registry.ensure_users()                     # first run: users.json with the owner (task ab703c76)
 
@@ -1273,6 +1274,7 @@ class Governor:
         self.last_tool = (None, "")
         self.web_block, self.sources, self.web_saved, self.say_instead = "", [], WEB_SAVED, ""
         self.ask_reply = ""
+        self.found_text, self.local_q = "", False
         LAST_PICK["messages"], LAST_PICK["pick"] = None, None
         """Phil 2026-12-14: "it needs to query the tools first". Before the model answers, it may ask the governor
         for ONE live fact (situation.TOOLS); the governor runs it and returns a system message, or None."""
@@ -1304,6 +1306,15 @@ class Governor:
         if name == "web_fetch" and not getattr(self, "fetch_url", ""):
             name = "none"                   # no address chosen by the gate: there is nothing to open
         asked = self.fetch_url if name == "web_fetch" else line
+        if name == "web_search" and situation.WEATHER_RE.search(line or ""):
+            self.local_q = True
+            if (not situation.NAMED_PLACE_RE.search(line) and hasattr(self.mem, "home_guess")
+                    and not self.mem.home_guess()[0]):
+                # A forecast with no place in the question and none in memory is a forecast for nowhere: the search
+                # came back for Florida and the answer read as the person's own weather. The governor asks instead.
+                self.say_instead = PLACE_WHICH
+                log("tool web_search not run: a weather question with no place")
+                return ""
         result = situation.run_tool(name, self.caps, self.mem, asked) if name != "none" else ""
         failed = result.startswith(("Web search is not working", "The %s check did not work" % name,
                                     situation.PAGE_FAILED))
@@ -1319,6 +1330,8 @@ class Governor:
             # 5cfc1051): it goes in a marked block after the person's message, without web addresses. The sources
             # are shown by the governor from its own list.
             self.web_block, self.sources = web_block(found)
+            self.found_text = " ".join("%s %s %s" % (x.get("title", ""), x.get("content", ""), x.get("url", ""))
+                                       for x in found)
             self.last_sources, self.since_search = list(self.sources), 0
             return WEB_RULE
         if name == "web_fetch":
@@ -1337,6 +1350,19 @@ class Governor:
             return ("\n\nThe governor ran the Tailscale link step just now. Result: %s Tell the person this result in "
                     "one or two sentences. If it has a web address, repeat it exactly, in full." % result)
         return "\n\nResult of the %s check, run by the governor just now: %s Answer from this." % (name, result)
+
+    def place_checked(self, answer):
+        """(answer, True) as it was, or (the governor's own sentence, False) when a forecast answer names a place
+        the search results are not about. Only after a web search for a weather question."""
+        if not getattr(self, "local_q", False) or not getattr(self, "found_text", ""):
+            return answer, True
+        known = [f[2] for f in (memory.parse(l) for l in getattr(self.mem, "facts", []))
+                 if f[1] in ("place",) + memory.ASKED_KINDS]
+        wrong = unsourced_places(answer, self.found_text, known)
+        if not wrong:
+            return answer, True
+        log("forecast answer withheld: it named a place the sources are not about")
+        return PLACE_NOT_FOUND % (wrong[0], wrong[0]), False
 
     def gate(self, line, say=print, classify_unclear=model_intent):
         """(fixed reply or None, language). Runs before the model answers."""
@@ -1660,6 +1686,65 @@ NAME_SAVED = ("Thanks, %s, I'll remember your name. It's saved encrypted on this
               "with /forget name.")
 
 
+# --- where the person lives (task 23e86a55) ----------------------------------------------------------------------
+# "Where do I live?" is answered by the governor from memory, never by the model (which said "I do not have access to
+# your location"). A place the person only asked about is offered as a question, never stated as their home.
+WHERE_Q = re.compile(r"^\W*(?:(?:do|did|can) you (?:know|remember|tell me) )?where (?:do i live|i live|am i(?: located| living| based)?"
+                     r"|is my (?:home|house))\W*$|^\W*what(?:'s| is) my (?:location|home ?town|city|town)\W*$", re.I)
+PLACE_TOLD = "You told me you live in %s."
+PLACE_GUESS = "You have not told me where you live. You asked about %s; is that where you live?"
+PLACE_GUESS_AWAY = "You have not told me where you live. You asked about %s. If you live there, tell me in ANI's chat window."
+PLACE_UNKNOWN = ("I don't know where you live: you have not told me. If you tell me (for example \"I live in "
+                 "Toronto, Ontario\"), I'll remember it.")
+PLACE_YES = "Thanks. I'll remember that you live in %s. You can delete it with /forget live."
+PLACE_NO = "Okay. I won't take %s as your home."
+PLACE_WHICH = ("Which place do you want that for? I don't know where you are. Name the place in your question, or "
+               "tell me where you live (for example \"I live in Toronto, Ontario\") and I'll remember it.")
+PLACE_NOT_FOUND = "I searched, but what I found is not about %s, so I have no forecast for %s to give you."
+_PLACE_YES = re.compile(r"^\W*(yes|yeah|yep|yup|correct|right|that's right|that is right|i do|it is|sure)\b", re.I)
+_PLACE_NO = re.compile(r"^\W*(no|nope|nah|not really|i don't|i do not|it isn't|it is not)\b", re.I)
+
+
+def where_reply(mem, away=False):
+    """(the governor's answer to "Where do I live?", the place it asked about or "")."""
+    place, kind = mem.home_guess()
+    if kind == "place":
+        return PLACE_TOLD % place, ""
+    if place:
+        return (PLACE_GUESS_AWAY if away else PLACE_GUESS) % place, "" if away else place
+    return PLACE_UNKNOWN, ""
+
+
+def place_answer(mem, place, line):
+    """The line right after ANI's "is that where you live?": the fixed reply for a plain yes or no, else None (a
+    line that says where they live, or anything else, is handled as usual)."""
+    text = line.replace("\u2019", "'")
+    if len(text.split()) > 6 or any(k == "place" for k, t in memory.find_facts(text)):
+        return None
+    if _PLACE_YES.match(text):
+        mem.told_place(place)
+        return PLACE_YES % place
+    if _PLACE_NO.match(text):
+        mem.not_home(place)
+        return PLACE_NO % place
+    return None
+
+
+def unsourced_places(answer, found_text, known=()):
+    """The places an answer names that the text it was made from does not (task 23e86a55: Florida figures under the
+    heading Thorold, Ontario). A place is anything written "City, Region" in the answer, and each of the person's
+    own places (`known`) the answer names. Matched by the city's name, case ignored."""
+    low = found_text.lower()
+    named = ["%s, %s" % cr for cr in memory.places_in(answer)]
+    named += [k for k in known if k and re.search(r"(?<!\w)%s(?!\w)" % re.escape(memory.city_of(k)), answer, re.I)]
+    out = []
+    for place in named:
+        city = memory.city_of(place).lower()
+        if city not in low and city not in [memory.city_of(o).lower() for o in out]:
+            out.append(place)
+    return out
+
+
 def introduced(line):
     """The name in a line that is only an introduction ("my name is Phil", "hi, I'm Sam"), else "". A longer line
     with a question in it goes to the model as usual; its name is still saved by save_turn."""
@@ -1939,6 +2024,18 @@ def _chat(gov):
             if note:
                 print("\n" + note)
             continue
+        if mem.on and mem.state != "locked":
+            asked_place, gov.place_q = getattr(gov, "place_q", ""), ""
+            answer = place_answer(mem, asked_place, line) if asked_place else None
+            if answer is None and WHERE_Q.match(line.replace("\u2019", "'")):
+                answer, gov.place_q = where_reply(mem)
+            if answer is not None:
+                print("\n" + answer)
+                history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+                note = save_note(mem, mem.save_turn(line, answer))
+                if note:
+                    print("\n" + note)
+                continue
         typeahead.hold()                        # from here to the next prompt typed keys are kept, not shown
         reply, lang = gov.gate(line)
         if gov.replay:                          # "yes" to the internet question: the waiting query is answered now
@@ -1978,8 +2075,8 @@ def _chat(gov):
                     answer = safetext.clean(gov.say_instead)
                     print(answer, end="")
                 elif block:                    # not streamed: addresses the model wrote are removed before showing
-                    answer = ask(sent, show=False, sources=sources)
-                    print("\n".join(x for x in (answer, sources_text(sources)) if x), end="")
+                    answer, about = gov.place_checked(ask(sent, show=False, sources=sources))
+                    print("\n".join(x for x in (answer, sources_text(sources) if about else "") if x), end="")
                 else:
                     answer = ask(sent)
                 tool = getattr(gov, "last_tool", (None, ""))

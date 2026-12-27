@@ -265,6 +265,13 @@ def ask(text, uid=None):
     if stop:
         _REQ.keep = stop
         return stop, None
+    mem = getattr(gov, "mem", None)
+    if (getattr(mem, "on", False) and getattr(mem, "state", "") != "locked" and hasattr(mem, "home_guess")
+            and governor.WHERE_Q.match((text or "").replace("\u2019", "'"))):
+        # Where the person lives: the governor's answer from memory, never the model's (task 23e86a55). Memory is
+        # read-only here, so a place they only asked about is said as that, with no yes/no question.
+        _REQ.keep = governor.where_reply(mem, away=True)[0]
+        return _REQ.keep, None
     reply, lang = gov.gate(text, say=lambda _msg: None)
     if (reply is None and lang == "en" and not getattr(gov, "replay", "") and getattr(gov, "forced", None) is None
             and governor.intent.worth_asking(text, "")):
@@ -290,6 +297,10 @@ def ask(text, uid=None):
         _REQ.keep = gov.say_instead
         return (note + "\n" if note else "") + gov.say_instead, getattr(gov, "forced", None)
     answer = governor.ask(sent, show=False, sources=sources if block else ())   # addresses removed on every turn
+    # A forecast never names a place its sources are not about (task 23e86a55).
+    answer, about = gov.place_checked(answer) if hasattr(gov, "place_checked") else (answer, True)
+    if not about:
+        sources = []
     if note:
         answer = note + "\n" + answer
     tool = getattr(gov, "last_tool", (None, ""))

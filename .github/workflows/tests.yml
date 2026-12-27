@@ -103,6 +103,9 @@ jobs:
       - name: A command in the person's own wording is restated by the model and run by the governor's fixed handlers (test_intent.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_intent.py
+      - name: A place the person asked about is offered as a question, and a forecast never names a place its sources are not about (test_place_asked.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_place_asked.py
       - name: The same from a phone or another program, with the answers for someone not at the window (test_api_intent.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_api_intent.py

@@ -111,7 +111,9 @@ def parse(line):
 # --- how memory is shown: the chat's /memory and the host's ani-memory show and export use the same words ----------
 def fact_phrase(kind, text):
     """A fact in the person's own terms: "Your name is Sam", "You live in Thorold, ON", "You are 56 years old"."""
-    return {"name": "Your name is %s", "place": "You live in %s", "age": "You are %s years old"}.get(kind, "%s") % text
+    return {"name": "Your name is %s", "place": "You live in %s", "age": "You are %s years old",
+            "asked-place": "You asked about %s", "likely-place": "You asked more than once about %s (you have not "
+            "said you live there)"}.get(kind, "%s") % text
 
 
 def fact_text(line):
@@ -167,6 +169,47 @@ KEEP_RE = re.compile(r"\bremember(?: that|:)\s+([^\n]{3,120})", re.I)
 PLACE_RE = re.compile(r"\b(?i:(?:i (?:live|am living|'m living|reside)|i'm based|i am based|my home is|i moved)"
                       r" (?:in|to|near)) ((?:[A-Z][\w'.-]*)(?: [A-Z][\w'.-]*){0,3}(?:, ?[A-Z][\w.]*(?: [A-Z][\w.]*)?)?)")
 AGE_RE = re.compile(r"\b(?:i(?:'m| am) (\d{1,3}) (?:years? old|yrs? old|years of age)|my age is (\d{1,3})\b)", re.I)
+# A place the person asked about without saying they live there (task 23e86a55: "Read the weather.com web page for
+# Thorold, Ontario", then "Where do I live?" after a restart got "I do not have access to your location"). Read only
+# from the person's own typed line, written "City, Region" after in/for/near, where the region is a Canadian province
+# or territory, a US state, or one of a few countries (name or post code; OK, HI, ME and IN are left out as codes:
+# "in Paris, OK?"). Kept as "asked-place"; asked about again, it becomes the one "likely-place". Never a "place":
+# only "I live in ..." or a yes to ANI's own question makes it that.
+REGIONS = ("Ontario|Quebec|Qu\u00e9bec|British Columbia|Alberta|Manitoba|Saskatchewan|Nova Scotia|New Brunswick|"
+           "Newfoundland and Labrador|Newfoundland|Prince Edward Island|Yukon|Northwest Territories|Nunavut|"
+           "Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|"
+           "Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|"
+           "Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|"
+           "North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|"
+           "Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|"
+           "Canada|USA|United States|England|Scotland|Wales|Ireland|Northern Ireland|UK|United Kingdom|Australia|"
+           "New Zealand|France|Germany|Spain|Italy|Mexico|India|Japan|"
+           "ON|QC|BC|AB|MB|SK|NS|NB|NL|PE|PEI|YT|NT|NU|"
+           "AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|ID|IL|IA|KS|KY|LA|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OR|PA|"
+           "RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY")
+_CITY = r"((?:[A-Z][\w'.-]*)(?: [A-Z][\w'.-]*){0,2}), ?(%s)(?![\w-])" % REGIONS
+ASKED_PLACE_RE = re.compile(r"\b(?i:in|for|near|around|at|of) " + _CITY)
+CITY_REGION_RE = re.compile(_CITY)             # "Thorold, Ontario" anywhere in a text (the governor's forecast check)
+_CITY_LEAD = re.compile(r"^(?:(?:In|For|Near|Around|At|Of|The|And|But|Today|Tonight|Tomorrow|Currently|Now) )+")
+ASKED_KINDS = ("asked-place", "likely-place")
+MAX_ASKED = 5           # single asks kept, most recent
+
+
+def city_of(place):
+    """"Thorold" from "Thorold, Ontario"."""
+    return place.split(",")[0].strip()
+
+
+def places_in(text):
+    """Every "City, Region" written in a text, as (city, region), sentence-opening words cut off the city."""
+    out = []
+    for m in CITY_REGION_RE.finditer(text.replace("\u2019", "'")):
+        city = _CITY_LEAD.sub("", m.group(1))
+        if city:
+            out.append((city, m.group(2)))
+    return out
+
+
 ASKED_BEFORE_RE = re.compile(r"\b(?:do|does|did|don't|didn't|can|could|should|would|will|where|am)\s+$", re.I)
 
 
@@ -314,9 +357,11 @@ def find_facts(text):
       - anything after "remember" ("remember that my sister is Ana");
       - a first-person liking or dislike in a statement ("I like growing tomatoes"), never in a question;
       - where they live ("I live in Thorold, ON") and their age ("I am 56 years old"), in their own first-person
-        words, also inside a question ("did you know I live in Thorold?"), never a question about it ("do I live").
+        words, also inside a question ("did you know I live in Thorold?"), never a question about it ("do I live");
+      - a place they asked about, written "City, Region" in their own line ("the forecast for Thorold, Ontario"),
+        kept as a place they ASKED ABOUT ("asked-place"), never as where they live (task 23e86a55).
     Nothing else is saved: not ANI's answers (save_turn reads only `you`), not tool results, not other people's
-    turns. A turn with none of the three leaves facts.age exactly as it was. /memory shows the person every fact."""
+    turns. A turn with none of these leaves facts.age exactly as it was. /memory shows the person every fact."""
     text = text.replace("\u2019", "'")
     found = []
     wrong = NOT_MY_NAME_RE.search(text)
@@ -335,6 +380,11 @@ def find_facts(text):
                 if kind != "age" or 0 < int(said) < 130:
                     found.append((kind, said.strip(" ,.")))
                 break
+    if not any(k == "place" for k, t in found):
+        m = ASKED_PLACE_RE.search(text)
+        city = _CITY_LEAD.sub("", m.group(1)) if m else ""
+        if city:
+            found.append(("asked-place", "%s, %s" % (city, m.group(2))))
     m = KEEP_RE.search(text)
     if m:
         note = text[m.start(1):m.end(1)]
@@ -436,6 +486,52 @@ class Memory:
         got = [parse(l)[2] for l in self.facts if parse(l)[1] == kind]
         return got[-1] if got else ""
 
+    def home_guess(self):
+        """(place, kind) for a question that needs the person's place and names none: where they said they live
+        ("place"), else the place they asked about more than once ("likely-place"), else the last place they asked
+        about ("asked-place"), else ("", ""). Only "place" may be stated as where they live."""
+        for kind in ("place",) + ASKED_KINDS[::-1]:
+            got = self.fact(kind)
+            if got:
+                return got, kind
+        return "", ""
+
+    def told_place(self, place):
+        """The person answered yes to ANI's own "is that where you live?" (the governor checked the line was theirs
+        and typed). Kept exactly as "I live in PLACE" would be. True when it is on disk."""
+        if not self.on or not place:
+            return False
+        if self._learn("I live in %s" % place, now_utc(), write=False):
+            self.facts_unwritten = True
+        return self.flush()
+
+    def not_home(self, place):
+        """The person answered no: the place is no longer kept as one they asked about. True when on disk."""
+        if not self.on:
+            return False
+        city = city_of(place).lower()
+        kept = [l for l in self.facts if not (parse(l)[1] in ASKED_KINDS and city_of(parse(l)[2]).lower() == city)]
+        if kept != self.facts:
+            self.facts, self.facts_unwritten = kept, True
+        return self.flush()
+
+    def _asked(self, place, t):
+        """A place the person asked about joins the facts: the first time as "asked-place", the next time as the
+        one "likely-place". Nothing is kept once they have said where they live."""
+        if self.fact("place"):
+            return
+        city = city_of(place).lower()
+        same = [l for l in self.facts if parse(l)[1] in ASKED_KINDS and city_of(parse(l)[2]).lower() == city]
+        if any(parse(l)[1] == "likely-place" for l in same):
+            return
+        if same:
+            self.facts = [l for l in self.facts if l not in same and parse(l)[1] != "likely-place"]
+            self.facts.append("%s | likely-place | %s" % (stamp(t), parse(same[-1])[2]))
+            return
+        self.facts.append("%s | asked-place | %s" % (stamp(t), place))
+        once = [l for l in self.facts if parse(l)[1] == "asked-place"]
+        self.facts = [l for l in self.facts if l not in once[:-MAX_ASKED]]
+
     def _window(self):
         """Every line said in the DIGEST_HOURS before this chat started, oldest first, from the days read so far."""
         since = stamp(self.started - datetime.timedelta(hours=DIGEST_HOURS))
@@ -527,10 +623,22 @@ class Memory:
         """New facts in what the person said (find_facts) join the facts, and facts.age unless write is False.
         Shared by save_turn and attach. Returns True when the facts changed."""
         new = find_facts(you)
+        if not any(k in ("place", "asked-place") for k, t in new):
+            # "Is there any financial assistance in Thorold?" after "... for Thorold, Ontario": the same place
+            # asked about again, by its city alone.
+            for l in reversed(self.facts):
+                if parse(l)[1] in ASKED_KINDS and re.search(r"(?<!\w)%s(?!\w)" % re.escape(city_of(parse(l)[2])), you):
+                    new.append(("asked-place", parse(l)[2]))
+                    break
         if not new:
             return False
         before = list(self.facts)
         for kind, text in new:
+            if kind == "asked-place":
+                self._asked(text, t)
+                continue
+            if kind == "place" and text:    # they said where they live: the places they only asked about are dropped
+                self.facts = [l for l in self.facts if parse(l)[1] not in ASKED_KINDS]
             if kind in ONE_PER_KIND:    # a new name (place, age) replaces the old one; an empty name = "not my name"
                 self.facts = [l for l in self.facts if parse(l)[1] != kind]
                 if not text:
@@ -666,14 +774,20 @@ class Memory:
                     "now. If the person asks about anything from earlier chats, including their name, say that you "
                     "have memories from before but cannot open them right now. This chat will not be remembered.")
         out = []
-        if self.facts:
-            out.append("What you know about the person from earlier chats:")
-            for l in self.facts:
-                ts, kind, text = parse(l)
-                out.append("- Their name is %s." % text if kind == "name" else
-                           "- They live in %s." % text if kind == "place" else
-                           "- They told you they are %s years old (%s)." % (text, local(ts, "%d %b %Y"))
-                           if kind == "age" else "- They told you: %s (%s)" % (text, local(ts, "%d %b %Y")))
+        known = []
+        for l in self.facts:
+            ts, kind, text = parse(l)
+            if kind == "asked-place" or (kind == "likely-place" and self.fact("place")):
+                continue                # a place asked about once is for the governor's own use, not the model's
+            known.append("- Their name is %s." % text if kind == "name" else
+                         "- They live in %s." % text if kind == "place" else
+                         "- They told you they are %s years old (%s)." % (text, local(ts, "%d %b %Y"))
+                         if kind == "age" else
+                         "- They have not said where they live. They asked more than once about %s, so that may be "
+                         "their home: never state it as where they live, and ask them if it matters." % text
+                         if kind == "likely-place" else "- They told you: %s (%s)" % (text, local(ts, "%d %b %Y")))
+        if known:
+            out += ["What you know about the person from earlier chats:"] + known
         said, tail = self.digest()
         if said:
             out.append("What the person told you in the last %d hours, oldest first:" % DIGEST_HOURS)
