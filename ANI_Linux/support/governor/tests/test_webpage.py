@@ -971,7 +971,9 @@ for text, want in (
         (A1 + " ", A1),
         ("I am ANI, a chatbot running on your phone. Toast helps.", "I am ANI, a chatbot running on your phone. Toast helps."),
         ("I am an early riser. Toast helps.", "I am an early riser. Toast helps."),
-        ("Toast helps. " + A1, "Toast helps. " + A1),              # only at the start
+        # Was "only at the start" until UAT 12-27 row 31 ("You crashed" got the introduction mid-answer, task 58e3ecd6)
+        ("Toast helps. " + A1, "Toast helps."),
+        ("Toast helps. " + A1 + " Jam too.", "Toast helps. Jam too."),
         ("Right now I can't do things on your computer.", "Right now I can't do things on your computer."),
         ("I", "I"), ("", "")):
     for size in (1, 3, 7, 500):

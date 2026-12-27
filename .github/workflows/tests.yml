@@ -52,6 +52,9 @@ jobs:
       - name: Giving your name is saved and confirmed (test_name_saved.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_name_saved.py
+      - name: ANI's wording about itself (age, 'Gemma created you?', no stock model line, no unasked introduction)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_identity_wording.py
       - name: ANI's own name end to end (first run, 'I'll call you Sol', 'what's your name?', restart, choose mode)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_identity_chat.py
@@ -80,6 +83,9 @@ jobs:
         run: python3 .github/tests/test_chat_typeahead.py
       - name: Mac/Windows chat program runs a command in the person's own wording through the intent step (task 2550de7c)
         run: python3 .github/tests/test_chat_intent.py
+      - name: Mac/Windows chat program keeps a transcript only after /transcript on, encrypted, one file per chat (test_chat_transcript.py)
+        if: runner.os != 'Windows'
+        run: python3 .github/tests/test_chat_transcript.py
       - name: Terminal-safe text (no escape sequences or control bytes from the model reach the console)
         run: python3 ANI_Linux/support/governor/tests/test_safetext.py
       - name: ani-memory tool (delete only after an exact yes; the models volume is never touched)

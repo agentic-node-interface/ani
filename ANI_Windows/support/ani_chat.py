@@ -21,6 +21,8 @@ Brought level with the Linux governor (task 2550de7c), in this one file so the i
   - a command in the person's own wording is restated by the model as one function call from a fixed menu, and
     this program's own fixed handlers run it (Linux intent.py, af70c9a; task 15bfb51d). Nothing the model writes
     is run.
+  - an opt-in transcript: /transcript on | off | delete, off by default; every question and answer of a chat in
+    /memory/transcript-YYYYMMDDTHHMMSSZ.chat.age, encrypted like the day files (Linux 7b8341b; task 66d69bc8)
 """
 import atexit
 import codecs
@@ -208,7 +210,9 @@ class Memory:
         return os.path.join(MEM, name + ".age")
 
     def files(self):
-        return sorted(glob.glob(os.path.join(MEM, "*.age"))) if self.on else []
+        """The memory's own files: facts and days. A kept transcript (transcript-*.chat.age) is not one of them."""
+        return sorted(f for f in glob.glob(os.path.join(MEM, "*.age"))
+                      if not os.path.basename(f).startswith("transcript-")) if self.on else []
 
     def day_names(self):
         return sorted(os.path.basename(f)[:-8] for f in self.files() if f.endswith(".log.age"))
@@ -345,6 +349,81 @@ class Memory:
                 "Do not recite it. If you know the person's name, you may use it.")
 
 
+# --- the transcript: every question and answer of a chat, only when the person turned it on (task 66d69bc8) --------
+# Off unless the person types /transcript on. Kept in the memory folder, encrypted with the memory's key, one file
+# per chat. It never leaves the computer. Unlike the day files it keeps answers whole (their line breaks too) and
+# every line the person typed, commands included. The same files and rows as the Linux governor (memory.py).
+TRANSCRIPT_FLAG = "transcript.on"
+TRANSCRIPT_RE = re.compile(r"transcript-\d{8}T\d{6}Z\.chat\.age")
+
+
+class Transcript:
+    def __init__(self, mem):
+        self.mem, self.rows, self.name = mem, [], ""
+
+    def _flag(self):
+        return os.path.join(MEM, TRANSCRIPT_FLAG)
+
+    def on(self):
+        return bool(self.mem.on) and os.path.exists(self._flag())
+
+    def files(self):
+        if not self.mem.on:
+            return []
+        return sorted(f for f in glob.glob(os.path.join(MEM, "transcript-*.chat.age"))
+                      if TRANSCRIPT_RE.fullmatch(os.path.basename(f)))
+
+    def turn_on(self):
+        """True when the transcript is on from now. Needs a memory that can be written (the same key locks it)."""
+        if not self.mem.on or not self.mem.writable():
+            return False
+        try:
+            with open(self._flag(), "w", encoding="utf-8"):
+                pass
+            return True
+        except OSError:
+            return False
+
+    def turn_off(self):
+        self.rows, self.name = [], ""
+        try:
+            os.remove(self._flag())
+        except OSError:
+            pass
+        return not os.path.exists(self._flag())
+
+    def delete(self):
+        """Removes every kept transcript, one file at a time. Returns how many were removed."""
+        n = 0
+        for f in self.files():
+            try:
+                os.remove(f)
+                n += 1
+            except OSError:
+                pass
+        self.rows, self.name = [], ""
+        return n
+
+    def add(self, you, ani):
+        """One question and what ANI showed for it, added to this chat's file. False when it is off or the write
+        failed; never raises."""
+        if not self.on() or not self.mem.writable():
+            return False
+        t = now_utc()
+        if not self.name:
+            self.name = "transcript-%s.chat" % t.strftime("%Y%m%dT%H%M%SZ")
+        self.rows.append(json.dumps({"t": stamp(t), "question": you, "answer": ani}, ensure_ascii=False))
+        try:
+            encrypt_to(self.mem.path(self.name), "\n".join(self.rows) + "\n")
+            return True
+        except OSError:
+            return False
+
+    def read_all(self):
+        """{"transcript-20261227T081500Z": its lines as text}, decrypted. Raises OSError when one cannot be opened."""
+        return {os.path.basename(f)[:-len(".chat.age")]: decrypt(f) for f in self.files()}
+
+
 # --- the engine --------------------------------------------------------------------------------------------------
 def start_engine(model, extra):
     proc = subprocess.Popen(["/app/llama", "serve", "-m", "/models/" + model, "-c", "4096", "--host", "127.0.0.1",
@@ -392,6 +471,8 @@ def ask(messages, show=True, limit=350, one_line_only=False):
                     if show:
                         sys.stdout.write(text)
                         sys.stdout.flush()
+                        if KEEPING[0]:
+                            SHOWN.append(text)
     return "".join(said).strip()
 
 
@@ -792,6 +873,70 @@ def intent_reply(mem, line, prev=""):
     return (INTERNET_ON if args["state"] == "on" else INTERNET_OFF), "fixed"
 
 
+# --- the transcript in the chat (task 66d69bc8): off unless the person typed /transcript on ------------------------
+# While it is on, what this program prints for a turn is also kept here, and written with the person's line when the
+# next prompt comes (or the chat ends). The screen is never read back; nothing is kept while it is off.
+SHOWN = []
+KEEPING = [False]
+_print = print
+
+
+def print(*args, **kw):                                         # noqa: A001 (this module's own print, on purpose)
+    if KEEPING[0] and kw.get("file") is None:
+        SHOWN.append(kw.get("sep", " ").join(str(a) for a in args) + kw.get("end", "\n"))
+    _print(*args, **kw)
+
+
+# This chat program has no ani-memory export (Mac and Windows, and Linux without the governor), so the
+# reply does not point to one (agent choice, task 65eee17d).
+TRANSCRIPT_ON = ("The transcript is on. From now on every question and answer of our chats is written to a file on "
+                 "this computer, locked with the same key as my memory. /transcript off stops it; /transcript delete "
+                 "removes what was kept. There is no reader for it in this chat program yet: it stays locked on "
+                 "this computer.")
+TRANSCRIPT_OFF = "The transcript is off. Nothing more is written. What was kept stays until you type /transcript delete."
+TRANSCRIPT_CANNOT = "I can't keep a transcript right now: my memory cannot be written."
+TRANSCRIPT_NOTE = "Note: this chat is being written to your transcript. /transcript off stops it."
+
+
+def transcript_of(mem):
+    tr = getattr(mem, "tr", None)
+    if tr is None:
+        tr = mem.tr = Transcript(mem)
+    return tr
+
+
+def transcript_cmd(mem, arg):
+    """/transcript, /transcript on | off | delete: the fixed reply."""
+    tr = transcript_of(mem)
+    if arg == "on":
+        KEEPING[0] = tr.turn_on()               # this very line and its reply are the transcript's first row
+        return TRANSCRIPT_ON if KEEPING[0] else TRANSCRIPT_CANNOT
+    if arg == "off":
+        tr.turn_off()
+        return TRANSCRIPT_OFF
+    if arg == "delete":
+        n = tr.delete()
+        return "Removed %d kept transcript%s. The transcript is %s." % (n, "" if n == 1 else "s", "on" if tr.on() else "off")
+    n = len(tr.files())
+    return "The transcript is %s. %d chat%s kept. Type /transcript on, /transcript off or /transcript delete." % (
+        "on" if tr.on() else "off", n, " is" if n == 1 else "s are")
+
+
+def transcript_turn(mem):
+    """Called before each prompt and when the chat ends: the last line the person typed and all that was shown for
+    it go to the transcript when it is on. Never raises; nothing is kept in RAM past this call."""
+    line, mem.tr_line = getattr(mem, "tr_line", None), None
+    shown = "".join(SHOWN).strip()
+    del SHOWN[:]
+    try:
+        tr = transcript_of(mem)
+        KEEPING[0] = tr.on()
+        if line and KEEPING[0]:
+            tr.add(line, shown)
+    except Exception:
+        KEEPING[0] = False
+
+
 def show_memory(mem, arg):
     if mem.state == "locked":
         print("\n" + LOCKED)
@@ -865,6 +1010,8 @@ def chat(mem):
         return _chat(mem)
     finally:
         restore()                           # however the chat ends, the terminal shows typed keys again
+        transcript_turn(mem)                # the last turn of the chat goes to the transcript when it is on
+        KEEPING[0] = False
 
 
 def _chat(mem):
@@ -891,7 +1038,12 @@ def _chat(mem):
             except (OSError, KeyboardInterrupt):
                 pass
         print('\n  Type a question and press Enter. Type /exit to quit.')
+    transcript_turn(mem)
+    if KEEPING[0]:
+        print("\n" + TRANSCRIPT_NOTE)
+        del SHOWN[:]
     while True:
+        transcript_turn(mem)
         try:
             # Keys typed while the last answer was coming: not shown then, not lost; they start this line, and the
             # person finishes it and presses Enter. Nothing typed mid-answer is sent by itself.
@@ -902,9 +1054,13 @@ def _chat(mem):
             return 0
         if not line:
             continue
+        mem.tr_line = line
         p = plain(line)
         if p in ("exit", "quit") and line.startswith("/"):
             return 0
+        if p.split()[:1] == ["transcript"] and line.startswith("/"):
+            print("\n" + transcript_cmd(mem, " ".join(p.split()[1:])))
+            continue
         if p.startswith("memory") and line.startswith("/"):
             try:
                 show_memory(mem, line[7:].strip())
