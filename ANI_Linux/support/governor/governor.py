@@ -30,6 +30,7 @@ import registry
 import safetext
 import selfrestart
 import situation
+import typeahead
 import webpage
 
 MODEL = os.environ.get("ANI_MODEL_URL", "http://127.0.0.1:8080")
@@ -1717,6 +1718,13 @@ def take_api_turns(gov, reopen=False):
 
 
 def chat(gov):
+    try:
+        return _chat(gov)
+    finally:
+        typeahead.restore()                 # however the chat ends, the terminal shows typed keys again
+
+
+def _chat(gov):
     take_api_turns(gov, reopen=True)
     mem, history, waiting = gov.mem, [], []
     if mem.can_save:                        # ANI's own record (plan item 6): made once, by the chat window only
@@ -1750,7 +1758,10 @@ def chat(gov):
     selfrestart.ready()
     while True:
         try:
-            line = again.read("\n> ", input)
+            # Keys typed while the last answer was coming (task 966372da): not shown then, not lost; they start
+            # this line, and the person finishes it and presses Enter. Nothing typed mid-answer is sent by itself.
+            typed = typeahead.release()
+            line = typeahead.edit("\n> ", typed) if typed else again.read("\n> ", input)
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -1865,6 +1876,7 @@ def chat(gov):
             if note:
                 print("\n" + note)
             continue
+        typeahead.hold()                        # from here to the next prompt typed keys are kept, not shown
         reply, lang = gov.gate(line)
         if gov.replay:                          # "yes" to the internet question: the waiting query is answered now
             line = gov.replay

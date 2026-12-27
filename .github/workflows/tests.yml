@@ -93,6 +93,9 @@ jobs:
       - name: Version question answered by the governor, update now or always or not now (test_self_update.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_self_update.py
+      - name: Keys typed while an answer is coming are not shown, not lost, and the terminal is put back (test_typeahead.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_typeahead.py
       - name: Phone page (only one of the pair and ask boxes shows, fits the visible height)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_chat_page.py
