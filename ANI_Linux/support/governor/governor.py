@@ -973,6 +973,7 @@ def restated(line, prev=""):
 
 # The fixed wordings the existing rules answer: a call from the menu is handed to them in these words, so there is
 # one handler for each thing, reached by the fixed wording or by the model's restating.
+NAME_AWAY = "To give me a name, type it in ANI's chat window on this computer. For now I am %s."
 INTENT_LINES = {"quit": "how can I quit?", "stop": "how can I stop your program?",
                 "version": "are you the latest version?", "on": "turn on the internet", "off": "turn the internet off"}
 
@@ -1212,12 +1213,16 @@ class Governor:
             return "Thank you. From now on my name is %s." % given
         return "Thank you for the name %s. I would rather be called %s, so that is my name now." % (given, rec["name"])
 
-    def intent_reply(self, line, prev="", again=None):
+    def intent_reply(self, line, prev="", again=None, away=False):
         """A line no fixed rule took, that may still be a command to ANI (intent.worth_asking): the model restates
         it as one function call, and a call the governor has (intent.REGISTRY) and that fits the person's own words
         (intent.accept) gets the governor's own fixed handler. Returns (reply, kind) or None for "answer as usual".
         kind: "agent" for a rename of ANI (not a fact about the person), else "fixed". The model decides nothing
-        here: it cannot refuse a rename, and a function the governor lacks only goes on the wanted list."""
+        here: it cannot refuse a rename, and a function the governor lacks only goes on the wanted list.
+        away: the person is not at ANI's chat window (a phone, another program; api.py, task 1ecb819d). The same
+        functions, with the answers that path already gives: ANI is named only in the chat window, the person's name
+        is left to the usual answer (memory is read-only there), and stopping, the version and updating get the
+        wording for someone who is not at the window."""
         fn, args = intent.read(restated(line, prev))
         if not fn:
             log("intent: no call read -> answer as usual")
@@ -1231,16 +1236,21 @@ class Governor:
             log("intent: %s -> answer as usual" % fn)
             return None
         fn, args = call
+        if away and fn == "rename" and args["target"] != "agent":
+            log("intent: rename user -> answer as usual (not at the chat window)")
+            return None
         log("intent: %s%s -> fixed" % (fn, " " + args["target"] if fn == "rename" else ""))
         if fn == "rename" and args["target"] == "agent":
-            return self.give_name(args["name"]), "agent"
+            return (NAME_AWAY % self.ani_name(), "fixed") if away else (self.give_name(args["name"]), "agent")
         if fn == "rename":
             if not self.mem.on or self.mem.state == "locked":
                 return None
             self.mem.told_name(args["name"])
             return NAME_SAVED % (self.mem.name() or args["name"]), "fixed"
         if fn in ("quit", "stop"):
-            reply = gate.quit_reply(INTENT_LINES[fn])
+            reply = gate.quit_reply(INTENT_LINES[fn], api=away)
+        elif fn == "version" and away:
+            reply = selfrestart.away_answer(INTENT_LINES[fn], self.manifest.get("version"))
         elif fn == "version":
             reply = again.command(INTENT_LINES[fn]) if again is not None else None
         else:

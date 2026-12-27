@@ -258,8 +258,7 @@ def ask(text, uid=None):
     if identity.ASK.match(text or ""):
         return "My name is %s." % gov.ani_name(), None
     if identity.given_word(text):
-        return ("To give me a name, type it in ANI's chat window on this computer. For now I am %s."
-                % gov.ani_name()), None
+        return governor.NAME_AWAY % gov.ani_name(), None
     if selfrestart.wanted(text or ""):          # never left to the model, which would say it had done it
         return selfrestart.away_answer(text, gov.manifest.get("version")), None
     stop = governor.gate.quit_reply(text, api=True)     # how to stop ANI, worded for someone who is not at its window
@@ -267,6 +266,12 @@ def ask(text, uid=None):
         _REQ.keep = stop
         return stop, None
     reply, lang = gov.gate(text, say=lambda _msg: None)
+    if (reply is None and lang == "en" and not getattr(gov, "replay", "") and getattr(gov, "forced", None) is None
+            and governor.intent.worth_asking(text, "")):
+        # A command to ANI in the person's own wording, as in the chat window (tasks 15bfb51d, 1ecb819d): the model
+        # restates it as one function call and the governor's own fixed handler answers, worded for this path.
+        got = gov.intent_reply(text, "", away=True)
+        reply = got[0] if got else None
     # Internet asked in the chat (grants.py): a "yes" answers the waiting query, and a note may come first.
     text = getattr(gov, "replay", "") or text
     note = getattr(gov, "notice", "")
