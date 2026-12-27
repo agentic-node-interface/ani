@@ -222,6 +222,16 @@ def search_ready(url=None):
 _SEARCH = threading.local()        # this thread's last search, as records: the API answers several people at once
 
 
+SEARCH_REFUSED = "The search engines refused the search."
+
+
+def last_refused():
+    """Why this thread's last search found nothing, when the search engines themselves refused it (["engine:
+    reason"]), handed over once; [] for a search that worked or simply found nothing."""
+    got, _SEARCH.refused = getattr(_SEARCH, "refused", []), []
+    return got
+
+
 def last_search():
     """The records of the search this thread just ran ([{"title", "content", "url"}]), handed over once: the
     governor builds the model's block and the source list from these, never from the model's text."""
@@ -236,12 +246,21 @@ def web_search(query, url=None):
     import registry
     cfg = registry.config_for("web_search")
     n = int(cfg.get("max_results", 5))
-    _SEARCH.results = []
+    _SEARCH.results, _SEARCH.refused = [], []
     with urllib.request.urlopen("%s/search?%s" % (url or SEARCH_URL, urllib.parse.urlencode(
             {"q": query, "format": "json"})), timeout=int(cfg.get("timeout_s", 15))) as r:
-        results = json.loads(r.read()).get("results", [])
+        got = json.loads(r.read())
+    results = got.get("results", []) if isinstance(got, dict) else []
     results = [x for x in results if isinstance(x, dict)][:n] if isinstance(results, list) else []
     if not results:
+        # Nothing came back AND the search engines say why ("access denied", "too many requests"): they refused this
+        # computer's address, which happens after many searches in a short time (task 5db7ccf2). Kept for
+        # last_refused(), so the governor can say so itself; engine names and reasons only, never the question.
+        engines = got.get("unresponsive_engines", []) if isinstance(got, dict) else []
+        _SEARCH.refused = ["%s: %s" % (str(e[0])[:40], str(e[1])[:60]) for e in engines
+                           if isinstance(e, (list, tuple)) and len(e) > 1][:6] if isinstance(engines, list) else []
+        if _SEARCH.refused:
+            return SEARCH_REFUSED
         return "The search found nothing."
     _SEARCH.results = [{"title": str(x.get("title") or "").strip(), "content": str(x.get("content") or "").strip()[:200],
                         "url": str(x.get("url") or "")} for x in results]

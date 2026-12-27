@@ -124,6 +124,9 @@ jobs:
       - name: The question "What do I desire?" is answered by the governor from the person's own lines, quoted (test_wants.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_wants.py
+      - name: A search the engines refused is said plainly by the governor, and the log records the result count (test_search_refused.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_search_refused.py
       - name: The same from a phone or another program, with the answers for someone not at the window (test_api_intent.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_api_intent.py

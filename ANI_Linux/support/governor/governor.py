@@ -1500,6 +1500,13 @@ class Governor:
             return ""
         if name == "web_search":
             found = situation.last_search()
+            refused = situation.last_refused()
+            log("search results=%d%s" % (len(found), " refused by " + "; ".join(refused) if refused else ""))
+            if not found and refused:
+                # The engines refused this computer's address: the governor's own sentence is the whole answer. Left
+                # to the model, it said "I cannot access the internet" with the internet on (replays 12-27).
+                self.say_instead = SEARCH_REFUSED
+                return ""
             if not found:                   # no results, or the search did not work: the governor's own sentence
                 return "\n\nThe governor tried a web search for this question just now. %s Tell the person that." % result
             # Text from websites never joins the system message, which also carries the person's saved facts (task
@@ -1786,6 +1793,8 @@ _VAGUE = re.compile(r"\b(?:it|they|them|those|these|that|this|one|ones)\b", re.I
 CLAIMS_SEARCH = re.compile(r"\bI(?: am|'m| have|'ve|'ll| will| did| just)? search(?:ing|ed)?\b|\b(?:let me|I'll|I will) "
                            r"(?:search|look (?:that|this|it) up)\b|\baccording to (?:my|a) search\b", re.I)
 _CLAIM_FOR = re.compile(r"\bsearch(?:ing|ed)?(?: the (?:web|internet)| online)? for ([^.\n!?:]{3,120})", re.I)
+SEARCH_REFUSED = ("I searched the web for that just now, but the search engines I use refused the search. That can "
+                  "happen after many searches in a short time. My internet is on; please ask again later.")
 NOT_SEARCHED = "I did not search the web for this. What I said is from what I already know, and may be out of date."
 SEARCHED_NOW = "I searched the web just now. This is what I found:"
 CURRENCY_NOTE = "The $ prices above do not say which currency they are in. Most often that means US dollars."
@@ -2266,8 +2275,10 @@ def said_it_searched(gov, line, answer, lang, history, away=False):
     block, sources = getattr(gov, "web_block", ""), getattr(gov, "sources", [])
     log("search claimed, none run -> %s" % ("searched" if block else "search gave nothing"))
     if not block:
-        say("\n\n" + NOT_SEARCHED, end="")
-        return answer + "\n\n" + NOT_SEARCHED
+        # The engines refused the search (task 5db7ccf2): that sentence, not "I did not search", which would be untrue.
+        note, gov.say_instead = (SEARCH_REFUSED, "") if getattr(gov, "say_instead", "") == SEARCH_REFUSED else (NOT_SEARCHED, getattr(gov, "say_instead", ""))
+        say("\n\n" + note, end="")
+        return answer + "\n\n" + note
     sysmsg = gov.system(lang)
     sent = [dict(sysmsg, content=sysmsg["content"] + extra)] + trimmed(history + [{"role": "user", "content": line + block}])
     found = ask(sent, show=False, sources=sources)
