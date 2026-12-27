@@ -186,11 +186,12 @@ class Stub:
     pass
 
 
-def searched(mem, line, results):
+def searched(mem, line, results, search_for=""):
     """A real Governor.tool_result with the search stubbed to `results`; returns the governor."""
     g = governor.Governor(manifest={"version": "test"}, caps={n: (True, "on") for n in ("internet", "files", "computer")})
     g.mem = mem
     g.forced = "web_search"
+    g.search_for = search_for
     ran = []
     situation.run_tool = lambda name, caps, m, asked="": (ran.append(situation.local_query(asked, m)), "found")[1]
     situation.last_search = lambda: list(results)
@@ -218,6 +219,9 @@ check("not a weather question: the answer is not checked", g.place_checked(BAD) 
 g = searched(e, "What is the weather forecast?", FL)
 check("no place in the question and none known: no search, the governor asks which place",
       g.ran == [] and g.say_instead == governor.PLACE_WHICH and not g.web_block, (g.ran, g.say_instead))
+g = searched(e, UAT9, TH, "site:weather.com Thorold Ontario forecast")
+check("row 9: the place is in the person's line though not in the search words: searched, no which-place question",
+      g.ran == ["site:weather.com Thorold Ontario forecast"] and not g.say_instead, (g.ran, g.say_instead))
 g = searched(e, "weather in Orlando, Florida", FL)
 check("a place named in the question: searched as typed", g.ran == ["weather in Orlando, Florida"] and not g.say_instead, g.ran)
 check("... and an answer under another place's name is withheld",

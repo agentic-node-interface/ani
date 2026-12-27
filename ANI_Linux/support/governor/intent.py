@@ -146,6 +146,14 @@ def offer_answer(line):
     return True if _YES.match(line or "") else False if _NO.match(line or "") else None
 
 
+def offered_in(answer):
+    """The name in an answer that is exactly ANI's name question, else "". The model sometimes copies the question
+    from earlier in the chat ("go by car" -> "Do you want my name to be Car? (yes or no)", seen 2026-12-27); a
+    question the person can see is honoured, so their yes names ANI as it says."""
+    m = re.fullmatch(re.escape(OFFER).replace("%s", r"(\S{1,20})"), (answer or "").strip())
+    return identity.valid_name(m.group(1)) if m else ""
+
+
 def person_name(name):
     """The name as the person's own name would be kept ("Phil", "Sam Smith", "Dr. Bell"): memory's own rule for
     "my name is NAME" must read exactly this name, else ""."""

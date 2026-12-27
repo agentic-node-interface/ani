@@ -205,5 +205,8 @@ got, shown = said(gov, "Mint is a budgeting app.")
 check("an answer that claims no search: nothing is added", shown == "" and got == "Mint is a budgeting app.", shown)
 
 check("the web rule asks for the currency of each price", "which currency" in g.WEB_RULE)
+check("an offer to search is not a claim that a search ran (acceptance row 27)",
+      not g.CLAIMS_SEARCH.search("I can search the web for information on common desires. Would you like me to do that?")
+      and g.CLAIMS_SEARCH.search("I'll search for budgeting apps.") and g.CLAIMS_SEARCH.search("I searched the web just now."))
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

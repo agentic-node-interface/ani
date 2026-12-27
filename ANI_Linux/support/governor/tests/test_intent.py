@@ -185,6 +185,10 @@ check("a person's name may carry a title or two words; ANI's name is one word",
 check("'address me as' reaches the model; the noun 'address' does not",
       intent.worth_asking("address me as Dr. Bell") and intent.worth_asking("refer to me as Phil")
       and not intent.worth_asking("what is my address") and not intent.worth_asking("address the letter to Dr. Bell"))
+check("the name question copied by the model is honoured, other text is not",
+      intent.offered_in("Do you want my name to be Car? (yes or no)") == "Car"
+      and intent.offered_in("Sure. Do you want my name to be Car? (yes or no)") == ""
+      and intent.offered_in("Do you want my name to be on the lease? (yes or no)") == "")
 check("yes and no to the name question", intent.offer_answer("yes") is True and intent.offer_answer("Sure.") is True
       and intent.offer_answer("no") is False and intent.offer_answer("nope!") is False
       and intent.offer_answer("yes what is the weather") is None and intent.offer_answer("who is Bob") is None)

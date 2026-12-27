@@ -1315,7 +1315,8 @@ class Governor:
             getattr(self, "search_for", "") if name == "web_search" else "") or line
         if name == "web_search" and situation.WEATHER_RE.search(asked or ""):
             self.local_q = True
-            if (not situation.NAMED_PLACE_RE.search(asked) and hasattr(self.mem, "home_guess")
+            if (not situation.NAMED_PLACE_RE.search(asked) and not situation.NAMED_PLACE_RE.search(line)
+                    and not memory.places_in(line) and hasattr(self.mem, "home_guess")
                     and not self.mem.home_guess()[0]):
                 # A forecast with no place in the question and none in memory is a forecast for nowhere: the search
                 # came back for Florida and the answer read as the person's own weather. The governor asks instead.
@@ -1612,7 +1613,7 @@ YES_Q = re.compile(r"\s*(?:yes|yeah|yep|yup|sure|ok|okay|please|please do|yes pl
 PRICE_Q = re.compile(r"\bhow much\b.{0,60}\b(?:cost|costs|charge|charges)\b|\b(?:price|prices|pricing|cost|costs) (?:of|for)\b"
                      r"|\bwhat (?:do|does|did|would|will)\b.{0,40}\bcost\b", re.I)
 _VAGUE = re.compile(r"\b(?:it|they|them|those|these|that|this|one|ones)\b", re.I)
-CLAIMS_SEARCH = re.compile(r"\bI(?: am|'m| have|'ve|'ll| will| did| just)? search(?:ing|ed)?\b|\b(?:let me|I can|I'll|I will) "
+CLAIMS_SEARCH = re.compile(r"\bI(?: am|'m| have|'ve|'ll| will| did| just)? search(?:ing|ed)?\b|\b(?:let me|I'll|I will) "
                            r"(?:search|look (?:that|this|it) up)\b|\baccording to (?:my|a) search\b", re.I)
 _CLAIM_FOR = re.compile(r"\bsearch(?:ing|ed)?(?: the (?:web|internet)| online)? for ([^.\n!?:]{3,120})", re.I)
 NOT_SEARCHED = "I did not search the web for this. What I said is from what I already know, and may be out of date."
@@ -2064,6 +2065,7 @@ def _chat(gov):
         if line is None:                    # automatic upgrades are on and nobody has typed for a while
             return selfrestart.RESTART_NOW
         line = line.strip()
+        offered, gov.offered = getattr(gov, "offered", ""), ""    # ANI's name question stands for one line only
         if not line:
             continue
         said, now = again.answer(line)      # the line right after ANI's own restart question
@@ -2185,7 +2187,6 @@ def _chat(gov):
                     print("\n" + note)
                 continue
         typeahead.hold()                        # from here to the next prompt typed keys are kept, not shown
-        offered, gov.offered = getattr(gov, "offered", ""), ""
         said = intent.offer_answer(line) if offered else None  # the answer to "Do you want my name to be Bob?"
         if said is not None:
             answer = safetext.clean(gov.give_name(offered) if said else "Okay. I am still %s." % gov.ani_name())
@@ -2237,6 +2238,7 @@ def _chat(gov):
                 else:
                     answer = ask(sent)
                     answer = said_it_searched(gov, line, answer, lang, history)
+                    gov.offered = intent.offered_in(answer)     # the model copied ANI's name question: a yes counts
                     note = currency_note(answer)
                     if note:
                         print("\n\n" + note, end="")
