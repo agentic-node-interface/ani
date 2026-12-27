@@ -14,6 +14,7 @@ Each file is encrypted with age using ANI's own key (a Podman secret). Readable 
 import contextlib
 import datetime
 import glob
+import json
 import os
 import re
 import subprocess
@@ -821,6 +822,82 @@ class Memory:
             return "\n\n" + how
         return ("\n\n" + "\n".join(out) + "\n\n" + how + "\nUse what you remember only when it helps the answer. "
                 "Do not recite it. If you know the person's name, you may use it.")
+
+
+# --- the transcript: every question and answer of a chat, only when the person turned it on (task 66d69bc8) --------
+# Off unless the person types /transcript on. Kept in their own memory folder, encrypted with the memory's key, one
+# file per chat. It never leaves the computer; `ani-memory export` writes it out as plain text for its owner. Unlike
+# the day files it keeps answers whole (their line breaks too) and every line the person typed, commands included.
+TRANSCRIPT_FLAG = "transcript.on"
+TRANSCRIPT_RE = re.compile(r"transcript-\d{8}T\d{6}Z\.chat\.age")
+
+
+class Transcript:
+    def __init__(self, mem):
+        self.mem, self.rows, self.name = mem, [], ""
+
+    def _flag(self):
+        return os.path.join(self.mem.dir, TRANSCRIPT_FLAG)
+
+    def on(self):
+        return bool(self.mem.on) and os.path.exists(self._flag())
+
+    def files(self):
+        if not self.mem.on:
+            return []
+        return sorted(f for f in glob.glob(os.path.join(self.mem.dir, "transcript-*.chat.age"))
+                      if TRANSCRIPT_RE.fullmatch(os.path.basename(f)))
+
+    def turn_on(self):
+        """True when the transcript is on from now. Needs a memory that can be written (the same key locks it)."""
+        if not self.mem.on or not self.mem.writable():
+            return False
+        try:
+            os.makedirs(self.mem.dir, mode=0o700, exist_ok=True)
+            with open(self._flag(), "w", encoding="utf-8"):
+                pass
+            return True
+        except OSError:
+            return False
+
+    def turn_off(self):
+        self.rows, self.name = [], ""
+        try:
+            os.remove(self._flag())
+        except OSError:
+            pass
+        return not os.path.exists(self._flag())
+
+    def delete(self):
+        """Removes every kept transcript of this person, one file at a time. Returns how many were removed."""
+        n = 0
+        for f in self.files():
+            try:
+                os.remove(f)
+                n += 1
+            except OSError:
+                pass
+        self.rows, self.name = [], ""
+        return n
+
+    def add(self, you, ani):
+        """One question and what ANI showed for it, added to this chat's file. False when it is off or the write
+        failed; never raises."""
+        if not self.on() or not self.mem.writable():
+            return False
+        t = now_utc()
+        if not self.name:
+            self.name = "transcript-%s.chat" % t.strftime("%Y%m%dT%H%M%SZ")
+        self.rows.append(json.dumps({"t": stamp(t), "question": you, "answer": ani}, ensure_ascii=False))
+        try:
+            encrypt_to(self.mem.path(self.name), "\n".join(self.rows) + "\n")
+            return True
+        except OSError:
+            return False
+
+    def read_all(self):
+        """{"transcript-20261227T081500Z": its lines as text}, decrypted. Raises OSError when one cannot be opened."""
+        return {os.path.basename(f)[:-len(".chat.age")]: decrypt(f) for f in self.files()}
 
 
 class Pending:

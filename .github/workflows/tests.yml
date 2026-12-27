@@ -106,6 +106,9 @@ jobs:
       - name: A command in the person's own wording is restated by the model and run by the governor's fixed handlers (test_intent.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_intent.py
+      - name: The transcript is off unless the person turns it on; then every question and answer is kept, encrypted (test_transcript.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_transcript.py
       - name: A place the person asked about is offered as a question, and a forecast never names a place its sources are not about (test_place_asked.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_place_asked.py

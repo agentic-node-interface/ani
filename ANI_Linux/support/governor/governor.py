@@ -211,6 +211,8 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
             if show:
                 sys.stdout.write(text)
                 sys.stdout.flush()
+                if KEEPING[0]:
+                    SHOWN.append(text)
     with post(want) as r:
         for raw in r:
             if not raw.startswith(b"data: ") or raw.strip() == b"data: [DONE]":
@@ -1877,6 +1879,67 @@ def heading(first):
     print("\n  ANI - Agentic Node Interface. Type a question and press Enter; /exit to quit.\n", flush=True)
 
 
+# --- the transcript (task 66d69bc8): off unless the person typed /transcript on -----------------------------------
+# While it is on, what this program prints for a turn is also kept here, and written with the person's line when the
+# next prompt comes (or the chat ends). The screen is never read back; nothing is kept while it is off.
+SHOWN = []
+KEEPING = [False]
+_print = print
+
+
+def print(*args, **kw):                                         # noqa: A001 (this module's own print, on purpose)
+    if KEEPING[0] and kw.get("file") is None:
+        SHOWN.append(kw.get("sep", " ").join(str(a) for a in args) + kw.get("end", "\n"))
+    _print(*args, **kw)
+
+
+TRANSCRIPT_ON = ("The transcript is on. From now on every question and answer of our chats is written to a file on "
+                 "this computer, locked with the same key as my memory. /transcript off stops it; /transcript delete "
+                 "removes what was kept. To read it: ani-memory export FOLDER, outside this chat.")
+TRANSCRIPT_OFF = "The transcript is off. Nothing more is written. What was kept stays until you type /transcript delete."
+TRANSCRIPT_CANNOT = "I can't keep a transcript right now: my memory cannot be written."
+TRANSCRIPT_NOTE = "Note: this chat is being written to your transcript. /transcript off stops it."
+
+
+def transcript_of(gov):
+    tr = getattr(gov, "tr", None)
+    if tr is None or tr.mem is not gov.mem:
+        tr = gov.tr = memory.Transcript(gov.mem)
+    return tr
+
+
+def transcript_cmd(gov, arg):
+    """/transcript, /transcript on | off | delete: the fixed reply."""
+    tr = transcript_of(gov)
+    if arg == "on":
+        KEEPING[0] = tr.turn_on()               # this very line and its reply are the transcript's first row
+        return TRANSCRIPT_ON if KEEPING[0] else TRANSCRIPT_CANNOT
+    if arg == "off":
+        tr.turn_off()
+        return TRANSCRIPT_OFF
+    if arg == "delete":
+        n = tr.delete()
+        return "Removed %d kept transcript%s. The transcript is %s." % (n, "" if n == 1 else "s", "on" if tr.on() else "off")
+    n = len(tr.files())
+    return "The transcript is %s. %d chat%s kept. Type /transcript on, /transcript off or /transcript delete." % (
+        "on" if tr.on() else "off", n, " is" if n == 1 else "s are")
+
+
+def transcript_turn(gov):
+    """Called before each prompt and when the chat ends: the last line the person typed and all that was shown for
+    it go to the transcript when it is on. Never raises; nothing is kept in RAM past this call."""
+    line, gov.tr_line = getattr(gov, "tr_line", None), None
+    shown = "".join(SHOWN).strip()
+    del SHOWN[:]
+    try:
+        tr = transcript_of(gov)
+        KEEPING[0] = tr.on()
+        if line and KEEPING[0]:
+            tr.add(line, shown)
+    except Exception:
+        KEEPING[0] = False
+
+
 def show_memory(mem, arg):
     if mem.state == "locked":
         print("\n" + memory.LOCKED)
@@ -2019,6 +2082,8 @@ def chat(gov):
         return _chat(gov)
     finally:
         typeahead.restore()                 # however the chat ends, the terminal shows typed keys again
+        transcript_turn(gov)                # the last turn of the chat goes to the transcript when it is on
+        KEEPING[0] = False
 
 
 def _chat(gov):
@@ -2053,7 +2118,12 @@ def _chat(gov):
     again = selfrestart.Restarter(lambda: gov.user.id == registry.OWNER, all_saved, lambda: gov.asking is not None, log,
                                 version=gov.manifest.get("version"))
     selfrestart.ready()
+    transcript_turn(gov)
+    if KEEPING[0]:
+        print("\n" + TRANSCRIPT_NOTE)
+        del SHOWN[:]
     while True:
+        transcript_turn(gov)
         try:
             # Keys typed while the last answer was coming (task 966372da): not shown then, not lost; they start
             # this line, and the person finishes it and presses Enter. Nothing typed mid-answer is sent by itself.
@@ -2068,6 +2138,7 @@ def _chat(gov):
         offered, gov.offered = getattr(gov, "offered", ""), ""    # ANI's name question stands for one line only
         if not line:
             continue
+        gov.tr_line = line
         said, now = again.answer(line)      # the line right after ANI's own restart question
         if said is None:
             said = again.command(line)      # "restart yourself", "is there a new version of you?"
@@ -2128,6 +2199,9 @@ def _chat(gov):
                     print("Hi %s, good to see you again." % mem.name())
                 elif mem.state == "locked":
                     print(memory.LOCKED)
+            continue
+        if p.split()[:1] == ["transcript"] and line.startswith("/"):
+            print("\n" + transcript_cmd(gov, " ".join(p.split()[1:])))
             continue
         if p.startswith("memory") and line.startswith("/"):
             try:

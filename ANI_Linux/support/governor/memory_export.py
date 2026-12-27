@@ -7,6 +7,8 @@ private tmpfs file, or Podman's secret store). It reuses memory.py, so it reads 
 
     python3 memory_export.py show [PERSON]                 print facts, then the days with their line counts
     python3 memory_export.py export FOLDER [PERSON|--all]  write facts.txt and one YYYY-MM-DD.txt per day into FOLDER
+                                                           (and transcript-*.jsonl, the chats written down while the
+                                                           person had /transcript on, one file per chat)
 
 Lines a person asked over the API that ANI has not moved into their days yet (/memory/unresolved, tagged for them)
 are counted by show and written to waiting.txt by export (task e2fa821d).
@@ -83,6 +85,15 @@ def waiting(u):
     the lines in /memory/unresolved tagged for exactly them. Raises Locked when the store cannot be opened."""
     try:
         return memory.Pending().for_person(u.id, u.created)
+    except OSError:
+        raise Locked()
+
+
+def transcripts(u):
+    """{name: text} of the chats this person had written down with /transcript on (task 66d69bc8), decrypted.
+    Each line is one question and answer as JSON. Raises Locked when one cannot be opened."""
+    try:
+        return memory.Transcript(memory.Memory(memory.folder(u))).read_all()
     except OSError:
         raise Locked()
 
@@ -175,15 +186,18 @@ def export(dest, name=None, everyone=False):
             print("No one called %s uses ANI here. ani-users list shows who does. Nothing was written." % name)
             return 4
         chosen = [u]
-    files, n_people, n_days, n_wait = {}, 0, 0, 0
+    files, n_people, n_days, n_wait, n_kept = {}, 0, 0, 0, 0
     try:
         for u in chosen:                     # all of it decrypted before anything is written
             got = read(u)
             wait = waiting(u)
-            if got is None and not wait:
+            kept = transcripts(u)
+            if got is None and not wait and not kept:
                 continue
             facts, days = got or ([], {})
             files.update(files_of(facts, days, u.id if everyone else "", wait))
+            files.update({os.path.join(u.id if everyone else "", name + ".jsonl"): text for name, text in kept.items()})
+            n_kept += len(kept)
             n_people += 1
             n_days += len(days)
             n_wait += len(wait)
@@ -197,7 +211,8 @@ def export(dest, name=None, everyone=False):
         print("The export could not be written. Nothing was kept.")
         return 7
     days = count(n_days, "day file") + (", and waiting.txt with %s asked over the API not moved yet"
-                                        % count(n_wait, "line") if n_wait else "")
+                                        % count(n_wait, "line") if n_wait else "") + (
+        ", and %s (one .jsonl file per chat)" % count(n_kept, "transcript") if n_kept else "")
     if everyone:
         print("Exported the memory of %d %s, one folder each: facts.txt and %s." % (
             n_people, "person" if n_people == 1 else "people", days))
