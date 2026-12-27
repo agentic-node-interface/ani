@@ -596,7 +596,10 @@ _YOU = re.compile(r"\b(?:you|your|yours|yourself|u|ur)\b", re.I)
 _ME = re.compile(r"\b(?:i|i'm|im|i'd|me|my|mine|myself)\b", re.I)
 _NET = re.compile(r"\b(?:internet|online|offline)\b", re.I)
 _CAP_WORD = re.compile(r"(?<=\s)[A-Z][^\W\d_]+")
-_NAME_ASKED = re.compile(r"\bname\b[^?]*\?\s*$", re.I)
+# ... or by saying how to name it ("To give me a name, type: I'll call you NAME."): the next short line is the name
+# just as much ("How about Bob?", governor 24c9495, task be2442f1).
+_NAME_ASKED = re.compile(r"\bname\b[^?]*\?\s*$|\bto give me a name\b[^?\n]*$", re.I)
+_HINT = re.compile(r"\bto give me a name\b[^?\n]*$", re.I)
 _CALL = re.compile(r"([A-Za-z][A-Za-z0-9 _-]{0,40}?)\s*\((.*?)\)", re.S)
 _ONE_NAME = re.compile(r"[^\W\d_]{1,20}(?:['-][^\W\d_]{1,20})?")
 WANTED = os.environ.get("ANI_WANTED_FILE", os.path.join(MEM, "wanted-functions.jsonl"))
@@ -682,6 +685,10 @@ def accept_call(fn, args, line, prev=""):
         if target not in ("agent", "user") or not name:
             return None
         answering = asked_name(prev) and len(line.split()) <= 4
+        # Right after ANI said how to give it a name, a short line that says nothing about the person names ANI,
+        # whichever target the model wrote (governor 24c9495, task be2442f1).
+        if target == "user" and answering and _HINT.search((prev or "")[-200:]) and not _ME.search(line):
+            target = "agent"
         if target == "agent" and not (_YOU.search(line) or answering):
             return None
         if target == "user" and not _ME.search(line):
