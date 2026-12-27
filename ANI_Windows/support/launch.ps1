@@ -9,7 +9,14 @@ param([string]$Image, [string]$Model, [string]$Volume = "ani-models", [string]$M
 # 18 or older (Phil, 2026-12-24): the installer asks once and keeps the answer on this PC; an install from before that
 # question is asked here, once, before the chat opens. ANI_CONFIRM_ADULT=yes answers it for a script.
 $AdultFile = Join-Path (Join-Path $env:LOCALAPPDATA "ANI") "adult-confirmed"
-if (-not (Test-Path $AdultFile) -and "$env:ANI_CONFIRM_ADULT" -ne "yes") {
+# Whether to ask it at all (Phil 2026-12-26 23:58: keep the question, but off for now). ANI_ASK_ADULT=1 (or yes, on)
+# asks and ANI_ASK_ADULT=0 (or no, off) does not; with neither, it is asked only when %LOCALAPPDATA%\ANI\ask-adult
+# exists. Off: no question, nothing written, and the install or chat goes on.
+$AskAdult = switch -Regex ("$env:ANI_ASK_ADULT".Trim()) {
+  '^(1|y|yes|on)$' { $true; break }
+  '^(0|n|no|off)$' { $false; break }
+  default { Test-Path (Join-Path (Join-Path $env:LOCALAPPDATA "ANI") "ask-adult") } }
+if ($AskAdult -and -not (Test-Path $AdultFile) -and "$env:ANI_CONFIRM_ADULT" -ne "yes") {
   $ans = ""
   if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
     Write-Host "`nANI is for adults only."; $ans = "$(Read-Host 'Are you 18 or older? Type yes or no, then Enter')".Trim()

@@ -5,7 +5,7 @@ $ErrorActionPreference = "Continue"
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $installer = Join-Path $root "ANI_Windows/support/install.ps1"
 $pass = 0; $fail = 0
-$vars = "ANI_TEST_OS","ANI_TEST_ARCH","ANI_TEST_EDITION","ANI_TEST_MEM_GB","ANI_TEST_DISK_GB","ANI_PREFLIGHT_ONLY","ANI_CONFIRM_ADULT"
+$vars = "ANI_TEST_OS","ANI_TEST_ARCH","ANI_TEST_EDITION","ANI_TEST_MEM_GB","ANI_TEST_DISK_GB","ANI_PREFLIGHT_ONLY","ANI_CONFIRM_ADULT","ANI_ASK_ADULT"
 
 function Run-Case($name, $envs, $expRc, $expText, $extra = @()) {
   foreach ($v in $vars) { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
@@ -18,7 +18,9 @@ function Run-Case($name, $envs, $expRc, $expText, $extra = @()) {
 }
 $win = @{ ANI_TEST_OS = "Windows"; ANI_TEST_ARCH = "AMD64"; ANI_TEST_EDITION = "Microsoft Windows 11 Pro"; ANI_TEST_MEM_GB = "16"; ANI_TEST_DISK_GB = "100" }
 
-if (-not $IsWindows) {
+# $env:OS, not $IsWindows: Windows PowerShell 5.1 has no $IsWindows, and on a real Windows PC this case would run the
+# real installer (2026-12-27: it switched Hyper-V on, on sandcrawler, once the 18+ question no longer stopped it first).
+if ($env:OS -ne "Windows_NT") {
   # The real case: the Windows installer started on this Linux or Mac machine, no pretending.
   $sys = if ($IsMacOS) { "a Mac" } else { "Linux" }
   Run-Case "Windows installer run on $sys" @{} 3 "this looks like $sys"
@@ -33,8 +35,11 @@ $e = $win.Clone(); $e.ANI_PREFLIGHT_ONLY = "1"; Run-Case "Windows 11 Pro 16 GB p
 # 18 or older (2026-12-24, task e4e794b8): "no" stops before anything changes and records nothing. A throwaway
 # LOCALAPPDATA, so the answer file of whoever runs the tests is never touched.
 $keepLad = $env:LOCALAPPDATA; $env:LOCALAPPDATA = Join-Path ([IO.Path]::GetTempPath()) ("ani-adult-" + [guid]::NewGuid())
-$e = $win.Clone(); $e.ANI_CONFIRM_ADULT = "no"; Run-Case "18+: no stops the install, nothing changed" $e 3 "adults only (18 or older)"
+# The question is off by default (Phil 2026-12-26 23:58, task ee91bb9e): ANI_ASK_ADULT=1 or the ask-adult file turns it on.
+$e = $win.Clone(); $e.ANI_CONFIRM_ADULT = "no"; $e.ANI_ASK_ADULT = "1"; Run-Case "18+: no stops the install, nothing changed" $e 3 "adults only (18 or older)"
 if (Test-Path (Join-Path $env:LOCALAPPDATA "ANI/adult-confirmed")) { $fail++; "FAIL 18+: no was recorded" } else { $pass++; "ok   18+: no is not recorded" }
+New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA "ANI") | Out-Null; New-Item -ItemType File (Join-Path $env:LOCALAPPDATA "ANI/ask-adult") | Out-Null
+$e = $win.Clone(); $e.ANI_CONFIRM_ADULT = "no"; Run-Case "18+ flag on by the ask-adult file: no stops the install" $e 3 "adults only (18 or older)"
 Remove-Item -Recurse -Force $env:LOCALAPPDATA -ErrorAction SilentlyContinue; $env:LOCALAPPDATA = $keepLad
 foreach ($v in $vars) { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
 # The PowerShell scripts must at least parse.
@@ -77,6 +82,22 @@ function Has($pattern) { return [bool]($global:calls | Where-Object { $_ -like $
 function Count($pattern) { return @($global:calls | Where-Object { $_ -like $pattern }).Count }
 function Check-Case($name, $ok) { if ($ok) { $script:pass++; "ok   $name" } else { $script:fail++; "FAIL $name"; $global:calls } }
 
+# The 18+ flag in the launcher (task ee91bb9e), with no ANI_CONFIRM_ADULT.
+$keepLad = $env:LOCALAPPDATA; $env:LOCALAPPDATA = Join-Path ([IO.Path]::GetTempPath()) ("ani-adult-" + [guid]::NewGuid())
+$env:ANI_CONFIRM_ADULT = ""; $env:ANI_ASK_ADULT = ""
+# A stand-in for Read-Host answers "no" if the launcher asks, so a run in a real console never waits on the keyboard.
+function global:Read-Host { "no" }
+[void](Launch $true $true @())
+Check-Case "18+ flag off (the default): the launcher asks nothing, writes nothing, the chat opens" ((Has "*ani_chat.sh*") -and -not (Test-Path (Join-Path $env:LOCALAPPDATA "ANI/adult-confirmed")))
+$env:ANI_ASK_ADULT = "1"; $rc = Launch $true $true @()
+Check-Case "18+ flag on (ANI_ASK_ADULT=1), answered no: exit 3, no podman call" ($rc -eq 3 -and $global:calls.Count -eq 0)
+New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA "ANI") | Out-Null; New-Item -ItemType File (Join-Path $env:LOCALAPPDATA "ANI/ask-adult") | Out-Null
+$env:ANI_ASK_ADULT = "0"; [void](Launch $true $true @())
+Check-Case "18+ flag: ANI_ASK_ADULT=0 turns it off even with the ask-adult file" (Has "*ani_chat.sh*")
+$env:ANI_ASK_ADULT = ""; $rc = Launch $true $true @()
+Check-Case "18+ flag on by the ask-adult file, answered no: exit 3, no podman call" ($rc -eq 3 -and $global:calls.Count -eq 0)
+Remove-Item -Recurse -Force $env:LOCALAPPDATA -ErrorAction SilentlyContinue; $env:LOCALAPPDATA = $keepLad
+$env:ANI_CONFIRM_ADULT = "yes"; Remove-Item Env:ANI_ASK_ADULT -ErrorAction SilentlyContinue; Remove-Item Function:Read-Host
 [void](Launch $false $false @())
 Check-Case "First run: ANI's key is made, and the chat gets the memory volume and the key" ((Has "cmd *age-keygen*secret create ani-memory-key*") -and (Has "podman volume create ani-memory") -and (Has "podman run -it --rm --network none *-v ani-models:/models:ro -v ani-memory:/memory --secret ani-memory-key,target=ani-memory-key *ani_chat.sh model.gguf*"))
 [void](Launch $false $true @())

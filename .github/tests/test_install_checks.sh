@@ -8,6 +8,8 @@ HERE="$ROOT/ANI_Linux/support"
 PASS=0; FAIL=0
 # The 18+ question (2026-12-24) is answered yes for every case; the cases for the question itself set their own.
 export ANI_CONFIRM_ADULT=yes
+# The question is off by default (Phil 2026-12-26 23:58); these cases switch it on, the off cases below set their own.
+export ANI_ASK_ADULT=1
 T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/home"
 # Fake tools: any call means the installer went past its checks.
@@ -519,9 +521,9 @@ sr_watch() { w=$1; want=$2; mkdir -p "$S/ri" "$S/ro"; rm -f "$S/ri/"* "$S/ro/"*;
   p=$!; i=0; while [ ! -f "$S/ri/checked" ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 1; done; kill $p 2>/dev/null; wait $p 2>/dev/null
   rm -f "$PREV.x"; grep -q " $w\$" "$S/ri/checked" && [ ! -e "$PREV/unproven" ] && [ "$(cat "$S/ri/offer" 2>/dev/null | tr '\n' ' ')" = "$want" ]; }
 sr_watches() { publish 9.9.9; installed; printf 'upgrades=on\n' > "$INST/permissions"; chmod 600 "$INST/permissions"
-  sr_watch newer "version=9.9.9 auto=off " || return 1                          # built from files: always asked
-  spublish 9.9.9; installed; sr_watch newer "version=9.9.9 auto=off " || return 1   # no setting: asked
-  printf 'upgrades=on\n' > "$INST/permissions"; chmod 600 "$INST/permissions"; sr_watch newer "version=9.9.9 auto=on " || return 1
+  sr_watch newer "version=9.9.9 auto=off signed=no " || return 1                # built from files: always asked
+  spublish 9.9.9; installed; sr_watch newer "version=9.9.9 auto=off signed=yes " || return 1   # no setting: asked
+  printf 'upgrades=on\n' > "$INST/permissions"; chmod 600 "$INST/permissions"; sr_watch newer "version=9.9.9 auto=on signed=yes " || return 1
   publish "$CURV"; installed; sr_watch newest ""; }
 check "Self-restart: the watcher tells the governor of a newer version, automatic only when signed and allowed, and notes that this one works" sr_watches
 sr_un() { grep -q 'governor.\$d' "$HERE/uninstall.sh" && grep -q 'rm -f "$GOVDIR/skip"' "$HERE/uninstall.sh"; }
@@ -565,8 +567,9 @@ sdownload() {  # sdownload [image version] : this version as a signed download i
 sinstall() {  # runs the download's install.sh against the stand-in podman; HOME and DEST are $H3; output in $S/out
   rm -rf "$H3"; mkdir -p "$H3"; rm -f "$S/calls"
   [ -n "${PRE_ADULT:-}" ] && mkdir -p "$H3/.config/ani" && echo confirmed=yes > "$H3/.config/ani/adult-confirmed"
+  [ -n "${PRE_ASK:-}" ] && mkdir -p "$H3/.config/ani" && : > "$H3/.config/ani/ask-adult"
   HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" ANI_TEST_DEST="$H3" ANI_TEST_UNAME_S=Linux ANI_TEST_UNAME_M=x86_64 \
-    ANI_CONFIRM_ADULT="${ADULT-yes}" ANI_TEST_TTY="${TTYF:-$T/no-tty}" \
+    ANI_CONFIRM_ADULT="${ADULT-yes}" ANI_ASK_ADULT="${ASK-1}" ANI_TEST_TTY="${TTYF:-$T/no-tty}" \
     ANI_TEST_MEM_KB=$BIG ANI_TEST_DISK_KB=$DISK ANI_TEST_BOARD= sh "$PUB/install.sh" < /dev/null > "$S/out" 2>&1
 }
 si_yes() { sdownload; sinstall || return 1
@@ -634,6 +637,29 @@ ad_launch() {  # an install from before the question: the launcher asks once, be
       yes) grep -q "Are you 18 or older?" "$S/tty" && grep -qx how=asked "$H5/.config/ani/adult-confirmed" && has "pod create" || return 1 ;;
     esac; done; }
 check "18+: an install from before the question is asked once by the launcher; no or no keyboard opens nothing" ad_launch
+# The flag (Phil 2026-12-26 23:58, task ee91bb9e): off by default; ANI_ASK_ADULT or the file ~/.config/ani/ask-adult turns it on.
+ad_off() { ASK=""; adult_install no; rc=$?; ASK=1  # "no" would be typed, but nothing asks
+  [ "$rc" = 0 ] && grep -q "Ready. ANI is installed." "$S/out" && ! grep -q "18 or older" "$S/tty" "$S/out" && [ ! -e "$AF3" ]; }
+check "18+ flag off (the default): the installer does not ask, writes nothing, and installs" ad_off
+ad_off_nokbd() { ASK=""; adult_install -; rc=$?; ASK=1; [ "$rc" = 0 ] && grep -q "Ready. ANI is installed." "$S/out" && [ ! -e "$AF3" ]; }
+check "18+ flag off: with no keyboard and no ANI_CONFIRM_ADULT the install still goes on" ad_off_nokbd
+ad_file() { ASK=""; PRE_ASK=1; adult_install no; rc=$?; ASK=1; PRE_ASK=""
+  [ "$rc" = 3 ] && grep -q "Are you 18 or older?" "$S/tty" && grep -q "so it was not installed" "$S/out" && [ ! -e "$AF3" ]; }
+check "18+ flag on by the file ~/.config/ani/ask-adult: the installer asks, and no stops it" ad_file
+ad_zero() { ASK=0; PRE_ASK=1; adult_install no; rc=$?; ASK=1; PRE_ASK=""
+  [ "$rc" = 0 ] && ! grep -q "18 or older" "$S/tty" && [ ! -e "$AF3" ]; }
+check "18+ flag: ANI_ASK_ADULT=0 turns it off even with the ask-adult file" ad_zero
+ad_launch_off() {  # the launcher with the flag off: no question, nothing written, the chat opens
+  H5="$T/home5"; rm -rf "$H5" "$S/calls"; mkdir -p "$H5"; printf 'no\n' > "$S/tty"
+  HOME="$H5" ANI_ASK_ADULT= ANI_CONFIRM_ADULT= ANI_TEST_TTY="$S/tty" S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf \
+    VOLUME=ani-models MEMORY=ani-memory KEYNAME=ani-memory-key DBUS_SESSION_BUS_ADDRESS=unix:path=/test GOVDIR="$HERE/governor" \
+    sh "$HERE/launch.sh" </dev/null >"$S/out" 2>&1
+  ! grep -q "18 or older" "$S/tty" "$S/out" && [ ! -e "$H5/.config/ani/adult-confirmed" ] && has "pod create" || return 1
+  rm -f "$S/calls"; mkdir -p "$H5/.config/ani"; : > "$H5/.config/ani/ask-adult"  # the file switches it on: "no" opens nothing
+  HOME="$H5" ANI_ASK_ADULT= ANI_CONFIRM_ADULT= ANI_TEST_TTY="$S/tty" S="$S" PATH="$T/lbin:$PATH" IMAGE=img FILE=model.gguf \
+    VOLUME=ani-models MEMORY=ani-memory KEYNAME=ani-memory-key DBUS_SESSION_BUS_ADDRESS=unix:path=/test GOVDIR="$HERE/governor" \
+    sh "$HERE/launch.sh" </dev/null >"$S/out" 2>&1; [ $? = 3 ] && [ ! -e "$S/calls" ]; }
+check "18+ flag in the launcher: off asks nothing and opens the chat; the ask-adult file turns the question back on" ad_launch_off
 s_release() { sh "$HERE/governor/upgrade.sh" release | cmp -s - "$HERE/governor/release.txt"; }
 check "release.txt matches this download (sh upgrade.sh release > release.txt, then publish > latest.txt)" s_release
 # A governor= line is added by the sign job (ANI_GOVERNOR_REF) after CI signs; the rest must match this download.

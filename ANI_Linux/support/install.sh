@@ -127,6 +127,13 @@ fi
 # ID check. The answer is kept on this computer only (ADULT_FILE), never sent anywhere; the launcher asks again only
 # when that file is missing. With no keyboard to ask on (a script, a CI run) ANI_CONFIRM_ADULT=yes says it instead.
 ADULT_FILE="$DEST/.config/ani/adult-confirmed"
+# Whether to ask it at all (Phil 2026-12-26 23:58: keep the question, but off for now). ANI_ASK_ADULT=1 (or yes, on)
+# asks and ANI_ASK_ADULT=0 (or no, off) does not; with neither, it is asked only when the file ~/.config/ani/ask-adult
+# exists. Off: no question, nothing written, and the install or chat goes on.
+ask_adult_on() {
+  case "${ANI_ASK_ADULT:-}" in 1|y|Y|yes|Yes|YES|on|On|ON) return 0 ;; 0|n|N|no|No|NO|off|Off|OFF) return 1 ;; esac
+  [ -f "$1" ]
+}
 adult_check() {
   [ -f "$ADULT_FILE" ] && return 0
   how=env; ans=${ANI_CONFIRM_ADULT:-}
@@ -146,7 +153,7 @@ Run this again in a terminal. In a script, set ANI_CONFIRM_ADULT=yes, which says
   mkdir -p "$(dirname "$ADULT_FILE")" &&
     printf 'confirmed=yes\nwhen=%s\nhow=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$how" > "$ADULT_FILE"
 }
-adult_check
+ask_adult_on "$DEST/.config/ani/ask-adult" && adult_check
 
 # From here on things change. The screen gets a few plain lines; everything else goes to the log.
 if [ -n "${ANI_TEST_DEST:-}" ]; then LOGDIR="$DEST/state"

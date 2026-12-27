@@ -52,7 +52,14 @@ if ($env:ANI_PREFLIGHT_ONLY -eq "1") { Write-Host "Checks passed: Windows $arch,
 # check. The answer is kept on this PC only ($AdultFile), never sent anywhere; the launcher asks again only when that
 # file is missing. With no keyboard to ask on (a script) ANI_CONFIRM_ADULT=yes says it instead.
 $AdultFile = Join-Path (Join-Path $env:LOCALAPPDATA "ANI") "adult-confirmed"
-if (-not (Test-Path $AdultFile)) {
+# Whether to ask it at all (Phil 2026-12-26 23:58: keep the question, but off for now). ANI_ASK_ADULT=1 (or yes, on)
+# asks and ANI_ASK_ADULT=0 (or no, off) does not; with neither, it is asked only when %LOCALAPPDATA%\ANI\ask-adult
+# exists. Off: no question, nothing written, and the install or chat goes on.
+$AskAdult = switch -Regex ("$env:ANI_ASK_ADULT".Trim()) {
+  '^(1|y|yes|on)$' { $true; break }
+  '^(0|n|no|off)$' { $false; break }
+  default { Test-Path (Join-Path (Join-Path $env:LOCALAPPDATA "ANI") "ask-adult") } }
+if ($AskAdult -and -not (Test-Path $AdultFile)) {
   $how = "env"; $ans = "$env:ANI_CONFIRM_ADULT".Trim()
   if (-not $ans) {
     $how = "asked"

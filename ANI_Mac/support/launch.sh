@@ -8,7 +8,14 @@
 # only; an install from before that question is asked here, once, before the chat opens. ANI_CONFIRM_ADULT=yes
 # answers it for a script (nothing is written then).
 AF="${HOME:-}/.config/ani/adult-confirmed"
-if [ ! -f "$AF" ] && [ "${ANI_CONFIRM_ADULT:-}" != yes ]; then
+# Whether to ask it at all (Phil 2026-12-26 23:58: keep the question, but off for now). ANI_ASK_ADULT=1 (or yes, on)
+# asks and ANI_ASK_ADULT=0 (or no, off) does not; with neither, it is asked only when the file ~/.config/ani/ask-adult
+# exists. Off: no question, nothing written, and the install or chat goes on.
+ask_adult_on() {
+  case "${ANI_ASK_ADULT:-}" in 1|y|Y|yes|Yes|YES|on|On|ON) return 0 ;; 0|n|N|no|No|NO|off|Off|OFF) return 1 ;; esac
+  [ -f "$1" ]
+}
+if ask_adult_on "${HOME:-}/.config/ani/ask-adult" && [ ! -f "$AF" ] && [ "${ANI_CONFIRM_ADULT:-}" != yes ]; then
   a=""; tty=${ANI_TEST_TTY:-/dev/tty}
   if ( : < "$tty" ) 2>/dev/null; then  # a subshell: a failed redirection on ":" would end the script
     printf '\nANI is for adults only.\nAre you 18 or older? Type yes or no, then Enter: ' >> "$tty" 2>/dev/null || true
