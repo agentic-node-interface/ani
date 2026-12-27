@@ -14,16 +14,32 @@ program's working memory, never on disk.
 
 Exit codes for the launcher: 0 = closed, 42 = start again. There is no exit code for erasing memory: ANI never
 erases all of its memory itself (Phil, 12-13; task c03b3ea8). Uninstalling ANI is the way to delete it.
+
+Brought level with the Linux governor (task 2550de7c), in this one file so the installers copy nothing new:
+  - keys typed while an answer is coming are not shown and not lost; they start the next prompt line (Linux
+    typeahead.py, 2755e52; task 966372da)
+  - a command in the person's own wording is restated by the model as one function call from a fixed menu, and
+    this program's own fixed handlers run it (Linux intent.py, af70c9a; task 15bfb51d). Nothing the model writes
+    is run.
 """
+import atexit
+import codecs
 import datetime
 import glob
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import time
+import unicodedata
 import urllib.request
+
+try:
+    import termios
+except ImportError:             # not a Unix terminal: the type-ahead part changes nothing
+    termios = None
 
 # Model text goes to a real terminal: drop escape sequences (clear screen, clipboard, title) and control bytes.
 _ESC = re.compile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[PX^_][^\x1b]*\x1b\\\\"
@@ -37,6 +53,7 @@ URL = "http://127.0.0.1:8080"
 RESTART = 42
 
 MAX_FACTS = 30          # facts kept
+ANI_NAME_KIND = "ani-name"   # the facts line that holds the name the owner gave ANI (intent step)
 RECENT_ENTRIES = 12     # lines of the most recent day given to the model
 ENTRY_CHARS = 220       # each of those lines is cut to this length
 HISTORY_CHARS = 5000    # this session's chat given to the model, newest kept
@@ -60,6 +77,19 @@ SYS = (
     'on this computer and nowhere else. If the person wants you to forget them, tell them to type: forget '
     'everything'
 )
+
+
+def system_text(ani_name="ANI"):
+    """SYS with the name the owner gave ANI (intent step, rename of ANI). "ANI" gives SYS unchanged."""
+    if not ani_name or ani_name == "ANI":
+        return SYS
+    return (SYS.replace("Your name is ANI.", "Your name is %s. You are an ANI (Agentic Node Interface)." % ani_name)
+               .replace('say: "I am ANI."', 'say: "I am %s."' % ani_name)
+               .replace('"' + INTRO + '"', '"' + intro(ani_name) + '"'))
+
+
+def intro(ani_name="ANI"):
+    return INTRO if not ani_name or ani_name == "ANI" else INTRO.replace("I am ANI,", "I am %s, an ANI," % ani_name)
 
 
 def now_utc():
@@ -191,6 +221,31 @@ class Memory:
         names = [parse(l)[2] for l in self.facts if parse(l)[1] == "name"]
         return names[-1] if names else ""
 
+    def ani_name(self):
+        """The name the owner gave ANI (fact kind "ani-name"), or "ANI"."""
+        names = [parse(l)[2] for l in self.facts if parse(l)[1] == ANI_NAME_KIND]
+        return names[-1] if names else "ANI"
+
+    def set_ani_name(self, name):
+        """ANI's new name (intent step): one, replacing the old one, kept with the facts. Known at once for this
+        chat; on disk when memory works (held like a turn until then). True when it is on disk."""
+        self.facts = [l for l in self.facts if parse(l)[1] != ANI_NAME_KIND]
+        if name and name != "ANI":
+            self.facts.insert(0, "%s | %s | %s" % (stamp(), ANI_NAME_KIND, name))
+        if not self.on:
+            return False
+        self.facts_unwritten = True
+        return self.flush()
+
+    def told_name(self, name):
+        """The person's name from a line the fixed patterns did not read ("I go by Phil"; intent step). The caller
+        has checked that the name is written in the person's own line. Kept exactly as "my name is NAME" would be."""
+        if not self.on or not name:
+            return False
+        if self._learn("my name is %s" % name, now_utc()):
+            self.facts_unwritten = True
+        return self.flush()
+
     def writable(self):
         """Can this memory be written right NOW? Looked up each time, so a key that turns up in the middle of a chat
         is used. A locked memory is never written (its files are left exactly as they are)."""
@@ -247,9 +302,10 @@ class Memory:
             elif any(parse(l)[2].lower() == text.lower() for l in self.facts):
                 continue
             self.facts.append("%s | %s | %s" % (stamp(t), kind, text))
+        ani = [l for l in self.facts if parse(l)[1] == ANI_NAME_KIND]
         names = [l for l in self.facts if parse(l)[1] == "name"]
-        notes = [l for l in self.facts if parse(l)[1] != "name"][-(MAX_FACTS - 1):]
-        self.facts = names + notes
+        notes = [l for l in self.facts if parse(l)[1] not in ("name", ANI_NAME_KIND)][-(MAX_FACTS - 1):]
+        self.facts = ani + names + notes
         return self.facts != before
 
     def set_aside(self):
@@ -266,9 +322,10 @@ class Memory:
                     "now. If the person asks about anything from earlier chats, including their name, say that you "
                     "have memories from before but cannot open them right now. This chat will not be remembered.")
         out = []
-        if self.facts:
+        about = [l for l in self.facts if parse(l)[1] != ANI_NAME_KIND]
+        if about:
             out.append("What you know about the person from earlier chats:")
-            for l in self.facts:
+            for l in about:
                 ts, kind, text = parse(l)
                 out.append("- Their name is %s." % text if kind == "name" else
                            "- They told you: %s (%s)" % (text, local(ts, "%d %b %Y")))
@@ -353,6 +410,347 @@ def plain(text):
     return re.sub(r"[^a-z0-9 ]+", "", text.lower()).strip()
 
 
+# --- keys typed while an answer is coming (the Linux governor's typeahead.py, task 966372da) -------------------
+# hold() when ANI starts on an answer: the terminal shows no typed key and keeps every one. release() before the next
+# prompt puts the terminal back and returns what was typed; edit() shows it after the prompt, where the person can
+# add to it, use Backspace, Ctrl+U or Ctrl+W, and send it with Enter. Enter typed while an answer is still coming
+# sends nothing. Ctrl+C still stops an answer. Input that is not a terminal (a pipe, a test) is not changed at all.
+_held_tty = None                # (fd, settings before hold) while keys are being held
+_typed = b""                    # bytes read while held and not yet handed out
+
+
+def _tty_fd():
+    try:
+        fd = sys.stdin.fileno()
+        return fd if termios and os.isatty(fd) else None
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def _quiet(fd):
+    """Settings with no echo and no line mode, Ctrl+C still working. Returns the settings from before."""
+    old = termios.tcgetattr(fd)
+    new = termios.tcgetattr(fd)
+    new[3] &= ~(termios.ECHO | termios.ECHONL | termios.ICANON)
+    new[6][termios.VMIN], new[6][termios.VTIME] = 1, 0
+    termios.tcsetattr(fd, termios.TCSANOW, new)     # NOW, not FLUSH: nothing typed is thrown away
+    return old
+
+
+def _waiting(fd):
+    got = b""
+    while select.select([fd], [], [], 0)[0]:
+        more = os.read(fd, 4096)
+        if not more:
+            break
+        got += more
+    return got
+
+
+def hold():
+    """From now on typed keys are kept and not shown. Safe to call twice."""
+    global _held_tty, _typed
+    fd = _tty_fd()
+    if fd is None or _held_tty is not None:
+        return
+    try:
+        _held_tty, _typed = (fd, _quiet(fd)), b""
+    except (termios.error, OSError, ValueError):
+        _held_tty = None
+
+
+def restore():
+    """The terminal as it was before hold(). Safe at any time, any number of times."""
+    global _held_tty, _typed
+    if _held_tty is None:
+        return
+    fd, old = _held_tty
+    try:
+        try:
+            _typed += _waiting(fd)                  # read first: back in line mode these would be sent as a line
+        finally:
+            termios.tcsetattr(fd, termios.TCSANOW, old)
+    except (termios.error, OSError, ValueError):
+        pass
+    _held_tty = None
+
+
+def typed_text(data):
+    """What the person meant to type, from the bytes of their keys: Backspace takes a letter away, Ctrl+U the lot,
+    Enter and Tab become a space (nothing is sent for them), arrow keys and other control keys are dropped."""
+    s = _ESC.sub("", data.decode("utf-8", "ignore").replace("\r", "\n"))
+    out = []
+    for ch in s:
+        if ch in "\x7f\x08":
+            del out[-1:]
+        elif ch == "\x15":
+            del out[:]
+        elif ch in "\n\t":
+            out.append(" ")
+        elif ch >= " " and not "\x7f" <= ch <= "\x9f":
+            out.append(ch)
+    s = "".join(out).lstrip(" ")
+    return s.rstrip(" ") if s.endswith(" ") and data.rstrip(b" ")[-1:] in (b"\r", b"\n") else s
+
+
+def release():
+    """Ends hold(). Returns what was typed meanwhile, as the start of the next line ("" when nothing was)."""
+    global _typed
+    if _held_tty is None:
+        return ""
+    restore()
+    data, _typed = _typed, b""
+    return typed_text(data)
+
+
+def _wide(ch):
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def edit(prompt, start=""):
+    """Shows prompt and start, lets the person finish the line, returns it without the Enter. EOFError when the
+    input ends or Ctrl+D is typed on an empty line, KeyboardInterrupt on Ctrl+C: the same as input()."""
+    fd = _tty_fd()
+    if fd is None:
+        return input(prompt)
+    out = sys.stdout
+    out.write(prompt + start)
+    out.flush()
+    buf, dec, esc = list(start), codecs.getincrementaldecoder("utf-8")("ignore"), 0
+    old = _quiet(fd)
+    try:
+        while True:
+            data = os.read(fd, 1024)
+            if not data:
+                raise EOFError
+            for ch in dec.decode(data):
+                if esc:                             # inside an arrow key or the like: dropped up to its last byte
+                    esc = 0 if (esc == 2 and "@" <= ch <= "~") or (esc == 1 and ch not in "[O") else 2
+                    continue
+                if ch in "\r\n":
+                    out.write("\n")
+                    out.flush()
+                    return "".join(buf)
+                if ch in "\x7f\x08":                # Backspace
+                    cut = buf[-1:]
+                elif ch == "\x15":                  # Ctrl+U: the whole line
+                    cut = buf[:]
+                elif ch == "\x17":                  # Ctrl+W: the last word
+                    n = len("".join(buf).rstrip(" "))
+                    n = "".join(buf).rfind(" ", 0, n) + 1
+                    cut = buf[n:]
+                elif ch == "\x04":                  # Ctrl+D
+                    if not buf:
+                        raise EOFError
+                    continue
+                elif ch == "\x1b":
+                    esc = 1
+                    continue
+                elif ch == "\t":
+                    ch, cut = " ", None
+                elif ch < " " or "\x7f" <= ch <= "\x9f":
+                    continue
+                else:
+                    cut = None
+                if cut is None:
+                    buf.append(ch)
+                    out.write(ch)
+                else:
+                    for c in cut:
+                        buf.pop()
+                        out.write("\b \b" * _wide(c))
+                out.flush()
+    finally:
+        try:
+            termios.tcsetattr(fd, termios.TCSANOW, old)
+        except (termios.error, OSError, ValueError):
+            pass
+
+
+atexit.register(restore)
+
+
+# --- the person's line as ONE function call (the Linux governor's intent.py, task 15bfb51d) ----------------------
+# A line that may be a command to ANI (worth_asking) is restated by the model as one line of pseudocode from this
+# menu. The reply is read as text (read_call), checked against the person's own words (accept_call), and a known
+# function runs this program's own fixed handler (intent_reply). Nothing the model writes is run, and the model
+# cannot refuse a rename. A function not on the menu goes on the wanted list (name and time only). The rules and
+# wordings are the governor's, so both chat programs read the same line the same way.
+INTENT_FUNCTIONS = ("rename", "quit", "stop", "version", "internet")
+INTENT_MENU = ('rename(target="agent", name="...")   give the assistant itself a new name\n'
+               'rename(target="user", name="...")    the person tells their own name or what to call them\n'
+               'quit()        the person wants to leave, close or exit this chat program, or asks how to\n'
+               'stop()        the person wants to stop or shut down this assistant program, or asks how to\n'
+               'version()     the person asks which version the assistant is, or whether it is up to date\n'
+               'internet("on") / internet("off")    turn the assistant\'s internet access on or off\n'
+               'none()        anything else: a question, a chat, a request for information or advice')
+INTENT_SYSTEM = ("You turn what a person says to their assistant program into one line of pseudocode. "
+                 "Use only these functions:\n" + INTENT_MENU + "\nWrite the one line and nothing else.")
+INTENT_USER = '%sThe person says: "%s"\nHow would you write this as a single line of pseudocode?'
+INTENT_PREV = 'The assistant just said: "%s"\n'
+INTENT_MAX_LINE = 120
+_SUBJECT = re.compile(
+    r"\b(?:name[ds]?|rename|call(?:ed)?|go(?:es)? by|quit|exit|leave|close|get out|log ?out|log ?off|stop|shut|"
+    r"version|up to date|update[ds]?|latest|newest|internet|online|offline)\b", re.I)
+_YOU = re.compile(r"\b(?:you|your|yours|yourself|u|ur)\b", re.I)
+_ME = re.compile(r"\b(?:i|i'm|im|i'd|me|my|mine|myself)\b", re.I)
+_NET = re.compile(r"\b(?:internet|online|offline)\b", re.I)
+_CAP_WORD = re.compile(r"(?<=\s)[A-Z][^\W\d_]+")
+_NAME_ASKED = re.compile(r"\bname\b[^?]*\?\s*$", re.I)
+_CALL = re.compile(r"([A-Za-z][A-Za-z0-9 _-]{0,40}?)\s*\((.*?)\)", re.S)
+_ONE_NAME = re.compile(r"[^\W\d_]{1,20}(?:['-][^\W\d_]{1,20})?")
+WANTED = os.environ.get("ANI_WANTED_FILE", os.path.join(MEM, "wanted-functions.jsonl"))
+
+STOP_ME = ("To quit, type /exit and press Enter, or just close this window. That stops all of me on this computer, "
+           "and you can do it at any time. Your saved memory is kept.")
+VERSION_REPLY = ("I can't check whether I am the latest version: I have no internet here. To update me, download ANI "
+                 "again and run its installer. Your saved memory is kept.")
+INTERNET_ON = "I can't reach the internet here, and that can't be switched on yet. For now I can only chat."
+INTERNET_OFF = "I am already offline: I can't reach the internet on this computer."
+NAME_SAVED = "Thanks, %s, I'll remember your name. It's saved encrypted on this computer."
+
+
+def valid_name(word):
+    """The word itself when it is one acceptable name (one word, letters, up to 20), else "". As identity.py."""
+    w = str(word or "").strip()
+    if len(w) > 20 or not _ONE_NAME.fullmatch(w) or w.lower() in NOT_NAMES:
+        return ""
+    return w[:1].upper() + w[1:]
+
+
+def asked_name(prev):
+    """True when ANI's last answer ended by asking for a name ("What name would you like me to use?")."""
+    return bool(_NAME_ASKED.search((prev or "")[-200:]))
+
+
+def worth_asking(line, prev=""):
+    """True when the line may be a command to ANI itself, so the model is asked to restate it."""
+    line = (line or "").strip()
+    if not line or len(line) > INTENT_MAX_LINE or "\n" in line or "://" in line:
+        return False
+    if asked_name(prev) and len(line.split()) <= 4:
+        return True
+    if _SUBJECT.search(line):
+        return True
+    return bool(_YOU.search(line) and _CAP_WORD.search(line))       # "can you be Bob", "from now on you are Bob"
+
+
+def intent_messages(line, prev=""):
+    prev = " ".join((prev or "").split())[-200:].replace('"', "'")
+    ctx = INTENT_PREV % prev if asked_name(prev) else ""
+    return [{"role": "system", "content": INTENT_SYSTEM},
+            {"role": "user", "content": INTENT_USER % (ctx, " ".join(line.split()).replace('"', "'"))}]
+
+
+def read_call(text):
+    """The model's reply as (function, args), read loosely. ("", {}) when nothing can be read. Nothing is run."""
+    text = (text or "").strip().strip("`").strip()
+    m = _CALL.match(text)
+    if not m:
+        word = re.sub(r"[\s-]+", "_", text.lower().strip(" .;"))
+        return (word, {}) if re.fullmatch(r"[a-z][a-z0-9_]{0,40}", word) else ("", {})
+    fn = re.sub(r"[\s-]+", "_", m.group(1).strip().lower())
+    raw, args = m.group(2), {}
+    for t in ("agent", "user"):
+        if fn in ("rename_" + t, t + "_rename"):
+            fn, args["target"] = "rename", t
+    if fn == "rename":
+        t = re.search(r"target\s*=\s*[\"']?(\w+)", raw) or re.search(r"--(agent|user)\b", raw)
+        if t and "target" not in args:
+            args["target"] = t.group(1).lower()
+        n = re.search(r"name\s*=\s*[\"']([^\"']*)[\"']", raw)
+        quoted = [q for q in re.findall(r"[\"']([^\"']+)[\"']", raw) if q.lower() not in ("agent", "user")]
+        args["name"] = (n.group(1) if n else quoted[0] if quoted else "").strip()
+    elif fn == "internet":
+        s = re.search(r"\b(on|off)\b", raw.lower())
+        args["state"] = s.group(1) if s else ""
+    return fn, args
+
+
+def _written(name, line):
+    """The name as the person wrote it in their own line (a whole word), else ""."""
+    m = re.search(r"(?<![^\W\d_])%s(?![^\W\d_])" % re.escape(name), line, re.I) if name else None
+    return m.group(0) if m else ""
+
+
+def accept_call(fn, args, line, prev=""):
+    """The call to act on, or None ("answer as usual"). The same checks as the governor's intent.accept()."""
+    if fn not in INTENT_FUNCTIONS:
+        return None
+    if fn == "rename":
+        target, name = args.get("target"), valid_name(_written(args.get("name", ""), line))
+        if target not in ("agent", "user") or not name:
+            return None
+        answering = asked_name(prev) and len(line.split()) <= 4
+        if target == "agent" and not (_YOU.search(line) or answering):
+            return None
+        if target == "user" and not _ME.search(line):
+            return None
+        if line.rstrip().endswith("?") and not answering and not re.match(r"(?i)\s*(can|may|could|will|would)\b", line):
+            return None                         # "your name is Sol?" asks, it does not name
+        return fn, {"target": target, "name": name}
+    if fn == "version":
+        return (fn, {}) if _YOU.search(line) else None
+    if fn == "internet":
+        return (fn, {"state": args["state"]}) if args.get("state") in ("on", "off") and _NET.search(line) else None
+    return fn, {}                               # quit, stop
+
+
+def want(fn, when):
+    """A function the model proposed that this program does not have: its name goes on the wanted list. Only the
+    name and the time, never what the person typed. Never raises."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,40}", fn or "") or not os.path.isdir(os.path.dirname(WANTED) or "."):
+        return False
+    try:
+        with open(WANTED, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": when, "function": fn}) + "\n")
+        return True
+    except OSError:
+        return False
+
+
+def restated(line, prev=""):
+    """The line restated by the model as one function call. Text only, nothing in it is run. "" when none."""
+    body = json.dumps({"messages": intent_messages(line, prev), "temperature": 0, "max_tokens": 24,
+                       "stream": False}).encode()
+    req = urllib.request.Request(URL + "/v1/chat/completions", data=body, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return str(json.loads(r.read())["choices"][0]["message"]["content"])
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return ""
+
+
+def intent_reply(mem, line, prev=""):
+    """(reply, kind) for a line the model restates as a call this program has and that fits the person's words,
+    else None for "answer as usual". kind "agent" is a rename of ANI (not a fact about the person), else "fixed"."""
+    fn, args = read_call(restated(line, prev))
+    if not fn:
+        return None
+    if fn not in INTENT_FUNCTIONS and fn != "none":
+        want(fn, stamp())
+        return None
+    call = accept_call(fn, args, line, prev)
+    if call is None:
+        return None
+    fn, args = call
+    if fn == "rename" and args["target"] == "agent":
+        if mem.state == "locked":
+            return "I can't change my name right now: I could not open my memory. I am %s." % mem.ani_name(), "agent"
+        mem.set_ani_name(args["name"])
+        return "Thank you. From now on my name is %s." % args["name"], "agent"
+    if fn == "rename":
+        if not mem.on or mem.state == "locked":
+            return None
+        mem.told_name(args["name"])
+        return NAME_SAVED % (mem.name() or args["name"]), "fixed"
+    if fn in ("quit", "stop"):
+        return STOP_ME, "fixed"
+    if fn == "version":
+        return VERSION_REPLY, "fixed"
+    return (INTERNET_ON if args["state"] == "on" else INTERNET_OFF), "fixed"
+
+
 def show_memory(mem, arg):
     if mem.state == "locked":
         print("\n" + LOCKED)
@@ -368,10 +766,13 @@ def show_memory(mem, arg):
             print("  %s  %s: %s" % (local(ts), "You" if who == "YOU" else "ANI", text))
         mem.asked.append((arg, lines))
         return
+    if mem.ani_name() != "ANI":
+        print("\nMy name: %s (you gave it to me)." % mem.ani_name())
+    about = [l for l in mem.facts if parse(l)[1] != ANI_NAME_KIND]
     print("\nWhat I remember about you:")
-    if not mem.facts:
+    if not about:
         print("  Nothing yet.")
-    for l in mem.facts:
+    for l in about:
         ts, kind, text = parse(l)
         print("  %s (learned %s)" % ("Your name is " + text if kind == "name" else text, local(ts, "%d %b %Y")))
     days = mem.day_names()
@@ -419,8 +820,15 @@ def save_note(mem, saved):
 
 
 def chat(mem):
+    try:
+        return _chat(mem)
+    finally:
+        restore()                           # however the chat ends, the terminal shows typed keys again
+
+
+def _chat(mem):
     history = []
-    system = lambda: {"role": "system", "content": SYS + mem.for_model()}
+    system = lambda: {"role": "system", "content": system_text(mem.ani_name()) + mem.for_model()}
     if mem.state == "first" and mem.on and not mem.can_save:
         print("\nNote: ANI's memory could not be set up, so this chat will not be remembered.")
     elif mem.state == "locked":
@@ -431,6 +839,7 @@ def chat(mem):
         sys.stdout.write("\nHi %s, good to see you again. " % name if name else "\nHi, good to see you again. ")
         sys.stdout.flush()
         if mem.recent:
+            hold()                          # keys typed during this greeting start the first prompt line
             try:
                 said = ask([system(), {"role": "user", "content":
                      'I have just come back. In one short sentence that starts with "Last time we chatted about", '
@@ -442,7 +851,10 @@ def chat(mem):
         print('\n  Type a question and press Enter. Type /exit to quit.')
     while True:
         try:
-            line = input("\n> ").strip()
+            # Keys typed while the last answer was coming: not shown then, not lost; they start this line, and the
+            # person finishes it and presses Enter. Nothing typed mid-answer is sent by itself.
+            typed = release()
+            line = (edit("\n> ", typed) if typed else input("\n> ")).strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -476,8 +888,25 @@ def chat(mem):
                 return RESTART
             print("\nNothing was changed.")
             continue
-        if p in ("who are you", "what are you"):
-            answer = INTRO          # the approved wording, word for word
+        hold()                              # from here to the next prompt typed keys are kept, not shown
+        prev = history[-1]["content"] if history else ""
+        got = None
+        if p not in ("who are you", "what are you") and worth_asking(line, prev):
+            # No fixed rule took it, and it may be a command to ANI in the person's own wording (task 15bfb51d).
+            try:
+                got = intent_reply(mem, line, prev)
+            except KeyboardInterrupt:       # Ctrl+C while the model restates: stops this turn, as for an answer
+                print()
+                continue
+            if got and got[1] == "agent":   # ANI's new name: not a fact about the person, not a saved turn
+                print("\n" + got[0])
+                history += [{"role": "user", "content": line}, {"role": "assistant", "content": got[0]}]
+                continue
+        if got:
+            answer = got[0]
+            print("\n" + answer)
+        elif p in ("who are you", "what are you"):
+            answer = intro(mem.ani_name())  # the approved wording, word for word
             print("\n" + answer)
         else:
             print()
