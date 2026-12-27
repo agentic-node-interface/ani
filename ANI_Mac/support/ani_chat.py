@@ -887,9 +887,12 @@ def print(*args, **kw):                                         # noqa: A001 (th
     _print(*args, **kw)
 
 
+# This chat program has no ani-memory export (Mac and Windows, and Linux without the governor), so the
+# reply does not point to one (agent choice, task 65eee17d).
 TRANSCRIPT_ON = ("The transcript is on. From now on every question and answer of our chats is written to a file on "
                  "this computer, locked with the same key as my memory. /transcript off stops it; /transcript delete "
-                 "removes what was kept. To read it: ani-memory export FOLDER, outside this chat.")
+                 "removes what was kept. There is no reader for it in this chat program yet: it stays locked on "
+                 "this computer.")
 TRANSCRIPT_OFF = "The transcript is off. Nothing more is written. What was kept stays until you type /transcript delete."
 TRANSCRIPT_CANNOT = "I can't keep a transcript right now: my memory cannot be written."
 TRANSCRIPT_NOTE = "Note: this chat is being written to your transcript. /transcript off stops it."
