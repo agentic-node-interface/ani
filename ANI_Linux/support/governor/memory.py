@@ -489,6 +489,16 @@ class Memory:
             self.facts_unwritten = True
         return self.flush()
 
+    def told_name(self, name):
+        """The person's name from a line the fixed patterns did not read ("I go by Phil"; governor intent step, task
+        15bfb51d). The caller has checked that the name is written in the person's own typed line. Kept exactly as
+        "my name is NAME" would be: one name, replacing the old one. True when it is on disk."""
+        if not self.on or not name:
+            return False
+        if self._learn("my name is %s" % name, now_utc(), write=False):
+            self.facts_unwritten = True
+        return self.flush()
+
     def flush(self):
         """Writes every held turn, oldest first, then the facts. True when nothing is left to write. A failure
         leaves the unwritten turns held; a turn leaves the held list only after its day file is on disk."""

@@ -21,6 +21,7 @@ import capabilities
 import gate
 import grants
 import identity
+import intent
 import capture
 import discovery
 import events
@@ -959,6 +960,23 @@ def model_intent(text):
     return word if word in gate.INTENTS else "chat"
 
 
+def restated(line, prev=""):
+    """The person's line restated by the model as one line of pseudocode from the governor's menu (intent.py, task
+    15bfb51d). Text only: the governor reads it and decides, nothing in it is run. "" when the model gives none."""
+    body = {"messages": intent.messages(line, prev), "temperature": 0, "max_tokens": 24, "stream": False}
+    try:
+        with post(body) as r:
+            return str(json.loads(r.read())["choices"][0]["message"]["content"])
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return ""
+
+
+# The fixed wordings the existing rules answer: a call from the menu is handed to them in these words, so there is
+# one handler for each thing, reached by the fixed wording or by the model's restating.
+INTENT_LINES = {"quit": "how can I quit?", "stop": "how can I stop your program?",
+                "version": "are you the latest version?", "on": "turn on the internet", "off": "turn the internet off"}
+
+
 # --- the chat -----------------------------------------------------------------------------------------------------
 def trimmed(history):
     kept, size = [], 0
@@ -1193,6 +1211,41 @@ class Governor:
         if rec["name"] == given:
             return "Thank you. From now on my name is %s." % given
         return "Thank you for the name %s. I would rather be called %s, so that is my name now." % (given, rec["name"])
+
+    def intent_reply(self, line, prev="", again=None):
+        """A line no fixed rule took, that may still be a command to ANI (intent.worth_asking): the model restates
+        it as one function call, and a call the governor has (intent.REGISTRY) and that fits the person's own words
+        (intent.accept) gets the governor's own fixed handler. Returns (reply, kind) or None for "answer as usual".
+        kind: "agent" for a rename of ANI (not a fact about the person), else "fixed". The model decides nothing
+        here: it cannot refuse a rename, and a function the governor lacks only goes on the wanted list."""
+        fn, args = intent.read(restated(line, prev))
+        if not fn:
+            log("intent: no call read -> answer as usual")
+            return None
+        if fn not in intent.REGISTRY:
+            when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            log("intent: wanted function %s (%s) -> answer as usual" % (fn, "listed" if intent.want(fn, when) else "not listed"))
+            return None
+        call = intent.accept(fn, args, line, prev)
+        if call is None:
+            log("intent: %s -> answer as usual" % fn)
+            return None
+        fn, args = call
+        log("intent: %s%s -> fixed" % (fn, " " + args["target"] if fn == "rename" else ""))
+        if fn == "rename" and args["target"] == "agent":
+            return self.give_name(args["name"]), "agent"
+        if fn == "rename":
+            if not self.mem.on or self.mem.state == "locked":
+                return None
+            self.mem.told_name(args["name"])
+            return NAME_SAVED % (self.mem.name() or args["name"]), "fixed"
+        if fn in ("quit", "stop"):
+            reply = gate.quit_reply(INTENT_LINES[fn])
+        elif fn == "version":
+            reply = again.command(INTENT_LINES[fn]) if again is not None else None
+        else:
+            reply = self.gate(INTENT_LINES[args["state"]])[0]
+        return (reply, "fixed") if reply else None
 
     def may(self, tool):
         """True when the current person may use this tool now (registry.allowed, the AND rule)."""
@@ -1884,6 +1937,16 @@ def _chat(gov):
             print("\n" + gov.notice)
         if reply is None and lang == "en" and p in ("who are you", "what are you"):
             reply = INTRO if gov.ani_name() == "ANI" else INTRO.replace("I am ANI,", "I am %s, an ANI," % gov.ani_name())
+        if (reply is None and lang == "en" and not gov.replay and getattr(gov, "forced", None) is None
+                and intent.worth_asking(line, history[-1]["content"] if history else "")):
+            # No fixed rule took it, and it may be a command to ANI in the person's own wording (task 15bfb51d).
+            got = gov.intent_reply(line, history[-1]["content"] if history else "", again)
+            if got and got[1] == "agent":       # ANI's new name: as "I'll call you Sol" above, not a fact about them
+                answer = safetext.clean(got[0])
+                print("\n" + answer)
+                history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+                continue
+            reply = got[0] if got else None
         if reply is not None:
             answer = safetext.clean(reply)
             print("\n" + answer)

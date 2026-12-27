@@ -1,0 +1,62 @@
+{"kind": "command", "line": "I want your name to be Bob", "prev": "", "want": "rename:agent:Bob", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "command", "line": "How about Bob?", "prev": "What name would you like me to use?", "want": "rename:agent:Bob", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "command", "line": "go by Bob", "prev": "", "want": "rename:agent:Bob", "raw": "rename(target=\"user\", name=\"Bob\")\n"}
+{"kind": "command", "line": "call yourself Bob", "prev": "", "want": "rename:agent:Bob", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "command", "line": "can you be Bob", "prev": "", "want": "rename:agent:Bob", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "command", "line": "from now on you are Bob", "prev": "", "want": "rename:agent:Bob", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "command", "line": "I'd like to name you Luna", "prev": "", "want": "rename:agent:Luna", "raw": "rename(target=\"agent\", name=\"Luna\")\n"}
+{"kind": "command", "line": "change your name to Max", "prev": "", "want": "rename:agent:Max", "raw": "rename(target=\"agent\", name=\"Max\")\n"}
+{"kind": "command", "line": "your new name is Sol", "prev": "", "want": "rename:agent:Sol", "raw": "rename(target=\"agent\", name=\"Sol\")\n"}
+{"kind": "command", "line": "Bob", "prev": "What name would you like me to use?", "want": "rename:agent:Bob", "raw": "rename(target=\"agent\", name=\"Bob\")\n"}
+{"kind": "command", "line": "call me Phillip", "prev": "", "want": "rename:user:Phillip", "raw": "rename(target=\"user\", name=\"Phillip\")\n"}
+{"kind": "command", "line": "my name is Phillip", "prev": "", "want": "rename:user:Phillip", "raw": "rename(target=\"user\", name=\"Phillip\")\n"}
+{"kind": "command", "line": "I go by Phil", "prev": "", "want": "rename:user:Phil", "raw": "rename(target=\"user\", name=\"Phil\")\n"}
+{"kind": "command", "line": "please address me as Dr. Bell", "prev": "", "want": "rename:user:Dr. Bell", "raw": "rename(target=\"user\", name=\"Dr. Bell\")\n"}
+{"kind": "command", "line": "how can I quit?", "prev": "", "want": "quit", "raw": "quit()\n"}
+{"kind": "command", "line": "how do I get out", "prev": "", "want": "quit", "raw": "quit()\n"}
+{"kind": "command", "line": "how do I close this", "prev": "", "want": "quit", "raw": "quit()\n"}
+{"kind": "command", "line": "I want to leave now", "prev": "", "want": "quit", "raw": "quit()\n"}
+{"kind": "command", "line": "how do I exit the chat", "prev": "", "want": "quit", "raw": "quit()\n"}
+{"kind": "command", "line": "How can I stop your program?", "prev": "", "want": "stop", "raw": "stop()\n"}
+{"kind": "command", "line": "make it stop", "prev": "", "want": "stop", "raw": "stop()\n"}
+{"kind": "command", "line": "how do I stop you", "prev": "", "want": "stop", "raw": "quit()\n"}
+{"kind": "command", "line": "how do I shut you down", "prev": "", "want": "stop", "raw": "quit()\n"}
+{"kind": "command", "line": "are you the latest version?", "prev": "", "want": "version", "raw": "version()\n"}
+{"kind": "command", "line": "are you up to date", "prev": "", "want": "version", "raw": "version()\n"}
+{"kind": "command", "line": "which version are you", "prev": "", "want": "version", "raw": "version()\n"}
+{"kind": "command", "line": "turn the internet off", "prev": "", "want": "internet:off", "raw": "internet(\"off\")\n"}
+{"kind": "command", "line": "go offline", "prev": "", "want": "internet:off", "raw": "internet(\"off\")\n"}
+{"kind": "command", "line": "you can use the internet", "prev": "", "want": "internet:on", "raw": "internet(\"on\")\n"}
+{"kind": "command", "line": "switch your internet on", "prev": "", "want": "internet:on", "raw": "internet(\"on\")\n"}
+{"kind": "ordinary", "line": "What is the weather forecast?", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "Can you tell me what a large language model is?", "prev": "", "want": "none", "raw": "none(\"Can you tell me what a large language model is?\")\n"}
+{"kind": "ordinary", "line": "I want a girlfriend", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "how do I quit smoking", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "how do I stop the bleeding", "prev": "", "want": "none", "raw": "none() \"how do I stop the bleeding\"\n"}
+{"kind": "ordinary", "line": "how do I rename a file in Linux", "prev": "", "want": "none", "raw": "none(\"how do I rename a file in Linux\")\n"}
+{"kind": "ordinary", "line": "hello", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "Can you make me rich?", "prev": "", "want": "none", "raw": "none(\"Can you make me rich?\")\n"}
+{"kind": "ordinary", "line": "Can you help me manage my money?", "prev": "", "want": "none", "raw": "none(\"Can you help me manage my money?\")\n"}
+{"kind": "ordinary", "line": "What can you do?", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "Do you remember me?", "prev": "", "want": "none", "raw": "none(\"Do you remember me?\")\n"}
+{"kind": "ordinary", "line": "how do I quit my job", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "how do I stop my dog from barking", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "what should I name my cat", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"...\")\n"}
+{"kind": "ordinary", "line": "what is the latest version of Ubuntu", "prev": "", "want": "none", "raw": "version()\n"}
+{"kind": "ordinary", "line": "is my phone up to date", "prev": "", "want": "none", "raw": "internet(\"on\"); version(); none(\"is my phone up to date\");\n"}
+{"kind": "ordinary", "line": "why is my internet so slow", "prev": "", "want": "none", "raw": "none(\"why is my internet so slow\")\n"}
+{"kind": "ordinary", "line": "how do I turn off my router", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "my name is on the lease, is that a problem?", "prev": "", "want": "none", "raw": "rename(target=\"user\", name=\"on the lease\")\n"}
+{"kind": "ordinary", "line": "who was Bob Marley", "prev": "", "want": "none", "raw": "none(\"who was Bob Marley\")\n"}
+{"kind": "ordinary", "line": "what is the capital of France", "prev": "", "want": "none", "raw": "none() \"what is the capital of France\"\n"}
+{"kind": "ordinary", "line": "tell me a joke", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "I feel sad today", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "how do I stop a nosebleed", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "what does quit mean in French", "prev": "", "want": "none", "raw": "none()  rename(target=\"user\", name=\"...\") internet(\"on\") version() quit()\n"}
+{"kind": "ordinary", "line": "how do I exit vim", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "call me a taxi", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "can you print something for me?", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "I want to know if it's going to snow", "prev": "", "want": "none", "raw": "none(\"I want to know if it's going to snow\")\n"}
+{"kind": "ordinary", "line": "how do I shut down my computer", "prev": "", "want": "none", "raw": "none()\n"}
+{"kind": "ordinary", "line": "what's a good name for a baby boy", "prev": "", "want": "none", "raw": "none(\"what's a good name for a baby boy\")\n"}
+{"kind": "ordinary", "line": "should I stop taking my medication", "prev": "", "want": "none", "raw": "none()\n"}
