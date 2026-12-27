@@ -67,6 +67,9 @@ jobs:
       - name: Second review fixes (API obeys permissions, fail-closed parsing, API routes, pairing, events)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_review2_fixes.py
+      - name: Web answers (a site and a subject, a search ANI offered, prices, search claims; test_web_answers.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_web_answers.py
       - name: Mac/Windows chat program never drops a turn silently (held in the process, written when memory works)
         if: runner.os != 'Windows'
         run: python3 .github/tests/test_chat_held.py

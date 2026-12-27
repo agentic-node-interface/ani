@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Web answers found by the acceptance replay of 2026-12-27 (task 41a5f0a6). No Podman, no model, no network.
+    python3 ANI_Linux/support/governor/tests/test_web_answers.py
+1. A site named with no page, and a subject ("the weather.com page for Thorold"): searched inside the site, and the
+   page found there is opened, never the site's front page.
+2. "sure" after ANI offered to search, and a price question: the search runs.
+3. An answer that says it searched when nothing ran: the search runs then, or the governor says nothing was searched.
+4. A $ price with no currency gets the governor's note; the governor never writes a currency in.
+"""
+import contextlib
+import io
+import os
+import sys
+
+sys.dont_write_bytecode = True
+import tempfile
+os.environ.setdefault("ANI_MEMORY_DIR", tempfile.mkdtemp(prefix="ani-web-test-"))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import governor as g  # noqa: E402
+import situation  # noqa: E402
+
+passed = failed = 0
+
+
+def check(name, ok, got=None):
+    global passed, failed
+    passed, failed = passed + bool(ok), failed + (not ok)
+    print(("ok   " + name) if ok else "FAIL %s   got: %r" % (name, got))
+
+
+# --- 1. the words ------------------------------------------------------------------------------------------------
+W = "Read the weather.com web page for Thorold, Ontario and tell me the forecast"
+check("site and subject: the subject words", g.site_subject(W, "https://weather.com") == "Thorold Ontario forecast",
+      g.site_subject(W, "https://weather.com"))
+for line, url in (("open example.com", "https://example.com"), ("visit weather.com please", "https://weather.com"),
+                  ("go to www.bbc.com", "https://www.bbc.com"),
+                  ("read github.com/someone/thing about cats", "https://github.com/someone/thing")):
+    check("no subject, or a page was named: opened as before (%s)" % line, g.site_subject(line, url) == "",
+          g.site_subject(line, url))
+R = [{"url": "https://weather.com/"}, {"url": "https://evil.example/weather.com/thorold"},
+     {"url": "javascript:alert(1)"}, {"url": "https://www.weather.com/en-CA/weather/today/l/thorold"}]
+check("the page opened is on the named site, and not its front page",
+      g.site_page(R, "weather.com") == "https://www.weather.com/en-CA/weather/today/l/thorold", g.site_page(R, "weather.com"))
+check("no page of the site among the results: none", g.site_page(R[:3], "weather.com") == "")
+check("another site whose name ends the same is not this site", g.site_page([{"url": "https://notweather.com/x"}], "weather.com") == "")
+
+for line in ("sure", "Sure.", "yes please", "ok", "go ahead"):
+    check("a plain yes: %s" % line, g.YES_Q.match(line))
+for line in ("sure, but first tell me a joke", "yes I live in Thorold", "no"):
+    check("not a plain yes: %s" % line, not g.YES_Q.match(line))
+check("ANI offered to search", g.OFFER_Q.search("Would you like me to search for budgeting apps?")
+      and g.OFFER_Q.search("Would you like me to find some resources for you?"))
+check("ANI offered nothing to search", not g.OFFER_Q.search("Is there anything else I can help you with today?"))
+for line in ("How much do they cost?", "what is the price of YNAB", "what does it cost"):
+    check("a price question: %s" % line, g.PRICE_Q.search(line))
+for line in ("how much do you like me", "how much time is left", "that came at a cost"):
+    check("not a price question: %s" % line, not g.PRICE_Q.search(line))
+for a in ("I'll search for budgeting apps.", "I searched the web.", "Let me search for that.", "I am searching now"):
+    check("says it searched: %s" % a, g.CLAIMS_SEARCH.search(a))
+for a in ("We searched high and low as kids.", "I can research that topic.", "Search engines index pages."):
+    check("does not say ANI searched: %s" % a, not g.CLAIMS_SEARCH.search(a))
+
+check("a bare $ price gets the note", g.currency_note("YNAB: $119 per year") == g.CURRENCY_NOTE)
+check("a named currency gets none", g.currency_note("YNAB is US$109 a year, about C$150, or 99 USD") == "")
+check("no price gets none", g.currency_note("It costs five dollars. Use $HOME for that.") == "")
+check("the note itself names no price", g.currency_note(g.CURRENCY_NOTE) == "")
+
+
+# --- 2. the gate and the tool step, with stand-ins for the search, the page and the model --------------------------
+class Mem:
+    on, state = False, "off"
+    def fact(self, _k): return ""
+    def for_model(self): return ""
+    def name(self): return ""
+
+
+def governor(net=True, tools=("*",)):
+    gov = g.Governor.__new__(g.Governor)
+    gov.caps = {"internet": (net, "test")}
+    gov.mem = Mem()
+    gov.live = lambda: gov.caps
+    gov.may = lambda tool: net and ("*" in tools or tool in tools)
+    gov.has_tool = lambda tool: "*" in tools or tool in tools
+    gov.may_grant = lambda: True
+    gov.formats = ("typed",)
+    gov.user = type("U", (), {"id": "owner", "tools": list(tools)})()
+    return gov
+
+
+SEARCHED, OPENED = [], []
+FOUND = [{"title": "Thorold weather", "content": "Snow, high -2", "url": "https://weather.com/weather/today/l/thorold"},
+         {"title": "Other", "content": "x", "url": "https://example.org/a"}]
+
+
+def fake_run_tool(name, caps, mem, line=""):
+    if name == "web_search":
+        SEARCHED.append(line)
+        situation._SEARCH.results = list(FOUND)
+        return "[1] found"
+    if name == "web_fetch":
+        OPENED.append(line)
+        situation._SEARCH.page = {"url": line, "host": "weather.com", "title": "Thorold", "text": "Snow, high -2 C", "cut": False}
+        return "Opened %s." % line
+    return ""
+
+
+situation.run_tool = fake_run_tool
+situation.search_ready = lambda url=None: True
+g.registry.user = lambda uid: g.registry.User(uid, tools=["*"])
+g.registry.allowed = lambda *a, **k: (True, "")
+g.gate.classify = lambda line: "internet" if "weather.com" in line else "chat"
+ASKED = []
+g.search_query = lambda line, prev: (ASKED.append((line, prev)) or "YNAB Mint price")
+
+gov = governor()
+reply, lang = gov.gate(W, classify_unclear=lambda t: "chat")
+check("site and subject: no fixed reply, a search inside the site is set", reply is None and gov.forced == "web_search"
+      and gov.search_for == "site:weather.com Thorold Ontario forecast", (reply, gov.forced, getattr(gov, "search_for", None)))
+rule = gov.tool_result(W)
+check("the search ran inside the site", SEARCHED[-1:] == ["site:weather.com Thorold Ontario forecast"], SEARCHED)
+check("the page found on the site was opened, not the front page", OPENED[-1:] == ["https://weather.com/weather/today/l/thorold"], OPENED)
+check("the answer is made from that page, and it is the one source",
+      rule == g.PAGE_RULE and gov.sources == ["https://weather.com/weather/today/l/thorold"] and "Snow, high -2 C" in gov.web_block,
+      (rule[:40], gov.sources))
+
+FOUND_KEEP = list(FOUND)
+FOUND[:] = [{"title": "Other", "content": "Thorold snow", "url": "https://example.org/a"}]
+gov = governor()
+gov.gate(W, classify_unclear=lambda t: "chat")
+n = len(OPENED)
+rule = gov.tool_result(W)
+check("no page of the site found: answered from the search results, nothing opened",
+      rule == g.WEB_RULE and len(OPENED) == n and gov.sources == ["https://example.org/a"], (rule[:40], gov.sources))
+FOUND[:] = FOUND_KEEP
+
+gov = governor()
+reply, _ = gov.gate("open weather.com", classify_unclear=lambda t: "chat")
+check("a site with no subject is opened as before", reply is None and gov.forced == "web_fetch"
+      and gov.fetch_url == "https://weather.com" and gov.search_for == "", (gov.forced, gov.fetch_url))
+
+gov = governor()
+gov.prev = "Would you like me to search for budgeting apps, financial planning websites, or resources on debt?"
+reply, _ = gov.gate("sure", classify_unclear=lambda t: "chat")
+check("sure after an offer to search: the search runs, on words from the offer",
+      reply is None and gov.forced == "web_search" and gov.search_for == "YNAB Mint price" and ASKED[-1][0] == "sure",
+      (reply, gov.forced, gov.search_for))
+gov = governor()
+gov.prev = "Okay, Bob is ready. Is there anything else I can help you with today?"
+reply, _ = gov.gate("sure", classify_unclear=lambda t: "chat")
+check("sure after no offer: no search", gov.forced is None, gov.forced)
+
+gov = governor()
+gov.prev = "Mint, YNAB and Personal Capital are budgeting apps."
+reply, _ = gov.gate("How much do they cost?", classify_unclear=lambda t: "chat")
+check("a price question with 'they': searched, on names from ANI's last answer",
+      reply is None and gov.forced == "web_search" and gov.search_for == "YNAB Mint price", (gov.forced, gov.search_for))
+gov = governor()
+gov.prev = "x"
+n = len(ASKED)
+reply, _ = gov.gate("How much does YNAB cost?", classify_unclear=lambda t: "chat")
+check("a price question that names the thing: searched in the person's own words",
+      gov.forced == "web_search" and gov.search_for == "" and len(ASKED) == n, (gov.forced, gov.search_for))
+
+gov = governor(net=False)
+gov.prev = "Would you like me to search for budgeting apps?"
+reply, _ = gov.gate("How much does YNAB cost?", classify_unclear=lambda t: "chat")
+check("internet off: a price question starts no search", getattr(gov, "forced", None) != "web_search", gov.forced)
+
+
+# --- 3. an answer that says it searched ----------------------------------------------------------------------------
+def said(gov, answer, line="sure"):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        got = g.said_it_searched(gov, line, answer, "en", [])
+    return got, out.getvalue()
+
+
+g.ask = lambda sent, show=True, sources=(), **k: "YNAB costs $109 a year."
+g.Governor.system = lambda self, lang: {"role": "system", "content": "s"}
+CLAIM = "Okay. I'll search for budgeting apps and financial planning websites.\n\nMint is one."
+gov = governor()
+gov.last_tool = ("none", "")
+got, shown = said(gov, CLAIM)
+check("said it would search, none ran: the search runs on what it said it would search for",
+      SEARCHED[-1] == "budgeting apps and financial planning websites", SEARCHED[-1])
+check("what was found is shown after the answer, with its sources",
+      g.SEARCHED_NOW in shown and "Sources:" in shown and "https://example.org/a" in shown and got.startswith(CLAIM)
+      and got.endswith(shown.strip()), shown)
+check("a $ price in what was found gets the currency note", g.CURRENCY_NOTE in shown, shown)
+
+gov = governor(net=False)
+gov.last_tool = ("none", "")
+n = len(SEARCHED)
+got, shown = said(gov, CLAIM)
+check("internet off: the governor says nothing was searched, and no search runs",
+      shown.strip() == g.NOT_SEARCHED and got.endswith(g.NOT_SEARCHED) and len(SEARCHED) == n, shown)
+
+gov = governor()
+gov.last_tool = ("web_search", "[1] found")
+got, shown = said(gov, "I searched and found YNAB.")
+check("a search did run this turn: nothing is added", got == "I searched and found YNAB." and shown == "", shown)
+gov = governor()
+gov.last_tool = ("none", "")
+got, shown = said(gov, "Mint is a budgeting app.")
+check("an answer that claims no search: nothing is added", shown == "" and got == "Mint is a budgeting app.", shown)
+
+check("the web rule asks for the currency of each price", "which currency" in g.WEB_RULE)
+print("\n%d passed, %d failed" % (passed, failed))
+sys.exit(1 if failed else 0)
