@@ -148,43 +148,108 @@ _SELF_ASKED = re.compile(r"\b(?:who|what) (?:are|r) (?:you|u)\b|\byour (?:own )?
                          r"\bwhat is this\b", re.I)
 
 
+# Gemma's own stock sentence about itself, which is in neither the prompt nor ANI's training: "I am a large language
+# model, trained by Google." (UAT 12-27 row 28, "How old are you?"), "I am Gemma, an open-weights model created by the
+# Gemma team at Google DeepMind." Phil 12-27: ANI calls itself a model or chatbot on your computer, consistently. Such a
+# sentence is never shown: ANI's own line stands in for it when the person asked about ANI, and it goes like any other
+# unasked introduction when they did not. "I am a language model, so I cannot taste food." names no maker and stays.
+_SELF_STOCK = re.compile(r"I(?: am|'m) (?:Gemma\b|an? [^.!?\n]{0,40}?\bmodel\b)[^.!?\n]{0,80}?\b(?:trained|developed|"
+                         r"created|built|made) by (?:Google|the Gemma team)\b[^.!?\n]{0,40}[.!]")
+_SELF_LEADS = ("I am Gemma", "I'm Gemma", "I am a large language model", "I'm a large language model",
+               "I am a language model", "I'm a language model", "I am an open", "I'm an open", "I am an AI model",
+               "I am a model")
+_SELF_LINE = "I am %s, a chatbot running on your computer."
+
+
 class IntroFilter:
-    """Drops an unasked self-introduction from the start of a streamed answer. asked: the person asked about ANI."""
+    """Takes ANI's self-introduction out of a streamed answer when the person did not ask about ANI, wherever in the
+    answer it stands (UAT 12-27 row 31: "You crashed" got it in the middle), and never lets Gemma's stock line about
+    itself through. asked: the person asked about ANI, so the introduction stays. name: ANI's name now.
+    Text is held only at the start of a sentence, and only as long as it can still be one of these sentences."""
 
-    def __init__(self, asked=False):
-        self.buf, self.done = "", asked
+    def __init__(self, asked=False, name="ANI"):
+        self.asked, self.name = asked, name or "ANI"
+        ids = [x for x in _SELF_ID]
+        if self.name != "ANI":
+            ids += [x.replace("I am ANI,", "I am %s," % self.name) for x in _SELF_ID if x.startswith("I am ANI,")]
+        self.ids = tuple(ids)
+        self.leads = self.ids + _SELF_LEADS
+        self.hold, self.mid, self.prev = "", False, ""
+        self.swallow = self.after_id = self.shown = self.stock = False
+        self.dropped = []
 
-    def _split(self):
-        """(the introduction sentences at the start, the rest, whether the rest can still become one of them)."""
-        pos = start = len(self.buf) - len(self.buf.lstrip())
-        while True:
-            known = _SELF_ID + _SELF_MORE if pos > start else _SELF_ID
-            hit = next((x for x in known if self.buf.startswith(x, pos)), None)
-            hit = len(hit) if hit else getattr(_SELF_GEMMA.match(self.buf, pos), "end", lambda: 0)() - pos
-            if hit <= 0:
-                break
-            pos += hit
-            pos += len(self.buf[pos:]) - len(self.buf[pos:].lstrip())
-        rest = self.buf[pos:]
-        return self.buf[:pos], rest, not rest or any(x.startswith(rest) for x in known) or bool(
-            _SELF_GEMMA_OPEN.fullmatch(rest))
+    def _pass(self, text):
+        """Text that is shown. Tracks whether the next character starts a sentence."""
+        for ch in text:
+            if ch == "\n" or (ch.isspace() and self.prev in ".!?"):
+                self.mid = False
+            elif not ch.isspace():
+                self.mid = True
+            self.prev = ch
+        if text.strip():
+            self.shown = True
+        return text
+
+    def _sentence(self, sentence, tail=""):
+        """One whole sentence that began like an introduction: shown, dropped, or ANI's own line in its place."""
+        if _SELF_STOCK.fullmatch(sentence):
+            self.stock = True
+            if self.asked:
+                return self._pass(_SELF_LINE % self.name + tail)
+            kind = "id"
+        elif sentence in self.ids or _SELF_GEMMA.fullmatch(sentence):
+            kind = "id"
+        elif sentence in _SELF_MORE and self.after_id:
+            kind = "more"
+        else:
+            kind = ""
+        if not kind or self.asked:
+            self.after_id = False
+            return self._pass(sentence + tail)
+        self.dropped.append(sentence)
+        self.after_id = self.swallow = True
+        self.mid, self.prev = False, ""
+        return ""
+
+    def _held(self):
+        """What to do with the held start of a sentence: None = keep holding."""
+        h = self.hold
+        known = self.leads + (_SELF_MORE if self.after_id else ())
+        if any(x.startswith(h) for x in known):
+            return None
+        if len(h) <= 240 and any(h.startswith(x) for x in known):
+            if not (h[-1].isspace() and h[-2] in ".!"):
+                return None                             # inside such a sentence: wait for its end
+            self.hold = ""
+            return self._sentence(h[:-1], h[-1])
+        self.hold, self.after_id = "", False
+        return self._pass(h)
 
     def feed(self, text):
-        if self.done:
-            return text
-        self.buf += text
-        intro, rest, open_ = self._split()
-        if open_:
-            return ""
-        self.done = True
-        return rest if intro.strip() else self.buf
+        out = []
+        for ch in text:
+            if self.mid:
+                out.append(self._pass(ch))
+                continue
+            if not self.hold and ch.isspace():
+                if not self.swallow:
+                    out.append(self._pass(ch))
+                continue
+            self.swallow = False
+            self.hold += ch
+            got = self._held()
+            if got is not None:
+                out.append(got)
+        return "".join(out)
 
     def close(self):
-        if self.done:
-            return ""
-        self.done = True
-        intro, rest, open_ = self._split()
-        return rest if intro.strip() and rest.strip() and not open_ else self.buf
+        out, h, self.hold = "", self.hold, ""
+        if h:
+            whole = h.rstrip()
+            out = self._sentence(whole, h[len(whole):]) if whole[-1:] in ".!" else self._pass(h)
+        if not self.shown and self.dropped:              # an answer that is only the introduction is never blank
+            out = self._pass(_SELF_LINE % self.name if self.stock else " ".join(self.dropped))
+        return out
 
 
 def _asked_about_self(messages):
@@ -201,7 +266,8 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
         want["stop"] = ["\n", ". ", "! ", "? "]
     said, raw_said = [], []
     keep = AddressFilter(sources)      # model-written addresses and Source lines never reach the screen (779008a7)
-    intro = IntroFilter(_asked_about_self(messages))    # an unasked "I am ANI, a chatbot..." opening goes (0bc642b2)
+    # an unasked "I am ANI, a chatbot..." goes (0bc642b2), Gemma's stock line about itself always (58e3ecd6)
+    intro = IntroFilter(_asked_about_self(messages), identity.current().get("name") or "ANI")
 
     def put(text):
         if not said:
@@ -1481,6 +1547,8 @@ class Governor:
             log("gate nodes lang=en -> model (not allowed)")
             return None, lang
         own = own_answer(line, lang)
+        if own is not None and own.startswith("I am ANI,") and self.ani_name() != "ANI":
+            own = own.replace("I am ANI,", "I am %s, an ANI," % self.ani_name(), 1)   # as the "who are you" line does
         if own is not None:
             log("gate own answer lang=%s" % lang)
             return own, lang
@@ -1717,6 +1785,26 @@ SINGULARITY_Q = re.compile(r"\bare you (a |the )?singularity\b", re.I)
 MODEL_ANSWER = "I am ANI, built on the Gemma model from Google."   # "what are you built on / which model"
 MODEL_Q = re.compile(r"\bwhat are you (built|based|running) on\b|\bwhich (ai )?model\b|\bwhat (ai )?model\b|"
                      r"\bwhat llm\b", re.I)
+# "Gemma created you?", "Did Google make you?", "Are you Gemma?" (UAT 12-27 row 28): the same fixed line, so the
+# answer about what ANI is built on is one answer however it is asked (task 58e3ecd6).
+MODEL_MAKER_Q = re.compile(r"\b(?:gemma|google|deepmind)\b[^.!?]{0,40}\b(?:made?|make|created?|built|build|trained?|"
+                           r"developed?|wrote) (?:you|u)\W*$|"
+                           r"\b(?:you|u)\b[^.!?]{0,20}\b(?:made|created|built|trained|developed|written) by "
+                           r"(?:the )?(?:gemma|google|deepmind)\b|"
+                           r"\bare (?:you|u) (?:really |actually |just )?(?:(?:a|an|from|by) )?(?:gemma|google)\b", re.I)
+# "How old are you?" (same row; the model opened "I am a large language model, trained by Google"). The answer is
+# ANI's own line plus what is true: no age like a person's, and the day its own record was made on this computer.
+AGE_Q = re.compile(r"\bhow old (?:are|r) (?:you|u)\b|\bwhat(?:'s| is) your (?:age|birthday|date of birth)\b|"
+                   r"\bwhen were (?:you|u) (?:born|made|created|built)\b|\bwhen is your birthday\b|"
+                   r"\bdo (?:you|u) have an age\b", re.I)
+AGE_ANSWER = "I am ANI, a chatbot running on your computer. I don't have an age the way a person does."
+AGE_SINCE = " I first started on this computer on %s."
+
+
+def age_answer():
+    born = identity.current().get("born") or ""
+    day = memory.local(born, "%d %B %Y").lstrip("0") if born else ""
+    return AGE_ANSWER + (AGE_SINCE % day if day and day[:1].isdigit() else "")
 
 
 TURN_IT_ON = re.compile(r"^\W*(ok(ay)?\W+)?(please\W+)?((can|could|would) you\W+)?(turn|switch|put)\W+(it|that|this)\W+"
@@ -1758,8 +1846,10 @@ def own_answer(line, lang):
         return HUMAN_ANSWER
     if CREATOR_Q.search(line):
         return CREATOR_ANSWER % loaded_model()       # no person's name, ever
-    if MODEL_Q.search(line):
+    if MODEL_Q.search(line) or MODEL_MAKER_Q.search(line):
         return MODEL_ANSWER
+    if AGE_Q.search(line):
+        return age_answer()
     if NODES_Q.search(line):
         return situation.tool_nodes()
     return None
