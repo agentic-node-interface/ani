@@ -1627,7 +1627,10 @@ _NAMED_MONEY = re.compile(r"(?:US|CA|C|A|AU|NZ)\$|\b(?:USD|CAD|AUD)\b")
 
 def currency_note(answer):
     """CURRENCY_NOTE when the answer gives a $ price without saying whose dollars, else ''. The governor cannot know
-    the currency, so it never writes one in; it says plainly that the answer left it out."""
+    the currency, so it never writes one in; it says plainly that the answer left it out. Said once: an answer that
+    already carries the note gets no second one."""
+    if CURRENCY_NOTE in (answer or ""):
+        return ""
     for m in _BARE_PRICE.finditer(answer or ""):
         if not _NAMED_MONEY.search(answer[max(0, m.start() - 4):m.end() + 14]):
             return CURRENCY_NOTE
@@ -2034,16 +2037,20 @@ def save_note(mem, saved):
     return ""
 
 
-def said_it_searched(gov, line, answer, lang, history):
+def said_it_searched(gov, line, answer, lang, history, away=False):
     """An answer that says ANI searched or will search, when no search ran this turn (acceptance replay 12-27: "I'll
     search for budgeting apps" and then a list from memory). The governor runs that search now when it may and shows
     what it found with its sources; when it may not, it says plainly that nothing was searched. Returns the whole
-    answer as the person saw it."""
+    answer as the person saw it. away: the person is not at ANI's window (api.py, task fc77f6b9); nothing is printed
+    and the sources are not written into the answer, the caller sends them (gov.sources) in their own field.
+    gov.late_search says whether the search ran here."""
+    gov.late_search = False
+    say = (lambda *a, **k: None) if away else print
     if getattr(gov, "last_tool", (None, ""))[0] not in (None, "none") or not CLAIMS_SEARCH.search(answer or ""):
         return answer
     if not (gov.net()[0] and gov.may("web_search") and situation.search_ready()):
         log("search claimed, none run -> correction")
-        print("\n\n" + NOT_SEARCHED, end="")
+        say("\n\n" + NOT_SEARCHED, end="")
         return answer + "\n\n" + NOT_SEARCHED
     said = _CLAIM_FOR.search(answer)
     gov.forced = "web_search"
@@ -2052,14 +2059,15 @@ def said_it_searched(gov, line, answer, lang, history):
     block, sources = getattr(gov, "web_block", ""), getattr(gov, "sources", [])
     log("search claimed, none run -> %s" % ("searched" if block else "search gave nothing"))
     if not block:
-        print("\n\n" + NOT_SEARCHED, end="")
+        say("\n\n" + NOT_SEARCHED, end="")
         return answer + "\n\n" + NOT_SEARCHED
     sysmsg = gov.system(lang)
     sent = [dict(sysmsg, content=sysmsg["content"] + extra)] + trimmed(history + [{"role": "user", "content": line + block}])
     found = ask(sent, show=False, sources=sources)
     found = "\n\n".join(x for x in (found, currency_note(found)) if x)
-    shown = "\n".join(x for x in (SEARCHED_NOW, found, sources_text(sources)) if x)
-    print("\n\n" + shown, end="")
+    gov.late_search = True
+    shown = "\n".join(x for x in (SEARCHED_NOW, found, "" if away else sources_text(sources)) if x)
+    say("\n\n" + shown, end="")
     return answer + "\n\n" + shown
 
 

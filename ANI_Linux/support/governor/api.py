@@ -19,6 +19,7 @@ import json
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -246,7 +247,26 @@ class _Busy:
                 pass                    # the restart then does not wait; the question itself is not affected
 
 
+PREV_FOR = 1800     # seconds ANI's last answer over the API still counts as "the line before" (a "sure" to its offer)
+
+
 def ask(text, uid=None):
+    """_ask, with ANI's last answer to this person over the API kept for the next question (task fc77f6b9): the
+    chat window's "sure" after an offer to search, and "how much do they cost?", need the line before. Kept in this
+    process only, for PREV_FOR seconds."""
+    try:
+        gov = _Gov.fresh(uid)
+        said, when = getattr(gov, "api_prev", ("", 0))
+        gov.prev = said if time.monotonic() - when < PREV_FOR else ""
+    except Exception:
+        gov = None                      # _ask meets the same fault and answers for it as before
+    answer, tool = _ask(text, uid)
+    if gov is not None:
+        gov.api_prev = (answer or "", time.monotonic())
+    return answer, tool
+
+
+def _ask(text, uid=None):
     """One question from the person `uid` (bound to the token) through the same gate and tools as the chat window.
     Returns (answer, tool used or None). The source addresses of a web search, the governor's own list, are left in
     _REQ.sources for this request's thread, and what memory should keep as ANI's side of the turn in _REQ.keep
@@ -301,6 +321,14 @@ def ask(text, uid=None):
     answer, about = gov.place_checked(answer) if hasattr(gov, "place_checked") else (answer, True)
     if not about:
         sources = []
+    # The chat window's web-answer rules (governor-v1 fbdb1ec; task fc77f6b9). An answer that says it searched when
+    # nothing ran: the search runs now, or the governor says nothing was searched. A $ price with no currency gets
+    # the governor's note.
+    if not block:
+        answer = governor.said_it_searched(gov, text, answer, lang, [], away=True)
+        if getattr(gov, "late_search", False):
+            block, sources = getattr(gov, "web_block", ""), list(getattr(gov, "sources", []))
+    answer = "\n\n".join(x for x in (answer, governor.currency_note(answer)) if x)
     if note:
         answer = note + "\n" + answer
     tool = getattr(gov, "last_tool", (None, ""))
