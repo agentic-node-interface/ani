@@ -23,6 +23,9 @@ os.makedirs(MEM)
 with open(KEY, "w") as f:
     f.write("AGE-SECRET-KEY-TEST\n")
 FAKE_AGE = os.path.join(HERE, "fake_age.sh")
+if os.name == "nt":  # fake_age.sh cannot run on Windows (WinError 193); CI skips this file there too
+    print("skipped on Windows: needs sh for fake_age.sh")
+    sys.exit(0)
 os.chmod(FAKE_AGE, 0o755)
 os.environ.update(ANI_MEMORY_DIR=MEM, ANI_KEY_FILE=KEY, ANI_AGE=FAKE_AGE)
 sys.path.insert(0, os.path.join(ROOT, "ANI_Mac", "support"))
