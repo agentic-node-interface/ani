@@ -73,7 +73,9 @@ for _why, _text in (("denied", "It is $9.99. The price is not in USD."),
                     ("could not confirm", "It is $9.99. I could not confirm whether the price is in USD."),
                     ("a hedge", "It is $9.99. The price is likely in USD, but check."),
                     ("one price named, a bare one after it", "The US plan is $9.99 and that price is in USD. The Canadian plan is $13.99."),
-                    ("the currency does not end the sentence", "It is $9.99. It is in USD territory.")):
+                    ("the currency does not end the sentence", "It is $9.99. It is in USD territory."),
+                    ("a doubt before a decimal price", "I am not sure the $14.99 price is in USD."),
+                    ("may, before a decimal price", "Netflix may charge $14.99, and it is in USD.")):
     check("gonk review of 01cab49: %s still gets the note" % _why, g.currency_note(_text) == g.CURRENCY_NOTE, _text)
 check("'they are in CAD' before more prices covers all", g.currency_note("They are in CAD. Basic is $7.99, Premium $23.99.") == "")
 check("a currency named for something else still gets the note",

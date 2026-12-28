@@ -1811,13 +1811,15 @@ _ALL_IN = re.compile(r"\b(prices?|pricing|costs?|amounts?|figures?|fees?|rates?|
                      r"New Zealand) dollars)(?=\s*(?:[.!?\n]|$))", re.I)
 _ALL_IN_DOUBT = re.compile(r"\b(?:not|never|no|whether|if|unsure|uncertain|unclear|confirm|verify|likely|probably|perhaps|"
                            r"maybe|may|might|could|should|assume|assuming|guess)\b|n't", re.I)
+_SENT_END = re.compile(r"[.!?](?!\d)|\n")
 _ALL_IN_MANY = {"prices", "costs", "amounts", "figures", "fees", "rates", "all", "these", "those", "they"}
 
 
 def _currency_named_for_all(answer):
     """True when a sentence of the answer names one currency for its prices, plainly (see _ALL_IN)."""
     for m in _ALL_IN.finditer(answer):
-        start = max(answer.rfind(c, 0, m.start()) for c in ".!?\n") + 1
+        # the sentence the match is in; the point inside a price ("$14.99") does not end one (gonk, 4e45fab)
+        start = max((e.end() for e in _SENT_END.finditer(answer, 0, m.start())), default=0)
         if _ALL_IN_DOUBT.search(answer[start:m.end()]):
             continue
         if m.group(1).lower() in _ALL_IN_MANY or not _BARE_PRICE.search(answer, m.end()):
