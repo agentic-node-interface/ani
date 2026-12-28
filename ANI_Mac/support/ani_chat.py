@@ -134,7 +134,28 @@ def encrypt_to(path, text):
         except OSError:
             pass
         raise OSError("could not encrypt")
+    durable_replace(tmp, path)
+
+
+def durable_replace(tmp, path):
+    """tmp becomes path, crash-safe (task b580251c: a crash must not cost the turns already said): the new file's
+    bytes reach the disk before the rename, and the rename is on disk before this returns."""
+    fd = os.open(tmp, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     os.replace(tmp, path)
+    try:
+        fd = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+    except OSError:                     # Windows cannot open a folder; the rename stands anyway
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def decrypt(path):
@@ -257,19 +278,20 @@ class Memory:
         is used. A locked memory is never written (its files are left exactly as they are)."""
         return self.state != "locked" and os.path.isdir(MEM) and os.path.isfile(KEY) and os.path.exists(AGE)
 
-    def save_turn(self, you, ani):
+    def save_turn(self, you, ani, learn=True):
         """Adds what was just said to today's file and any new facts to the facts file. Never drops a turn silently
         (Phil, 2026-12-23: "never leave a memory on the table"; same rule as governor/memory.py, tasks 3a525ec4 and
         26cd16b9): a turn that cannot be written now (no key, locked, a failed write) is HELD in this process with
         its own time and written, in order, the next time anything can be saved. Readable text still exists only in
         RAM, never on disk. Facts in a held turn are known for the rest of this chat at once. Returns True when
         everything said so far is on disk, False while something is held. Never raises for a failed write. Memory
-        switched off (no memory volume when ANI started) holds nothing."""
+        switched off (no memory volume when ANI started) holds nothing. Called for EVERY question and answer, each
+        turn (task b580251c); learn=False for ANI being given a name, kept but never read for facts."""
         if not self.on:
             return False
         t = now_utc()
         self.held.append((you, ani, t))
-        if self._learn(you, t):
+        if learn and self._learn(you, t):
             self.facts_unwritten = True
         return self.flush()
 
@@ -1005,6 +1027,17 @@ def save_note(mem, saved):
     return ""
 
 
+def keep_turn(mem, line, answer, learn=True):
+    """Every question and answer goes to the day file the moment it is shown (task b580251c, Phil 12-27: after a
+    crash ANI remembered one thing). learn=False: ANI being given a name, not a fact about the person."""
+    note = save_note(mem, mem.save_turn(line, answer, learn=learn))
+    if note:
+        print("\n" + note)
+
+
+ENGINE_STOPPED = "(ANI's chat engine stopped before this was answered.)"
+
+
 def chat(mem):
     try:
         return _chat(mem)
@@ -1101,6 +1134,7 @@ def _chat(mem):
                 answer = "Thank you. From now on my name is %s." % name
             print("\n" + answer)
             history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+            keep_turn(mem, line, answer, learn=False)
             continue
         offered = ""
         if p not in ("who are you", "what are you") and worth_asking(line, prev):
@@ -1112,9 +1146,10 @@ def _chat(mem):
                 continue
             if got and got[1] == "offer":
                 offered, got = got[2], (got[0], "agent")
-            if got and got[1] == "agent":   # ANI's new name: not a fact about the person, not a saved turn
+            if got and got[1] == "agent":   # ANI's new name: saved as a turn, never read as a fact about the person
                 print("\n" + got[0])
                 history += [{"role": "user", "content": line}, {"role": "assistant", "content": got[0]}]
+                keep_turn(mem, line, got[0], learn=False)
                 continue
         if got:
             answer = got[0]
@@ -1131,12 +1166,11 @@ def _chat(mem):
                 continue
             except OSError:
                 print("ANI's chat engine stopped. Close this window and start ANI again.")
+                mem.save_turn(line, ENGINE_STOPPED)     # the question is kept even though no answer came
                 return 1
             print()
         history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
-        note = save_note(mem, mem.save_turn(line, answer))
-        if note:
-            print("\n" + note)
+        keep_turn(mem, line, answer)
 
 
 if __name__ == "__main__":

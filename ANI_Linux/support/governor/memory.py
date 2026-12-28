@@ -149,7 +149,29 @@ def encrypt_to(path, text):
             pass
         raise OSError("could not encrypt")
     os.chmod(tmp, 0o600)                                   # in case the writer replaced the file
+    durable_replace(tmp, path)
+
+
+def durable_replace(tmp, path):
+    """tmp becomes path, crash-safe (task b580251c: a crash must not cost the turns already said): the new file's
+    bytes reach the disk before the rename, and the rename itself is on disk before this returns. A reader sees the
+    old file or the new one, never half of one."""
+    fd = os.open(tmp, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     os.replace(tmp, path)
+    try:
+        fd = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+    except OSError:                                        # Windows cannot open a folder; the rename stands anyway
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def decrypt(path):
@@ -605,19 +627,21 @@ class Memory:
         of a chat is used. A locked memory is never written (its files are left exactly as they are)."""
         return self.state != "locked" and os.path.isdir(MEM) and os.path.isfile(KEY) and os.path.exists(AGE)
 
-    def save_turn(self, you, ani):
+    def save_turn(self, you, ani, learn=True):
         """Adds what was just said to today's file and any new facts to the facts file. Never drops a turn silently
         (Phil, DECISIONS 2026-12-23: "never leave a memory on the table"; task 3a525ec4): a turn that cannot be
         written now (no key, locked, a failed write) is HELD in this process with its own time and written, in
         order, the next time anything can be saved. Readable text still exists only in RAM, never on disk. Facts
         in a held turn are known for the rest of this chat at once. Returns True when everything said so far is on
         disk, False while something is held, so the caller can tell the person. Never raises for a failed write.
-        Memory switched off (no memory volume when ANI started) holds nothing."""
+        Memory switched off (no memory volume when ANI started) holds nothing. Called for EVERY question and
+        answer, each turn (task b580251c: after a crash ANI remembered one thing); learn=False for a turn whose
+        words are not about the person (ANI being given a name), which is kept but never read for facts."""
         if not self.on:
             return False
         t = now_utc()
         self.held.append((you, ani, t))
-        if self._learn(you, t, write=False):
+        if learn and self._learn(you, t, write=False):
             self.facts_unwritten = True
         return self.flush()
 

@@ -2253,6 +2253,17 @@ def save_note(mem, saved):
     return ""
 
 
+def keep_turn(mem, line, answer, learn=True):
+    """Every question and answer goes to the day file the moment it is shown (task b580251c, Phil 12-27: after a
+    crash ANI remembered one thing). learn=False: ANI being given a name, not a fact about the person."""
+    note = save_note(mem, mem.save_turn(line, answer, learn=learn))
+    if note:
+        print("\n" + note)
+
+
+ENGINE_STOPPED = "(ANI's chat engine stopped before this was answered.)"
+
+
 def said_it_searched(gov, line, answer, lang, history, away=False):
     """An answer that says ANI searched or will search, when no search ran this turn (acceptance replay 12-27: "I'll
     search for budgeting apps" and then a list from memory). The governor runs that search now when it may and shows
@@ -2458,11 +2469,13 @@ def _chat(gov):
             answer = safetext.clean(gov.give_name(word))
             print("\n" + answer)
             history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
-            continue                            # not saved as a fact about the person
+            keep_turn(mem, line, answer, learn=False)   # kept, but not read as a fact about the person
+            continue
         if identity.ASK.match(line):
             answer = safetext.clean("My name is %s." % gov.ani_name())
             print("\n" + answer)
             history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+            keep_turn(mem, line, answer)
             continue
         name = introduced(line)
         if name and mem.on and mem.state != "locked":
@@ -2494,6 +2507,7 @@ def _chat(gov):
             answer = safetext.clean(gov.give_name(offered) if said else "Okay. I am still %s." % gov.ani_name())
             print("\n" + answer)
             history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+            keep_turn(mem, line, answer, learn=False)
             continue
         gov.prev = history[-1]["content"] if history else ""    # ANI's last answer: "sure" after an offer to search
         reply, lang = gov.gate(line)
@@ -2511,6 +2525,7 @@ def _chat(gov):
                 answer = safetext.clean(got[0])
                 print("\n" + answer)
                 history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+                keep_turn(mem, line, answer, learn=False)
                 continue
             reply = got[0] if got else None
         if reply is not None:
@@ -2557,6 +2572,7 @@ def _chat(gov):
                 continue
             except OSError:
                 print("ANI's chat engine stopped. Close this window and start ANI again.")
+                mem.save_turn(line, ENGINE_STOPPED)     # the question is kept even though no answer came
                 return 1
             print()
         history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
