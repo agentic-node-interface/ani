@@ -64,6 +64,12 @@ check("a bare $ price gets the note", g.currency_note("YNAB: $119 per year") == 
 check("a named currency gets none", g.currency_note("YNAB is US$109 a year, about C$150, or 99 USD") == "")
 check("no price gets none", g.currency_note("It costs five dollars. Use $HOME for that.") == "")
 check("the note itself names no price", g.currency_note(g.CURRENCY_NOTE) == "")
+check("a currency named once for the whole answer gets none (live 12-28, API)",
+      g.currency_note("YNAB costs $14.99 per month or $109 per year. There is no free version. The price is in USD.") == "")
+check("prices are in Canadian dollars gets none", g.currency_note("Plans start at $7.99. All prices are in Canadian dollars.") == "")
+check("'in dollars' alone still gets the note", g.currency_note("It is $14.99. The price is in dollars.") == g.CURRENCY_NOTE)
+check("a currency named for something else still gets the note",
+      g.currency_note("It is $14.99 a month. I am in USD territory, I think.") == g.CURRENCY_NOTE)
 
 
 # --- 2. the gate and the tool step, with stand-ins for the search, the page and the model --------------------------
