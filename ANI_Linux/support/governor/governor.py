@@ -1802,16 +1802,34 @@ _BARE_PRICE = re.compile(r"\$\s?\d")
 _NAMED_MONEY = re.compile(r"(?:US|CA|C|A|AU|NZ)\$|\b(?:USD|CAD|AUD)\b")
 # The answer names the currency once, for all its prices: "The price is in USD.", "Prices are in Canadian dollars."
 # (found 12-28 over the API with the real model: "$14.99 per month ... The price is in USD." still got the note).
-_ALL_IN = re.compile(r"\b(?:prices?|pricing|costs?|amounts?|figures?|fees?|rates?|all|these|those|they|it)\b[^.!?\n]{0,30}"
+# Narrow on purpose (gonk's review of 01cab49): the currency must END the sentence ("in USD territory" does not
+# count); a sentence that denies or doubts it ("is not in USD", "could not confirm whether", "is likely in USD")
+# does not count; and a sentence about ONE price ("that price is in USD") only covers the prices before it, so a
+# bare price after it still gets the note. "Prices / all / they are in ..." covers the whole answer.
+_ALL_IN = re.compile(r"\b(prices?|pricing|costs?|amounts?|figures?|fees?|rates?|all|these|those|they|it)\b[^.!?\n]{0,30}"
                      r"\b(?:is|are)\b[^.!?\n]{0,15}\bin (?:USD|CAD|AUD|NZD|(?:US|U\.S\.|American|Canadian|Australian|"
-                     r"New Zealand) dollars)\b", re.I)
+                     r"New Zealand) dollars)(?=\s*(?:[.!?\n]|$))", re.I)
+_ALL_IN_DOUBT = re.compile(r"\b(?:not|never|no|whether|if|unsure|uncertain|unclear|confirm|verify|likely|probably|perhaps|"
+                           r"maybe|may|might|could|should|assume|assuming|guess)\b|n't", re.I)
+_ALL_IN_MANY = {"prices", "costs", "amounts", "figures", "fees", "rates", "all", "these", "those", "they"}
+
+
+def _currency_named_for_all(answer):
+    """True when a sentence of the answer names one currency for its prices, plainly (see _ALL_IN)."""
+    for m in _ALL_IN.finditer(answer):
+        start = max(answer.rfind(c, 0, m.start()) for c in ".!?\n") + 1
+        if _ALL_IN_DOUBT.search(answer[start:m.end()]):
+            continue
+        if m.group(1).lower() in _ALL_IN_MANY or not _BARE_PRICE.search(answer, m.end()):
+            return True
+    return False
 
 
 def currency_note(answer):
     """CURRENCY_NOTE when the answer gives a $ price without saying whose dollars, else ''. The governor cannot know
     the currency, so it never writes one in; it says plainly that the answer left it out. Said once: an answer that
     already carries the note gets no second one."""
-    if CURRENCY_NOTE in (answer or "") or _ALL_IN.search(answer or ""):
+    if CURRENCY_NOTE in (answer or "") or _currency_named_for_all(answer or ""):
         return ""
     for m in _BARE_PRICE.finditer(answer or ""):
         if not _NAMED_MONEY.search(answer[max(0, m.start() - 4):m.end() + 14]):

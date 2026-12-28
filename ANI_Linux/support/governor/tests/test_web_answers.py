@@ -68,6 +68,14 @@ check("a currency named once for the whole answer gets none (live 12-28, API)",
       g.currency_note("YNAB costs $14.99 per month or $109 per year. There is no free version. The price is in USD.") == "")
 check("prices are in Canadian dollars gets none", g.currency_note("Plans start at $7.99. All prices are in Canadian dollars.") == "")
 check("'in dollars' alone still gets the note", g.currency_note("It is $14.99. The price is in dollars.") == g.CURRENCY_NOTE)
+for _why, _text in (("denied", "It is $9.99. The price is not in USD."),
+                    ("not all", "Plans are $9.99 and $13.99. Not all prices are in US dollars."),
+                    ("could not confirm", "It is $9.99. I could not confirm whether the price is in USD."),
+                    ("a hedge", "It is $9.99. The price is likely in USD, but check."),
+                    ("one price named, a bare one after it", "The US plan is $9.99 and that price is in USD. The Canadian plan is $13.99."),
+                    ("the currency does not end the sentence", "It is $9.99. It is in USD territory.")):
+    check("gonk review of 01cab49: %s still gets the note" % _why, g.currency_note(_text) == g.CURRENCY_NOTE, _text)
+check("'they are in CAD' before more prices covers all", g.currency_note("They are in CAD. Basic is $7.99, Premium $23.99.") == "")
 check("a currency named for something else still gets the note",
       g.currency_note("It is $14.99 a month. I am in USD territory, I think.") == g.CURRENCY_NOTE)
 
