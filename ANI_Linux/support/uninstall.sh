@@ -100,7 +100,7 @@ rmdir "${XDG_STATE_HOME:-$HOME/.local/state}/ani/signed-check" "$HOME/Library/Lo
 for d in $LOGDIRS; do rm -f "$d/install.log" "$d/created"; done
 rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/ani/events-stopped"   # ani-events: time of the last stop
 rmdir "$HOME/Library/Logs/ANI" "${XDG_STATE_HOME:-$HOME/.local/state}/ani" 2>/dev/null
-rm -f "$HOME/.local/bin/ani-server" "$HOME/.local/bin/ani-chat" "$HOME/.local/bin/ani-permissions" "$HOME/.local/bin/ani-users" "$HOME/.local/bin/ani-pair" "$HOME/.local/bin/ani-events" "$HOME/.local/bin/ani-memory" \
+rm -f "$HOME/.local/bin/ani-server" "$HOME/.local/bin/ani-chat" "$HOME/.local/bin/ani-chat-window" "$HOME/.local/bin/ani-permissions" "$HOME/.local/bin/ani-users" "$HOME/.local/bin/ani-pair" "$HOME/.local/bin/ani-events" "$HOME/.local/bin/ani-memory" \
       "$HOME/.local/share/applications/ani-chat.desktop" \
       "$HOME/Desktop/ani-chat.desktop" \
       "$HOME/Desktop/ANI_Chat.command" \

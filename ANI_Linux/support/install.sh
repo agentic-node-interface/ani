@@ -322,6 +322,14 @@ BIN="$DEST/.local/bin"; mkdir -p "$BIN"
   tr -d '\r' < "$HERE/launch.sh"
 } > "$BIN/ani-chat"
 chmod +x "$BIN/ani-chat"
+# ani-chat-window: what the desktop icon runs. It opens the chat in its own terminal titled "ANI Chat", on the right
+# half of the screen (chat_window.sh; Phil 2026-12-29, task 5f743555).
+{
+  echo '#!/bin/sh'
+  echo "CHAT='$BIN/ani-chat'"
+  tr -d '\r' < "$HERE/chat_window.sh"
+} > "$BIN/ani-chat-window"
+chmod +x "$BIN/ani-chat-window"
 # ani-permissions: the person's own tool for what ANI may do (governor/permissions.sh). ANI never runs it.
 printf '#!/bin/sh\nexec sh "%s/permissions.sh" "$@"\n' "$GOVDIR" > "$BIN/ani-permissions"
 chmod +x "$BIN/ani-permissions"
@@ -349,8 +357,8 @@ elif [ -d "$DEST/.local/share" ]; then
 Type=Application
 Name=ANI
 Comment=Agentic Node Interface: chat with an AI on this computer (works offline)
-Exec=$BIN/ani-chat
-Terminal=true
+Exec=$BIN/ani-chat-window
+Terminal=false
 Icon=utilities-terminal
 Categories=Utility;
 EOF
