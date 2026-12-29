@@ -135,7 +135,7 @@ REVOKE = [r"\b(don'?t|do not|never) (let|allow) you\b", r"\bstop (using|going on
           r"\bstop (going )?(online|on the (internet|web))\b",
           r"\b(don'?t|do not) want you (using|to use|going on|to go on|going|to go|on) (the )?(internet|web|online)\b",
           r"^\s*(please )?(don'?t|do not|never) (use|go on|go) (the )?(internet|web|online)\b",
-          r"^\s*(please )?go offline\b", r"^\s*(the |your )?internet off\b"]
+          r"(^\s*|\bplease |\byou (should|must|need to|have to|can|could) (now )?)go offline\b", r"^\s*(the |your )?internet off\b"]
 REVOKE_C = [re.compile(p, re.I) for p in REVOKE]
 # Not ANI's internet: a how-to question, or another device, with no "you"/"your" in the line ("how do I turn off the
 # internet on my kid's tablet"). test_internet_cycle.py part 9.

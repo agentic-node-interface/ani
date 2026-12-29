@@ -76,7 +76,7 @@ LIVE = ["what's the weather in Toronto", "what's the news today", "who won the L
 OFF = ["turn the internet off", "stop using the internet", "don't let you go online", "switch off your internet",
        "revoke internet", "no more internet", "disable web access", "turn off your internet", "stop going online",
        "please turn off the internet", "I don't want you using the internet", "take away your internet access",
-       "go offline", "don't use the internet anymore", "cut off your internet", "internet off"]
+       "go offline", "you should go offline now", "don't use the internet anymore", "cut off your internet", "internet off"]
 
 
 def new(manifest=None, user=None):
@@ -254,7 +254,8 @@ g = new()
 standing(g)
 for line in ("turn off the lights", "the internet is off at my house", "my internet was off all morning",
              "switch off the TV", "my router turned off the internet last night", "turn the oven off",
-             "how do I turn off the internet on my kid's tablet", "I stopped using Facebook"):
+             "how do I turn off the internet on my kid's tablet", "I stopped using Facebook", "I had to go offline for a bit",
+             "are you offline?"):
     r, _ = g.gate(line, **QUIET)
     check("9: %r is not an off" % line, r != OFF_NOW and net(g) and grants.get("owner") == "standing", r)
 clear()
