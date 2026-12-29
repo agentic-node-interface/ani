@@ -21,7 +21,10 @@ status.Ticker on its own thread, so it needs nothing from the model). The alarm_
 
 Slice 3, first half: the stall lines themselves and their rotation (stall_line()). Nothing prints them yet: a line
 is longer than a terminal row, so it has to be printed as a line of its own with the prompt handed back under it,
-which is slice 4. Not yet: that hand-off to the background, and the cause checks."""
+which is slice 4. Not yet: that hand-off to the background.
+
+Slice 5: cause_check_s, the time all the cause checks together may take at the alarm (causes.py, not wired in
+yet)."""
 import datetime
 import json
 import os
@@ -29,7 +32,8 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULTS = {"visible_s": 1, "reply_s": 5, "alarm_s": 10, "dot_s": 1, "next_line_s": 15, "give_up_s": 60}
+DEFAULTS = {"visible_s": 1, "reply_s": 5, "alarm_s": 10, "dot_s": 1, "next_line_s": 15, "give_up_s": 60,
+            "cause_check_s": 2}
 CONSOLE = "console"             # status.CONSOLE (status.py imports this module, not the other way round)
 MAX_TURNS = 64
 

@@ -4,5 +4,6 @@
   "alarm_s": 10,
   "dot_s": 1,
   "next_line_s": 15,
-  "give_up_s": 60
+  "give_up_s": 60,
+  "cause_check_s": 2
 }

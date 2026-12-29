@@ -86,6 +86,8 @@ with open(os.path.join(GOV, "sla.json")) as f:
 check("the shipped limits are Phil's: 1 s visible, 5 s reply, 10 s alarm",
       (shipped["visible_s"], shipped["reply_s"], shipped["alarm_s"]) == (1, 5, 10), shipped)
 check("the shipped file and the built-in defaults agree, key for key", shipped == sla.DEFAULTS, shipped)
+check("the cause checks' limit is 2 s in both the shipped file and the defaults (slice 5)",
+      shipped.get("cause_check_s") == sla.DEFAULTS.get("cause_check_s") == 2, shipped)
 with open(os.path.join(GOV, "Containerfile")) as f:
     cf = f.read()
 check("sla.py and sla.json are in the image", " sla.py " in cf and " sla.json " in cf)
