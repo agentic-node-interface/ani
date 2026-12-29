@@ -114,22 +114,23 @@ check("8: record has version and an empty pod key fingerprint (plan item 6)",
 SENT.clear()
 out = console(gov, ["I'll call you Bob", "what is your name?", "Hey Bob, what's 2+2?"])
 check("names: 'I'll call you Bob' adds Bob at the end", identity.names() == ["ANI", "Bob"], identity.load())
-check("names: the rename line goes to the model, with the one-turn note", len(SENT) == 3
-      and user_line(0) == "I'll call you Bob" and NOTE % "Bob" in sysmsg(0), [m[-1] for m in SENT])
-check("names: no fixed reply of the governor's own", "From now on" not in out and "My name is" not in out, out)
-check("names: the note is for that one turn only", NOTE % "Bob" not in sysmsg(1) and NOTE % "Bob" not in sysmsg(2))
+check("names: the rename line gets the governor's fixed reply, never the model (Phil 12-29 15:55)", len(SENT) == 2
+      and user_line(0) == "what is your name?" and "Okay, you can call me Bob. I also go by ANI." in out,
+      ([m[-1] for m in SENT], out))
+check("names: no 'From now on' / 'My name is' muddle", "From now on" not in out and "My name is" not in out, out)
+check("names: no leftover one-turn note on the next turns", NOTE % "Bob" not in sysmsg(0) and NOTE % "Bob" not in sysmsg(1))
 check("names: the list is in array order, every turn after", all(
-      "This is your list of names: ANI, Bob. Any of them is acceptable." in sysmsg(i) for i in (0, 1, 2)), sysmsg(1)[:300])
+      "This is your list of names: ANI, Bob. Any of them is acceptable." in sysmsg(i) for i in (0, 1)), sysmsg(1)[:300])
 check("names: 'I'll call you Bob' is not saved as a fact about the person",
       not any("Bob" in json.dumps(f) for f in gov.mem.facts), gov.mem.facts)
 
 before = digest()
 SENT.clear()
 out = console(new_gov(), ["Your name is Bob.", "I'll call you the", "your name is Sol?", "I will call you later"])
-check("names: a name already listed is not added twice, the note still says it is on the list",
-      identity.names() == ["ANI", "Bob"] and NOTE % "Bob" in sysmsg(0) and digest() == before)
-check("names: not a name, or a question: nothing added, no note, answered as usual", len(SENT) == 4
-      and digest() == before and not any("on your list of names." in sysmsg(i) for i in (1, 2, 3)))
+check("names: a name already listed is not added twice, the fixed reply still answers",
+      identity.names() == ["ANI", "Bob"] and "Okay, you can call me Bob." in out and digest() == before, out)
+check("names: not a name, or a question: nothing added, no note, answered as usual", len(SENT) == 3
+      and digest() == before and not any("on your list of names." in sysmsg(i) for i in (0, 1, 2)))
 
 # Anyone may add a name (no owner check in v1), and 30 renames are 30 names.
 with open(USERS, "w") as f:
@@ -137,7 +138,7 @@ with open(USERS, "w") as f:
                {"id": "sam", "name": "Sam", "tools": ["time"], "memory_dir": "users/sam"}], f)
 SENT.clear()
 console(new_gov(user=registry.user("sam")), ["I'll call you Pip"])
-check("names: someone other than the owner adds a name too", identity.names()[-1] == "Pip" and NOTE % "Pip" in sysmsg())
+check("names: someone other than the owner adds a name too", identity.names()[-1] == "Pip", identity.names())
 console(gov, ["I'll call you N%sx" % "abcdefghijklmnopqrstuvwxyz"[i] for i in range(26)] + ["I'll call you Nay", "hello"])
 check("names: 30 names, no limit", len(identity.names()) == 30 and identity.names()[-1] == "Nay"
       and sysmsg().count(", ") >= 29, identity.names())

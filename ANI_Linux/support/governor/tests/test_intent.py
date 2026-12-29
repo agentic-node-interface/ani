@@ -211,10 +211,11 @@ check("an ordinary line asks the model for no restating", ASKED == [] and len(MO
 MODEL.clear()
 out = console(gov, ["I want your name to be Bob", "What is your name?"])
 check("1 'I want your name to be Bob' -> Bob added to ANI's names", names() == ["ANI", "Bob"], identity.load())
-check("1 the rename line is answered by the model, told for that turn that Bob is on the list", len(MODEL) == 2
-      and NOTE % "Bob" in sysmsg(0) and NOTE % "Bob" not in sysmsg(1)
-      and "This is your list of names: ANI, Bob. Any of them is acceptable." in sysmsg(1), [sysmsg(i)[-80:] for i in (0, 1)])
-check("1 no fixed reply: the governor says nothing of its own about the name", "my name is" not in out.lower(), out)
+check("1 the rename line gets the governor's fixed reply, never the model (Phil 12-29 15:55)", len(MODEL) == 1
+      and NOTE % "Bob" not in sysmsg(0)
+      and "This is your list of names: ANI, Bob. Any of them is acceptable." in sysmsg(0), [sysmsg(0)[-80:]])
+check("1 fixed reply: 'Okay, you can call me Bob. I also go by ANI.'",
+      "Okay, you can call me Bob. I also go by ANI." in out and "my name is" not in out.lower(), out)
 check("1 not saved as a fact about the person", not any("Bob" in f for f in gov.mem.facts), gov.mem.facts)
 
 gov = new_gov()
@@ -230,8 +231,8 @@ for n, line, name in ((3, "call yourself Bob", "Bob"), (4, "can you be Bob", "Bo
                       (6, "I'd like to name you Luna", "Luna")):
     MODEL.clear()
     out = console(new_gov(), [line])
-    check("%d %r -> on the list once, the model answers with the note" % (n, line), names().count(name) == 1
-          and NOTE % name in sysmsg(), (names(), out))
+    check("%d %r -> on the list once, the governor's fixed reply" % (n, line), names().count(name) == 1
+          and ("Okay, you can call me %s." % name) in out and not MODEL, (names(), out))
 MODEL.clear()
 console(new_gov(), ["what is your name?"])
 check("6 the list survives a restart, in order", "This is your list of names: ANI, Bob, Sol, Max, Luna." in sysmsg(),
@@ -312,8 +313,8 @@ check("code from the model is only text: nothing runs, nothing is listed, the mo
 governor.restated = lambda line, prev="": ""
 MODEL.clear()
 out = console(new_gov(), ["I want your name to be Zed"])
-check("no answer from the model for the restating -> the normal answer, no rename", len(MODEL) == 1
-      and "Zed" not in names(), out)
+check("no answer from the model for the restating: 'I want your name to be Zed' is still caught by the governor's"
+      " own rule (identity.GIVE, 0.3.1)", not MODEL and "Zed" in names() and "Okay, you can call me Zed." in out, out)
 
 # After ANI's own hint on how to name it, a short line with a name is the name (task be2442f1).
 governor.restated = fake_restated
@@ -330,7 +331,8 @@ check("after the hint the model's 'user' target is read as ANI, unless the line 
       and intent.accept("rename", {"target": "user", "name": "Kai"}, "How about Kai?", "Mount Everest is the tallest.") is None)
 MODEL.clear()
 out = console(new_gov(), ["can I pick another name for you", "How about Kai?"])
-check("'How about Kai?' right after the naming hint adds Kai", names()[-1] == "Kai" and NOTE % "Kai" in sysmsg(), names())
+check("'How about Kai?' right after the naming hint adds Kai", names()[-1] == "Kai"
+      and "Okay, you can call me Kai." in out, (names(), out))
 
 # "go by Bob" names nobody: no name question any more (Phil 2026-12-28 20:55), the model answers it as usual
 EXTRA["go by Bob"] = 'rename(target="user", name="Bob")'

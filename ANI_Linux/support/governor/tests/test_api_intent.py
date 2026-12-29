@@ -86,8 +86,9 @@ fired = [r["line"] for r in other if got[r["line"]][1]]
 check("ordinary questions: the intent step answers none of them (%d asked)" % len(other), not fired, fired)
 
 named = [r for r in cmd if r["want"].startswith("rename:agent") and r["line"] != "go by Bob"]
-check("naming ANI from a phone: answered by the model, no fixed answer",
-      named and all(got[r["line"]] == ("MODEL", False) for r in named), [got[r["line"]] for r in named][:3])
+check("naming ANI from a phone: the governor's fixed answer, never the model (Phil 2026-12-29 15:55)",
+      named and all(got[r["line"]][0].startswith("Okay, you can call me ") for r in named),
+      [got[r["line"]] for r in named][:3])
 check("naming ANI from a phone adds the name to the list (Phil 2026-12-28 20:55, v1)",
       identity.names()[0] == "ANI" and "Bob" in identity.names(), identity.load())
 before = len(SENT)

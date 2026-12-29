@@ -55,7 +55,8 @@ ANI_NAMED = "Okay, you can call me %s.%s"   # fixed, never the model (Phil 12-29
 def ani_named_reply(name):
     """The governor's own answer to a rename: the new name, and the other names ANI also goes by."""
     others = [n for n in identity.names() if n.lower() != name.lower()]
-    return ANI_NAMED % (name, (" I also go by %s." % " and ".join(others)) if others else "")
+    said = others[0] if len(others) < 2 else ", ".join(others[:-1]) + " and " + others[-1]
+    return ANI_NAMED % (name, (" I also go by %s." % said) if others else "")
 NAME_NOT_ADDED = ("The person asked to call you %s, but it could not be added to your list of names right now, because "
                   "your memory cannot be written here. Tell them so, with that reason.")
 

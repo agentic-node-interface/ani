@@ -277,11 +277,15 @@ def _ask(text, uid=None):
     (None: the turn is not kept)."""
     _REQ.sources, _REQ.keep = [], None
     gov = _Gov.fresh(uid)
-    # "I'll call you Sol", as in the chat window: the name goes on ANI's list and the model answers. Where the list
-    # cannot be written, the model's note says so and why.
+    # "I'll call you Sol", as in the chat window: the name goes on ANI's list and the governor's fixed reply answers
+    # (Phil 12-29 15:55). Where the list cannot be written, the model answers with a note saying so and why.
     gov.name_note = ""
     if identity.given_word(text) and hasattr(gov, "name_given"):
-        gov.name_given(identity.given_word(text))
+        given = gov.name_given(identity.given_word(text))
+        if given:
+            gov.name_note = ""
+            _REQ.keep = governor.ani_named_reply(given)
+            return _REQ.keep, None
     if selfrestart.wanted(text or ""):          # never left to the model, which would say it had done it
         return selfrestart.away_answer(text, gov.manifest.get("version")), None
     stop = governor.gate.quit_reply(text, api=True)     # how to stop ANI, worded for someone who is not at its window
