@@ -1454,14 +1454,19 @@ class Governor:
                 why or "I could not check it")
         if kind == "computer":
             return COMPUTER_WHY
-        asked = " ".join((line or "").split())[:300].replace('"', "'")
-        body = {"messages": [{"role": "user", "content": refusal.REASK % (asked, said.replace('"', "'"))}],
-                "temperature": 0, "max_tokens": 80, "stream": False}
-        try:
+        args = (" ".join((line or "").split())[:300].replace('"', "'"), said.replace('"', "'"))
+
+        def ask(prompt, tokens):
+            body = {"messages": [{"role": "user", "content": prompt % args}], "temperature": 0,
+                    "max_tokens": tokens, "stream": False}
             with post(body) as r:
-                reply = safetext.clean(str(json.loads(r.read())["choices"][0]["message"]["content"])).strip()
+                return safetext.clean(str(json.loads(r.read())["choices"][0]["message"]["content"])).strip()
+        try:
+            if not refusal.declined(ask(refusal.DECLINED, 3)):
+                return ""      # "I can't see why not." was an answer, not a refusal (trailblazer review 2)
+            reply = ask(refusal.REASK, 80)
         except (OSError, ValueError, KeyError, IndexError, TypeError):
-            reply = ""
+            return ""          # model down: nothing says it declined, so no FALLBACK claiming it did
         return reply if refusal.gives_reason(reply) else refusal.FALLBACK
 
     def may(self, tool):

@@ -8,8 +8,9 @@ the real reason and the way forward; never a bare "I am not able". Enforced here
                  gives no reason, in that sentence or the next one. "" when every refusal has its reason.
   topic(s)       which of ANI's own governed things that sentence is about: "internet", "files", "computer",
                  or "" for anything else. For those the governor knows the real reason and says it itself.
-  REASK          for anything else the model declined on its own, the governor asks the model once, apart from the
-                 chat, for the reason; Governor.why_note (governor.py) checks the reply and falls back to FALLBACK.
+  DECLINED       for anything else, the governor first asks the model, apart from the chat, whether that sentence
+                 declined anything at all (one word); only after YES:
+  REASK          it asks the model once, apart from the chat, for the reason; Governor.why_note (governor.py) checks the reply and falls back to FALLBACK.
 
 The governor's own fixed lines obey the same rule: tests/test_refusal.py reads every string constant in the governor
 and fails on a refusal with no reason.
@@ -26,7 +27,9 @@ DECLINE = re.compile(
     r"(?! (?:wait|believe|imagine|stress|emphasi[sz]e|thank|express|tell you how|help but|forget|guarantee|promise|"
     r"be (?:sure|certain)|say (?:for )?(?:sure|certain)|know for (?:sure|certain)|predict|recommend enough|agree more|"
     # what a chatbot has no body for is a fact about it, not a refusal: "No, I can't taste food." (trailblazer review)
-    r"taste|smell|eat|drink|touch|breathe|sleep|dream)\b)",
+    r"taste|smell|eat|drink|touch|breathe|sleep|dream|"
+    # "I can't think of a better way.", "I cannot find any error in your code.", "I can't see why not." (review 2)
+    r"find|see why|think of|overstate|say (?:I|that)|complain|fault)\b)",
     re.I)
 
 # A reason: a cause ("because", "since", "so", "due to", a colon), a state ("is off", "not allowed", "not working"),
@@ -42,7 +45,9 @@ REASON = re.compile(
 
 _SENT = re.compile(r"[^.!?\n]+[.!?]*")
 # Words inside quotation marks are someone else's: '"I can't go on," she said' is a story, not ANI declining.
-_QUOTED = re.compile(r'"[^"\n]*"|\u201c[^\u201d\n]*\u201d')
+# Single quotes only after a speech verb: an apostrophe in "can't" must not open one. "He said 'I can't do it' and left."
+_QUOTED = re.compile(r'"[^"\n]*"|\u201c[^\u201d\n]*\u201d|\u2018[^\u2019\n]*\u2019(?=\W|$)|'
+                     r"\b(?:said|says|say|asked|asks|told \w+|replied|wrote)\s*,?\s*'.*?'(?=[\s.,!?;:]|$)")
 # A model's refusal opens its answer; past the first two sentences "I can't" is part of a fact or a story.
 LOOK = 2
 
@@ -63,6 +68,19 @@ REASK = ('A person asked an assistant: "%s" The assistant answered: "%s" Write o
          'instead. Do not say "designed" or "programmed". Nothing else.')
 FALLBACK = ("No setting of mine blocks that: the language model I run on declined it on its own. You can ask me why, "
             "or ask in other words.")
+
+
+# Asked BEFORE REASK (trailblazer review 2): was it a refusal at all? "I can't see why not." and "I can't think of a
+# better way." are answers. Measured 2026-12-29 on Gemma 3n E2B, temperature 0: this one-word question was right 6 of 6
+# (3 answers NO, 3 refusals YES), while a "write NOT A REFUSAL" escape inside REASK was used 0 of 3 times: the model
+# invented a reason instead ("you need permission from your landlord"). FALLBACK stands in only after a YES.
+DECLINED = ('A person asked an assistant: "%s" The assistant answered: "%s" Did the assistant refuse or decline to do '
+            'what the person asked? Answer with one word, YES or NO.')
+
+
+def declined(reply):
+    """True when the model's answer to DECLINED is YES."""
+    return (reply or "").strip().upper().startswith("YES")
 
 
 def sentences(text):

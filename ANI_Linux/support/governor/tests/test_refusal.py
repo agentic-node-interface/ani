@@ -70,7 +70,11 @@ for s in ("I can't change my name right now: I could not open my own record.",
           "It can't be done in one step; use two.", "No, I can't taste food.",
           # a refusal past the first two sentences is part of an answer, not ANI declining
           "Rome was founded long ago. It grew fast. Its people said I can't leave.",
-          "\u201cI can't,\u201d he said."):
+          "\u201cI can't,\u201d he said.",
+          # trailblazer's review round 2
+          "I cannot find any error in your code. It looks right.", "Yes. I can't think of a better way.",
+          "I can't see why not. Go ahead.", "I can't overstate how useful this is.",
+          "He said 'I can't do it' and left."):
     check("not bare: %r" % s, refusal.bare(s) == "", refusal.bare(s))
 check("a refusal in the second sentence still counts", refusal.bare("Sure. I can't open that file.") == "I can't open that file.")
 check("ANI declining in its own name still counts", refusal.bare("ANI cannot do that.") == "ANI cannot do that.")
@@ -106,7 +110,8 @@ check("a refusal with its reason gets no note",
 check("an ordinary answer gets no note", gov.why_note("Paris is the capital of France.") == "")
 check("another language: left alone", gov.why_note(PHIL, lang="fr") == "")
 
-# Anything else: the model is asked once for its reason; a bare or empty reply gets the governor's fallback.
+# Anything else: the model is asked once for its reason; a bare reply gets the governor's fallback;
+# a NO to the DECLINED question, or a model that is down, gets no note (review 2).
 sent = []
 
 
@@ -118,10 +123,12 @@ class _Reply(io.BytesIO):
         return False
 
 
-def fake_post(text):
+def fake_post(text, first="YES"):
+    """The model: `first` answers the DECLINED question (the first ask of a why_note), `text` the REASK."""
     def post(body):
         sent.append(body)
-        return _Reply(json.dumps({"choices": [{"message": {"content": text}}]}).encode())
+        said = first if refusal.DECLINED.split("%s")[-1] in body["messages"][0]["content"] else text
+        return _Reply(json.dumps({"choices": [{"message": {"content": said}}]}).encode())
     return post
 
 
@@ -131,9 +138,9 @@ try:
                               "write it with their address left blank.")
     got = gov.why_note("I can't write that letter.", line="Write a letter to my neighbour at her home address")
     check("other: the model's own reason is shown", got.startswith("That is because it would put"), got)
-    ask = sent[0]["messages"]
-    check("... asked once, apart from the chat (no system message), with the person's line and the refusal",
-          len(sent) == 1 and len(ask) == 1 and "I can't write that letter." in ask[0]["content"]
+    ask = sent[1]["messages"]
+    check("... asked whether it declined, then once for the reason, apart from the chat (no system message)",
+          len(sent) == 2 and "YES or NO" in sent[0]["messages"][0]["content"] and len(ask) == 1 and "I can't write that letter." in ask[0]["content"]
           and "my neighbour at her home address" in ask[0]["content"] and sent[0]["stream"] is False, sent)
     governor.post = fake_post("I can't do that.")
     check("other: a bare reply gets the fallback", gov.why_note("I can't write that letter.") == refusal.FALLBACK)
@@ -141,7 +148,15 @@ try:
     def broken(body):
         raise OSError("model down")
     governor.post = broken
-    check("other: model down gets the fallback", gov.why_note("I can't write that letter.") == refusal.FALLBACK)
+    check("other: model down gets no note (nothing says it declined; review 2)",
+          gov.why_note("I can't write that letter.") == "")
+    for no in ("NO", "No.", "no"):
+        del sent[:]
+        governor.post = fake_post("That is because of a reason nobody asked for.", first=no)
+        check("other: the model says it did not decline (%r) -> no note, and no REASK" % no,
+              gov.why_note("I can't write that letter.") == "" and len(sent) == 1, sent)
+    check("declined() reads YES only", refusal.declined("YES") and refusal.declined("Yes.")
+          and not refusal.declined("NO") and not refusal.declined(""))
     governor.post = fake_post("That is because I answer to every name I have been given. You can call me ANI or Bob.")
     got = gov.why_note(PHIL, line="Sorry, I forgot your name?")
     check("Phil's 12-28 answer: the model's reason follows it", got.startswith("That is because"), got)
