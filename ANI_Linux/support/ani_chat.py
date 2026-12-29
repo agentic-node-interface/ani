@@ -102,7 +102,9 @@ MODEL_Q = re.compile(
     r"(?:are|r) (?:you|u)\b|is (?:ani|this|it|that)\W*$|is " + _MODEL_WHO + r"\b|"
     r"(?:do|does) " + _MODEL_WHO + r" (?:use|run|run on|use to)\b|"
     r"(?:is )?(?:powers|powering|runs|running|drives|behind|under|inside) " + _MODEL_WHO + r"\b|"
-    r"(?:are|is) (?:you|u|ani) (?:built|based|running|made) (?:on|from|with)\b)|"
+    r"(?:are|is) (?:you|u|ani) (?:built|based|running|made) (?:on|from|with)\b|"
+    # "What model am I talking to?", "What model is answering me?" (trailblazer, merging 89c3513)
+    r"am i (?:talking|chatting|speaking) (?:to|with)\b|is (?:answering|replying to|talking to|chatting with) me\b)|"
     r"\bwhat(?:'s| is) your (?:ai |language |base |underlying )?(?:model|llm)\W*$", re.I)
 MODEL_MAKER_Q = re.compile(r"\b(?:gemma|google|deepmind)\b[^.!?]{0,40}\b(?:made?|make|created?|built|build|trained?|"
                            r"developed?|wrote) (?:you|u)\W*$|"

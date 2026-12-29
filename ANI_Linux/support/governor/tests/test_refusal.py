@@ -256,11 +256,13 @@ prompt = g.system("en")["content"]
 check("the system prompt never names the base model", not any(w in prompt for w in ("Gemma", "Google", "model under")),
       prompt)
 for q in ("Which model of car should I buy?", "What model is the best iPhone?", "What LLM should I use for coding?",
-          "What model would you recommend for a laptop?", "What model is this car?", "Which model is cheapest?"):
+          "What model would you recommend for a laptop?", "What model is this car?", "Which model is cheapest?",
+          "What model am I buying, the Pro or the Air?"):
     check("%r: not about ANI, no fixed line (trailblazer, merging 8c36070)" % q, governor.own_answer(q, "en") is None,
           governor.own_answer(q, "en"))
 for q in ("What are you built on?", "Which model are you?", "Are you Gemma?", "What model do you run on?",
-          "What model is this?", "Which AI model powers you?", "What's your model?", "What LLM are you?"):
+          "What model is this?", "Which AI model powers you?", "What's your model?", "What LLM are you?",
+          "What model am I talking to?", "Which model is answering me?"):
     check("%r: the governor's own line" % q, governor.own_answer(q, "en") == "I am ANI, built on the Gemma model from Google.")
 
 print("\n%s" % ("all passed" if not failed else "%d FAILED" % failed))
