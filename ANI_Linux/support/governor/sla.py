@@ -97,10 +97,33 @@ def begin(turn):
         _turns.pop(turn, None)
         _turns[turn] = {"t0": time.monotonic(), "visible": None, "calls": 0, "stage": None, "quiet": None,
                         "replied": False, "alarmed": False}
+        if _watcher[0] is None or not _watcher[0].is_alive():
+            _watcher[0] = threading.Thread(target=_watch, name="ani-sla", daemon=True)
+            _watcher[0].start()
+
+
+_watcher = [None]
+
+
+def _watch():
+    """The alarm clock for every open question, on its own thread: the chat window between model calls (a web
+    fetch, the search query), with no status line (ANI_TICKER=0, not a terminal), and a phone's question. It only
+    logs the alarm_s miss when the alarm goes; what is drawn is the status line's business. It stops when no
+    question is open and is started again by the next one (gonk's review of 69dc6bc)."""
+    while True:
+        time.sleep(min(0.25, limits()["dot_s"]))
+        with _lock:
+            turns = list(_turns)
+            if not turns:
+                _watcher[0] = None
+                return
+        for turn in turns:
+            stalled(turn)
 
 
 def call(turn, stage):
-    """A model call starts for this question."""
+    """A model call starts for this question. "calls" only ever goes up: it says the question reached the model,
+    not how many calls are in flight (status.py keeps that count for its own line)."""
     with _lock:
         t = _turns.get(turn)
         if t is not None:

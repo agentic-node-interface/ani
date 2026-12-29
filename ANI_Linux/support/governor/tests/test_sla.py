@@ -170,6 +170,29 @@ clear()
 out = question(L["alarm_s"] * 1.2, tty=False)
 check("not a terminal past the alarm: nothing drawn, the alarm_s miss logged",
       out == "" and [x["limit"] for x in misses()] == ["alarm_s"], (out, misses()))
+# the alarm goes with no status line too, and between model calls (gonk's review of 69dc6bc)
+os.environ["ANI_TICKER"] = "0"
+clear()
+status.TICKER.out = Tty()
+status.begin(status.CONSOLE)
+with status.calling("intent"):
+    pass
+time.sleep(L["alarm_s"] + L["dot_s"] * 6)       # stuck after the intent check, in a web fetch: no model call running
+check("no status line and no model call running: the alarm_s miss is still logged when the alarm goes",
+      [x["limit"] for x in misses()] == ["alarm_s"] and status.TICKER.out.getvalue() == "", misses())
+status.end(status.CONSOLE)
+check("and only once", len(misses()) == 1, misses())
+os.environ.pop("ANI_TICKER")
+clear()
+status.begin("phone-9", owner="u1")
+with status.calling("answer"):
+    time.sleep(L["alarm_s"] + L["dot_s"] * 6)
+    check("a phone's question past the alarm is logged while it still waits",
+          [(x["limit"], x["where"]) for x in misses()] == [("alarm_s", "api")], misses())
+status.end()
+check("and only once at its end", len(misses()) == 1, misses())
+time.sleep(0.6)
+check("the alarm thread stops when no question is open", sla._watcher[0] is None, sla._watcher)
 # 10 (part). a model call that never shows words: the alarm is in the log before the question ends
 clear()
 status.TICKER.out = Tty()

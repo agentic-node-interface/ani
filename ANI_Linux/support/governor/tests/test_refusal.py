@@ -204,7 +204,9 @@ check("the fallback itself gives a reason", not refusal.bare(refusal.FALLBACK))
 # 3. The governor's own fixed lines obey the rule: every string constant in its modules that refuses gives a reason.
 skip = {"events.py"}                 # its patterns describe what a rogue answer looks like; they are never said
 # Not refusals: the person's own "no", confirmed, and a statement that nothing was deleted.
-NOT_REFUSALS = ("Okay. I won't take %s as your home.", "The memories I can't open are kept", "I won't touch them")
+NOT_REFUSALS = ("Okay. I won't take %s as your home.", "The memories I can't open are kept", "I won't touch them",
+                # one of Phil's stall lines (sla.py): a joke while the person waits, not a refusal of anything asked
+                "I can't tell if the Terminator was the good guy or the bad guy.")
 # gate's "_off" lines are only ever said through gate.off_reply, which adds the reason (checked below, every reason).
 OFF_LINES = tuple(governor.gate.FIXED[k]["en"] for k in ("internet_off", "files_off", "computer_off"))
 for path in sorted(glob.glob(os.path.join(GOV, "*.py"))):
