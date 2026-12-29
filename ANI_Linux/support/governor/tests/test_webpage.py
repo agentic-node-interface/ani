@@ -950,15 +950,11 @@ check("without_addresses: the same rules for a whole answer",
 # An unasked self-introduction at the start of an answer goes (task 0bc642b2, live link tests 12-26)
 A1 = "I am ANI, a chatbot running on your computer."
 for text, want in (
-        (A1 + " I am Gemma 3n E2B from Google.\n\nPlain toast can help.", "Plain toast can help."),
+        (A1 + "\n\nPlain toast can help.", "Plain toast can help."),
         (A1 + " I have not yet learned your name, but I will remember it if you tell me.\n\nI can't link you to it.",
          "I can't link you to it."),
         (A1 + " What I can do depends on what you allow me to do. Right now I can't see your files.",
          "Right now I can't see your files."),
-        ("I am Gemma 3n E2B from Google, running locally.\n\nI can't link to a government page.",
-         "I can't link to a government page."),
-        ("I am Gemma 3n E2B from Google, running locally.", "I am Gemma 3n E2B from Google, running locally."),
-        ("I am Gemma 3n E2B", "I am Gemma 3n E2B"),
         # gonk's review of 7983e2a: a sentence about what it can do, opening the answer, is the answer
         ("Right now I can chat with you here. I cannot browse the web.",
          "Right now I can chat with you here. I cannot browse the web."),

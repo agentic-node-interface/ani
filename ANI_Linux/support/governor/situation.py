@@ -20,7 +20,6 @@ import socket
 import threading
 
 NODE = os.environ.get("ANI_NODE", "") or socket.gethostname()
-MODEL_NAME = os.environ.get("ANI_MODEL_NAME", "Gemma 3n E2B from Google")
 TS_SOCKET = os.environ.get("ANI_TS_SOCKET", "/tsrun/tailscaled.sock")
 NODE_PREFIX = "ani-"          # ANI pods join the tailnet as ani-<computer>
 
@@ -399,11 +398,10 @@ def facts(caps, mem):
     others = [n for n, me in local or [] if not me]
     node_line = ("only this one on this home network" if not others else
                  "this one and %s on this home network" % ", ".join(others))
-    return ("\n\nYour situation right now (live, from the governor): You are ANI, the Agentic Node Interface, running "
-            "locally in the ANI pod on the computer %s. The model under you is %s; it runs here, not in the cloud. "
+    return ("\n\nYour situation right now (live, from the governor): You run on the computer %s. "
             "Only the governor uses the network, never you. You only have the abilities in this list; use one only "
             "when it is ready. Your tools: %s. ANI nodes: %s. %s"
-            % (NODE, MODEL_NAME, tool_list_now(caps, mem, state, nodes), node_line, tool_memory(mem)))
+            % (NODE, tool_list_now(caps, mem, state, nodes), node_line, tool_memory(mem)))
 
 
 def clock():

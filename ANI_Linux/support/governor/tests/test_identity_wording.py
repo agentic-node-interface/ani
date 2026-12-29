@@ -51,7 +51,7 @@ got = run(ROW28, asked=True)
 check("row 28: 'trained by Google' never shown, ANI's own line stands in", got.startswith(LINE + " I do not have an age.")
       and "trained by Google" not in got, got)
 ROW31 = ("I understand you said I crashed. I am currently back online. I am ANI, a chatbot running on your computer. "
-         "I am Gemma 3n E2B from Google. What can I do for you?")
+         "What can I do for you?")     # the "I am Gemma 3n E2B" sentence came from the prompt, gone since d99f1eca
 got = run(ROW31)
 check("row 31: the introduction in the middle of an unasked answer goes",
       got == "I understand you said I crashed. I am currently back online. What can I do for you?", got)

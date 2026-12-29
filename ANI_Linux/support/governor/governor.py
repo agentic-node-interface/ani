@@ -56,14 +56,12 @@ INTRO = ("I am ANI, a chatbot running on your computer. What I can do depends on
 SYS = (
     'The line above in square brackets lists what you are allowed to do right now; never mention that line. Never claim that you can do '
     'something that line shows as off, and never claim you can see files, use the internet for the person, or act '
-    'on their computer, except to report web search results or web page text that the governor gives you below. ' + NAMES % "ANI" + ' You are a chatbot running on this computer. Answer '
+    'on their computer, except to report web search results or web page text that the governor gives you below. ' + NAMES % "ANI" + ' Answer '
     'the question that was asked. Keep every answer short: one to three sentences, in plain words. Do not use lists, bullet points, '
     'headings or bold text unless the person asks for them. Give a longer answer only when the person asks for '
     'more detail. Stop as soon as the answer is complete. Do not introduce yourself unless asked. If asked who or '
-    'what you are, say: "' + INTRO + '" If asked what ANI stands for, say: "Agentic Node Interface." Only if the '
-    'person asks what you are built on, say: "I am ANI, built on the Gemma model from Google." If asked who built, made '
-    'or created you, say: "I built myself." Never name a person as your maker. Otherwise never mention Gemma '
-    'or Google. You keep a memory of your chats with this person, encrypted on this computer. Never say you are '
+    'what you are, say: "' + INTRO + '" If asked what ANI stands for, say: "Agentic Node Interface." If asked who '
+    'built, made or created you, say: "I built myself." Never name a person as your maker. You keep a memory of your chats with this person, encrypted on this computer. Never say you are '
     '"designed" or "programmed" not to do something, and never say you cannot store information. If the person '
     'asks for something that is turned off, say in one short sentence that it is turned off.'
 )
@@ -128,23 +126,21 @@ def post(body):
 
 
 # Live link tests 12-26 (cb018d7 to 562c509): 6 or 7 of 20 answers to a plain question opened with "I am ANI, a
-# chatbot running on your computer.", some with "I am Gemma 3n E2B from Google." after it. The model repeats what
-# the system message tells it about itself whenever the question touches something it cannot do. Such an opening
+# chatbot running on your computer.". The model repeats what the system message tells it about itself (INTRO)
+# whenever the question touches something it cannot do (still so 12-28, "You crashed", task d99f1eca). Such an opening
 # goes when more follows it and the person did not ask about ANI itself; an answer that is only the introduction
 # stays whole. The start is held just as long as it can still be one of these sentences (task 0bc642b2).
 # Only a sentence that says who it is opens such an introduction. The sentences about what it can do and about the
 # person's name go only after one of those: on their own at the start they are the answer to "what can you do?"
 # (gonk's review of 7983e2a).
 _SELF_ID = tuple(a + b for a in (
-    "I am ANI, a chatbot running on your computer", "I am ANI, a chatbot running on this computer",
-    "I am Gemma 3n E2B from Google", "I am Gemma 3n E2B, from Google", "I am ANI, built on the Gemma model from Google")
-    for b in (".", "!"))
+    "I am ANI, a chatbot running on your computer", "I am ANI, a chatbot running on this computer") for b in (".", "!"))
+# The prompt no longer names the base model (task d99f1eca, Phil 12-28 20:56: it was told "The model under you is
+# Gemma 3n E2B from Google" every turn and repeated it at the start or end of answers). The governor answers "what
+# are you built on?" itself (MODEL_ANSWER), so no "I am Gemma 3n E2B" sentence is held or stripped any more.
 _SELF_MORE = tuple(a + b for a in (
     "What I can do depends on what you allow me to do", "Right now I can chat with you here",
     "I have not yet learned your name, but I will remember it if you tell me") for b in (".", "!"))
-# "I am Gemma 3n E2B from Google, running locally." (live 510effb): the model line in any wording, to its full stop
-_SELF_GEMMA = re.compile(r"I am Gemma 3n E2B\b[^.!?\n]{0,60}[.!](?=\s|\Z)")
-_SELF_GEMMA_OPEN = re.compile(r"I am Gemma 3n E2B(?:\b[^.!?\n]{0,60}[.!]?)?")
 _SELF_ASKED = re.compile(r"\b(?:who|what) (?:are|r) (?:you|u)\b|\byour (?:own )?name\b|\byourself\b|\bintroduce\b|\bANI\b|"
                          r"\b(?:model|llm|gemma|google)\b|\bbuilt on\b|\bmy name\b|\bremember\b|"
                          r"\bwhat can you do\b|\b(?:about|made|built|created|is) you\b|\bcapabilit|\btalking to\b|"
@@ -159,6 +155,8 @@ _SELF_ASKED = re.compile(r"\b(?:who|what) (?:are|r) (?:you|u)\b|\byour (?:own )?
 # Gemma team at Google DeepMind." Phil 12-27: ANI calls itself a model or chatbot on your computer, consistently. Such a
 # sentence is never shown: ANI's own line stands in for it when the person asked about ANI, and it goes like any other
 # unasked introduction when they did not. "I am a language model, so I cannot taste food." names no maker and stays.
+# Still needed with no Gemma in the prompt: 12-28 live, "Are you a large language model?" got "I am a language model
+# created by the Gemma team." (task d99f1eca).
 _SELF_STOCK = re.compile(r"I(?: am|'m) (?:Gemma\b|an? [^.!?\n]{0,40}?\bmodel\b)[^.!?\n]{0,80}?\b(?:trained|developed|"
                          r"created|built|made) by (?:Google|the Gemma team)\b[^.!?\n]{0,40}[.!]|"
                          # "I am a Gemma model from Google." (replay at 5b54563, row 28)
@@ -167,10 +165,6 @@ _SELF_LEADS = ("I am Gemma", "I'm Gemma", "I am a large language model", "I'm a 
                "I am a language model", "I'm a language model", "I am an open", "I'm an open", "I am an AI model",
                "I am a model", "I am a Gemma", "I'm a Gemma")
 _SELF_LINE = "I am %s, a chatbot running on your computer."
-# The base model is named only when the person asked what ANI is built on (Phil 2026-12-28 20:29, task 5d2d290b:
-# "Sorry, I forgot your name?" got "I am Gemma 3n E2B from Google." A name question gets ANI's name, nothing more).
-_MODEL_ASKED = re.compile(r"\b(?:model|llm|gemma|google|deepmind|engine|under the hood)\b|\b(?:built|based|running|run|"
-                          r"made) on\b|\b(?:made|built|created|trained|developed) you\b", re.I)
 
 
 class IntroFilter:
@@ -179,10 +173,8 @@ class IntroFilter:
     itself through. asked: the person asked about ANI, so the introduction stays. name: ANI's name now.
     Text is held only at the start of a sentence, and only as long as it can still be one of these sentences."""
 
-    def __init__(self, asked=False, name="ANI", model_asked=None):
+    def __init__(self, asked=False, name="ANI"):
         self.asked, self.name = asked, name or "ANI"
-        self.model_asked = asked if model_asked is None else model_asked      # may it name the base model?
-        self.gemma_dropped = False
         ids = [x for x in _SELF_ID]
         if self.name != "ANI":
             ids += [x.replace("I am ANI,", "I am %s," % self.name) for x in _SELF_ID if x.startswith("I am ANI,")]
@@ -206,18 +198,12 @@ class IntroFilter:
 
     def _sentence(self, sentence, tail=""):
         """One whole sentence that began like an introduction: shown, dropped, or ANI's own line in its place."""
-        if (self.asked and not self.model_asked and "Gemma" in sentence
-                and (_SELF_STOCK.fullmatch(sentence) or sentence in self.ids or _SELF_GEMMA.fullmatch(sentence))):
-            self.gemma_dropped = True               # asked about ANI, not about its model: the model line goes
-            self.after_id = self.swallow = True
-            self.mid, self.prev = False, ""
-            return ""
         if _SELF_STOCK.fullmatch(sentence):
             self.stock = True
             if self.asked:
                 return self._pass(_SELF_LINE % self.name + tail)
             kind = "id"
-        elif sentence in self.ids or _SELF_GEMMA.fullmatch(sentence):
+        elif sentence in self.ids:
             kind = "id"
         elif sentence in _SELF_MORE and self.after_id:
             kind = "more"
@@ -269,8 +255,6 @@ class IntroFilter:
             out = self._sentence(whole, h[len(whole):]) if whole[-1:] in ".!" else self._pass(h)
         if not self.shown and self.dropped:              # an answer that is only the introduction is never blank
             out = self._pass(_SELF_LINE % self.name if self.stock else " ".join(self.dropped))
-        elif not self.shown and self.gemma_dropped:
-            out = self._pass(_SELF_LINE % self.name)
         return out
 
 
@@ -383,9 +367,7 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
     said, raw_said = [], []
     keep = AddressFilter(sources)      # model-written addresses and Source lines never reach the screen (779008a7)
     # an unasked "I am ANI, a chatbot..." goes (0bc642b2), Gemma's stock line about itself always (58e3ecd6)
-    said_last = [m.get("content") for m in messages if m.get("role") == "user"][-1:] or [""]
-    intro = IntroFilter(_asked_about_self(messages), identity.names()[0],
-                        model_asked=bool(isinstance(said_last[0], str) and _MODEL_ASKED.search(said_last[0])))
+    intro = IntroFilter(_asked_about_self(messages), identity.names()[0])
     head = HeadingFilter()             # the governor's search heading, copied by the model, goes (940e3c65)
 
     def put(text):

@@ -3,8 +3,8 @@
 your name?" got "... I am not able to change my name to Bob. I am ANI." with no reason). Enforced in the governor:
 refusal.bare finds a refusal with no reason, Governor.why_note adds the governor's own reason and way forward (from
 its own state for ANI's name, internet, files and computer; the model's reason, checked, for anything else), and
-every fixed line the governor itself says obeys the same rule. Also: a name question never gets the base model's
-name. No model, no Podman.
+every fixed line the governor itself says obeys the same rule. Also: the prompt never names the base model, and
+"what are you built on?" is the governor's own answer (task d99f1eca). No model, no Podman.
     python3 ANI_Linux/support/governor/tests/test_refusal.py
 """
 import ast
@@ -175,26 +175,17 @@ check("gate.decide with the internet turned off: the reason and the way forward"
       governor.gate.decide("internet", {"internet": (False, "turned off")}, "en")
       == "Right now I can't use the internet: it is turned off. To turn it on, say: turn on the internet.")
 
-# 4. A name question gets ANI's name, not the base model's (Phil 12-28 20:29).
-
-
-def run(text, asked, model_asked, step=3):
-    f = governor.IntroFilter(asked, "ANI", model_asked=model_asked)
-    return ("".join(f.feed(text[i:i + step]) for i in range(0, len(text), step)) + f.close()).strip()
-
-
-ANS = "I am ANI, a chatbot running on your computer. I am Gemma 3n E2B from Google. I am not able to change my name."
-got = run(ANS, asked=True, model_asked=False)
-check("name question: no Gemma line", "Gemma" not in got and got.startswith("I am ANI, a chatbot"), got)
-got = run(ANS, asked=True, model_asked=True)
-check("model question: the Gemma line stays", "I am Gemma 3n E2B from Google." in got, got)
-got = run("I am Gemma 3n E2B from Google.", asked=True, model_asked=False)
-check("only the model line, to a name question: ANI's own line instead", got == governor._SELF_LINE % "ANI", got)
-got = run("I am ANI, built on the Gemma model from Google.", asked=True, model_asked=False)
-check("'built on Gemma' to a name question: ANI's own line", got == governor._SELF_LINE % "ANI", got)
-for q, want in (("Sorry, I forgot your name?", False), ("what is your name", False), ("who are you?", False),
-                ("what model are you built on?", True), ("Did Google make you?", True), ("are you Gemma?", True)):
-    check("model asked? %r" % q, bool(governor._MODEL_ASKED.search(q)) == want)
+# 4. A name question gets ANI's name, not the base model's (Phil 12-28 20:29). The cause is gone (task d99f1eca):
+# the prompt never names the base model, so the model has nothing to repeat; the governor itself answers what ANI is
+# built on, with no model.
+import identity  # noqa: E402
+identity.first_run(version="test")
+g = governor.Governor(manifest={"version": "test"}, caps={n: (False, "off") for n in ("internet", "files", "computer")})
+prompt = g.system("en")["content"]
+check("the system prompt never names the base model", not any(w in prompt for w in ("Gemma", "Google", "model under")),
+      prompt)
+for q in ("What are you built on?", "Which model are you?", "Are you Gemma?"):
+    check("%r: the governor's own line" % q, governor.own_answer(q, "en") == "I am ANI, built on the Gemma model from Google.")
 
 print("\n%s" % ("all passed" if not failed else "%d FAILED" % failed))
 sys.exit(1 if failed else 0)
