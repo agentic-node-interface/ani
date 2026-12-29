@@ -19,7 +19,7 @@ T = tempfile.mkdtemp()
 CONF, MISSES = os.path.join(T, "sla.json"), os.path.join(T, "sla.jsonl")
 # Short limits so the suite is fast, wide enough apart for a slow test machine (macOS runners). Every wait below is worked out from these; no test holds a number of its own.
 with open(CONF, "w") as f:
-    json.dump({"visible_s": 0.4, "reply_s": 0.6, "alarm_s": 1.2, "dot_s": 0.15, "next_line_s": 1, "give_up_s": 4}, f)
+    json.dump({"visible_s": 0.4, "reply_s": 0.8, "alarm_s": 1.6, "dot_s": 0.15, "next_line_s": 1, "give_up_s": 4}, f)
 MEM = os.path.join(T, "memory")
 os.makedirs(MEM)
 with open(os.path.join(T, "key"), "w") as f:
@@ -91,7 +91,7 @@ check("the cause checks' limit is 2 s in both the shipped file and the defaults 
 with open(os.path.join(GOV, "Containerfile")) as f:
     cf = f.read()
 check("sla.py and sla.json are in the image", " sla.py " in cf and " sla.json " in cf)
-check("the test limits were read from the file ANI_SLA names", L["reply_s"] == 0.6 and L["alarm_s"] == 1.2, L)
+check("the test limits were read from the file ANI_SLA names", L["reply_s"] == 0.8 and L["alarm_s"] == 1.6, L)
 
 # --- 1. a fast reply: status line within visible_s, nothing logged ---------------------------------------------------
 clear()
@@ -272,7 +272,7 @@ status.begin("phone-1", owner="u1")
 with status.calling("answer"):
     time.sleep(L["reply_s"] * 0.2)
     status.token()                              # the model's first piece comes early; the phone sees nothing yet
-    time.sleep((L["reply_s"] + L["alarm_s"]) / 2)
+    time.sleep((L["reply_s"] + L["alarm_s"]) / 2 - L["reply_s"] * 0.2)  # the whole wait ends midway between the two limits
     status.token()
 status.end()
 m = misses()
@@ -298,12 +298,13 @@ def request(wait):
     status.end()
 
 
-slow = threading.Thread(target=request, args=((L["reply_s"] + L["alarm_s"]) / 2,))
+GAP = L["dot_s"]                                # the slow one's clock runs through both gaps, so they come off its wait
+slow = threading.Thread(target=request, args=((L["reply_s"] + L["alarm_s"]) / 2 - 2 * GAP,))
 fast = threading.Thread(target=request, args=(0,))
 slow.start()
-time.sleep(0.1)
+time.sleep(GAP)
 fast.start()                                    # begins second: with a shared clock it would wipe the slow one's
-time.sleep(0.1)
+time.sleep(GAP)
 go.set()
 slow.join()
 fast.join()
