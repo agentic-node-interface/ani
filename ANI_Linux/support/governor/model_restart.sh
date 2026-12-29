@@ -29,7 +29,11 @@ watch() {
     for req in "$MODELCTL_OUT"/request*; do
       [ -e "$req" ] || [ -L "$req" ] || continue        # no match: the pattern itself
       id=${req##*/}
-      rm -f "$req"
+      if [ -L "$req" ] || [ ! -f "$req" ]; then    # not a plain file (a folder, a link, a fifo): removed, never honoured,
+        rm -f "$req" 2>/dev/null || rmdir "$req" 2>/dev/null   # else a folder that survives rm -f is acted on every MIN_GAP
+        continue
+      fi
+      rm -f "$req" 2>/dev/null || continue           # swapped for a folder after the check: not honoured
       case "$id" in
         request.*) id=${id#request.} ;;
         *) id="" ;;

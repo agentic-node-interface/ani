@@ -3,7 +3,7 @@
 (modelrestart.py) against each other, with a stand-in podman that only writes down what it was asked. No model, no
 network, no Podman. Covers: one request gives one `podman restart <pod>-model` and an answer with the same id; a
 second request within the gap is refused, not acted on; the id is taken from the file's name only, never its content
-(a link or a bad name is removed and never acted on); no folders (the Mac and Windows launchers) means nothing is asked; wanted() asks
+(a link, a folder or a bad name is removed and never acted on); no folders (the Mac and Windows launchers) means nothing is asked; wanted() asks
 for "model" only, never for a 503 (still loading); wait_healthy() waits a 503 through and gives up at its deadline.
     python3 ANI_Linux/support/governor/tests/test_model_restart.py
 """
@@ -98,6 +98,20 @@ try:
     short = os.path.join(OUT, "request.abc123")
     open(short, "w").close()
     check("too short an id removed, no restart", wait_for(lambda: not os.path.exists(short)) and calls() == [], calls())
+
+    # Not a plain file under a VALID name: a folder survives rm -f and would be acted on every MIN_GAP; a link is
+    # not the governor's empty file either. Both removed, never acted on.
+    d = os.path.join(OUT, "request.0123456789abcdef")
+    os.mkdir(d)
+    check("folder with a valid name removed", wait_for(lambda: not os.path.lexists(d)))
+    check("folder with a valid name: no restart, no answer", calls() == [] and not os.path.exists(os.path.join(IN, "done")),
+          calls())
+    ln = os.path.join(OUT, "request.fedcba9876543210")
+    os.symlink(SECRET, ln)
+    check("link with a valid name removed", wait_for(lambda: not os.path.lexists(ln)))
+    check("link with a valid name: no restart, no answer", calls() == [] and not os.path.exists(os.path.join(IN, "done")),
+          calls())
+    check("link target still untouched", open(SECRET).read() == "0123456789abcdef0123\n")
 
     # One real request: one restart of the model's box, and the answer carries the same id.
     rid = modelrestart.request()
