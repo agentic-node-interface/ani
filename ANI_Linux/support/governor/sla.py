@@ -33,8 +33,13 @@ them. The causes found go into the question's closing line in the miss log.
 Slice 4: the cause checks are told what the question needs (needs(): a web search or a page fetch is under way, so
 the internet and the search service are checked too). A cause found by the time the first stall line is due is said
 plainly in its place, once for a question (CAUSE_SAID), with Phil's line for it where he gave one; the give-up line
-names it too. The model's "unplug myself" line is not said yet: it promises a restart of the model server, and
-that restart is a later slice. A model server that answers 503 is still loading, which is said as such. The chat
+names it too. A model server that answers 503 is still loading, which is said as such.
+
+Model server restart (item 2): when the cause said is "model" and it is not loading, the restart is asked for once
+for the question (model_restart, by default modelrestart.request: the computer's side restarts the model's box).
+Phil's "unplug myself" line is said only when that request really went out; where no restart can be asked for (the
+Mac and Windows launchers, a test run) the plain line stands alone. restarting(turn) tells the governor a restart was
+asked for this question, so a model call that dies with the server is asked again once it is healthy. The chat
 window hands the prompt back under the first stall line (status.Ticker, typeahead.offer)."""
 import datetime
 import json
@@ -53,6 +58,7 @@ _lock = threading.Lock()
 _turns = {}                     # turn id -> {"t0", "visible", "calls", "stage", "quiet", "replied", "alarmed"}
 _limits = None
 LOST = 0                        # miss lines that could not be written
+model_restart = None            # asks for a model server restart: () -> id or None; None = modelrestart.request
 cause_check = None              # the cause checks to run at the alarm; None = causes.check (the tests put their own)
 
 
@@ -118,7 +124,7 @@ def begin(turn):
         _turns[turn] = {"t0": time.monotonic(), "visible": None, "calls": 0, "stage": None, "quiet": None,
                         "replied": False, "alarmed": False, "q": os.urandom(4).hex(), "causes": [],
                         "lines": 0, "next": None, "gave_up": False, "needs": {}, "found": {},
-                        "cause_said": False}
+                        "cause_said": False, "restart": None}
         if _watcher[0] is None or not _watcher[0].is_alive():
             _watcher[0] = threading.Thread(target=_watch, name="ani-sla", daemon=True)
             _watcher[0].start()
@@ -284,6 +290,32 @@ def _cause(t):
     return None, ""
 
 
+def _restart():
+    """Ask for a model server restart. The id asked with, or None (nowhere to ask, or it failed): never raises."""
+    try:
+        if model_restart is not None:
+            return model_restart()
+        import modelrestart
+        return modelrestart.request()
+    except Exception:
+        return None
+
+
+def restarting(turn):
+    """The id of the model server restart asked for this question, or None. While it is set and no word of the
+    answer has been shown, a model call that failed may be asked again once the server is healthy."""
+    with _lock:
+        t = _turns.get(turn)
+        return t["restart"] if t is not None and t["restart"] and not t["replied"] else None
+
+
+def restart_asked(turn):
+    """Was a restart asked for this question (shown or not)? For the governor's plain line when words were cut."""
+    with _lock:
+        t = _turns.get(turn)
+        return bool(t and t["restart"])
+
+
 def said(turn):
     """Has a stall line been printed for this question? After the first one the status line stays empty."""
     with _lock:
@@ -315,8 +347,19 @@ def stall_due(turn, pick=None):
         cause, words = (None, "") if t["cause_said"] else _cause(t)
         if cause:
             t["cause_said"] = True              # the cause is said once for a question; after it the lines rotate
+        restart = cause == "model" and words != LOADING and t["restart"] is None
+        if restart:
+            t["restart"] = False                # asked once for a question, whatever the answer
+    if restart:
+        rid = _restart()
+        with _lock:
+            t = _turns.get(turn)
+            if t is not None and rid:
+                t["restart"] = rid
+        restart = bool(rid)
     if cause:
-        return " ".join(x for x in (STILL + "...", words, CAUSE_LINES.get(cause) if cause != "model" else "") if x)
+        extra = CAUSE_LINES.get(cause) if cause != "model" or restart else ""
+        return " ".join(x for x in (STILL + "...", words, extra) if x)
     return stall_line(pick=pick)
 
 

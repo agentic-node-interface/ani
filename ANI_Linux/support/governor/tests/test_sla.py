@@ -271,11 +271,31 @@ got = first_line([])
 check("a question that needs nothing from outside: the checks are told so, and the line is one of Phil's",
       WANTED == [{}] and got in [sla.STILL + "... " + y for y in sla.LINES], (WANTED, got))
 got = first_line(["model=model server: TimeoutError"])
-check("the model server gives no answer: said plainly, without the unplug line (no restart yet to promise)",
+check("the model server gives no answer and no restart can be asked for here: said plainly, no unplug line",
       got == "%s... %s" % (sla.STILL, SAID["model"]) and sla.CAUSE_LINES["model"] not in got, got)
 got = first_line(["model=model server: HTTP 503"])
 check("the model server answers 503: it is still loading, said as such",
       got == "%s... %s" % (sla.STILL, sla.LOADING), got)
+# 7: the model server is not answering and a restart can be asked for: the unplug line, the restart asked once.
+RESTARTS = []
+sla.model_restart = lambda: RESTARTS.append(1) or "0123456789abcdef"
+got = first_line(["model=model server: ConnectionRefusedError"])
+check("7: the model server is down: the plain line and Phil's unplug line",
+      got == "%s... %s %s" % (sla.STILL, SAID["model"], sla.CAUSE_LINES["model"]), got)
+check("7: the restart was asked for exactly once", len(RESTARTS) == 1, RESTARTS)
+got = first_line(["model=model server: HTTP 503"])
+check("7: a 503 (still loading) never asks for a restart", len(RESTARTS) == 1 and sla.CAUSE_LINES["model"] not in got,
+      (RESTARTS, got))
+first_line(["model=model server: TimeoutError"])
+check("7: the next question may ask again, once", len(RESTARTS) == 2, RESTARTS)
+sla.model_restart = lambda: RESTARTS.append(1) and None
+got = first_line(["model=model server: TimeoutError"])
+check("7: the request did not go out: no unplug line", sla.CAUSE_LINES["model"] not in got and len(RESTARTS) == 3,
+      (RESTARTS, got))
+sla.model_restart = lambda: 1 / 0
+got = first_line(["model=model server: TimeoutError"])
+check("7: a request that raises is no restart, never a broken line", got == "%s... %s" % (sla.STILL, SAID["model"]), got)
+sla.model_restart = None
 got = first_line(["model=x", "internet=y", "search=z", "hardware=w"], internet=True, search=True)
 check("several causes: the internet is blamed first", SAID["internet"] in got, got)
 check("the miss log names every cause found, never what a check saw",

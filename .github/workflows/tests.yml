@@ -142,6 +142,12 @@ jobs:
       - name: At the alarm the cause checks run in parallel, each cause found in a fixed order (test_causes.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_causes.py
+      - name: The model server is restarted once on the governor's request, never through a planted file (test_model_restart.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_model_restart.py
+      - name: After a model server restart the question is asked again, or ends with one plain line (test_model_restart_ask.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_model_restart_ask.py
       - name: Every refusal says why and what to do instead, enforced in the governor (test_refusal.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_refusal.py

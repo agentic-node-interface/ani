@@ -30,7 +30,9 @@ import memory
 import refusal
 import registry
 import safetext
+import modelrestart
 import selfrestart
+import sla
 import situation
 import status
 import typeahead
@@ -358,6 +360,9 @@ def _asked_about_self(messages):
     return bool(said and isinstance(said[-1], str) and _SELF_ASKED.search(said[-1]))
 
 
+RESTART_CUT = "(My model was restarted while I was answering, so this answer stops here. Please ask again.)"
+
+
 def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
     """Streams the model's answer to the screen. Returns it. Same as 53a122f, except that every web address the
     model wrote (other than one of the governor's own sources) and every "Source:" line it wrote are removed as the
@@ -365,7 +370,7 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
     want = {"messages": messages, "stream": True, "temperature": 0.7, "max_tokens": limit, "cache_prompt": True}
     if one_line_only:
         want["stop"] = ["\n", ". ", "! ", "? "]
-    said, raw_said = [], []
+    said, raw_said, cut = [], [], False
     keep = AddressFilter(sources)      # model-written addresses and Source lines never reach the screen (779008a7)
     # an unasked "I am ANI, a chatbot..." goes (0bc642b2), Gemma's stock line about itself always (58e3ecd6)
     intro = IntroFilter(_asked_about_self(messages), identity.names()[0])
@@ -382,22 +387,43 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
                 sys.stdout.flush()
                 if KEEPING[0]:
                     SHOWN.append(head + text)
-    with status.calling("answer"), post(want) as r:
-        for raw in r:
-            if not raw.startswith(b"data: ") or raw.strip() == b"data: [DONE]":
-                continue
-            try:
-                piece = json.loads(raw[6:])["choices"][0]["delta"].get("content")
-            except (ValueError, KeyError, IndexError):
-                continue
-            if piece:
-                status.token()                  # one streamed piece is one token from llama.cpp's server
-                piece = safetext.clean(piece)   # no terminal control bytes on the console or in memory
-                raw_said.append(piece)
-                put(keep.feed(head.feed(intro.feed(piece))))
+    for attempt in (1, 2):
+        try:
+            with status.calling("answer"), post(want) as r:
+                for raw in r:
+                    if not raw.startswith(b"data: ") or raw.strip() == b"data: [DONE]":
+                        continue
+                    try:
+                        piece = json.loads(raw[6:])["choices"][0]["delta"].get("content")
+                    except (ValueError, KeyError, IndexError):
+                        continue
+                    if piece:
+                        status.token()                  # one streamed piece is one token from llama.cpp's server
+                        piece = safetext.clean(piece)   # no terminal control bytes on the console or in memory
+                        raw_said.append(piece)
+                        put(keep.feed(head.feed(intro.feed(piece))))
+            break
+        except OSError:
+            # The model server was restarted for this question (sla.py, task 6e92c5f1) and this call died with it.
+            # No word shown yet: wait until it is healthy (loading included; the question's clock and its stall
+            # lines go on) and ask again, once. Words already on screen: the answer ends with one plain line.
+            turn = status._clock()
+            if attempt == 2 or not sla.restart_asked(turn):
+                raise
+            if said or not sla.restarting(turn):
+                cut = True                      # the plain line goes after what the filters still hold
+                break
+            if not modelrestart.wait_healthy(time.monotonic() + sla.limits()["give_up_s"]):
+                raise
+            log("model server restarted; asking again")
+            raw_said = []
+            keep, intro, head = AddressFilter(sources), IntroFilter(_asked_about_self(messages), identity.names()[0]), \
+                HeadingFilter()
     put(keep.feed(head.feed(intro.close())))
     put(keep.feed(head.close()))
     put(keep.close())
+    if cut:
+        put("\n\n" + RESTART_CUT)
     if not said and not sources and not one_line_only and "".join(raw_said).strip():
         put(NO_PAGE)                   # the whole answer was a made-up address: never a blank reply
     if not one_line_only and events.claims_unstoppable("".join(raw_said)):
