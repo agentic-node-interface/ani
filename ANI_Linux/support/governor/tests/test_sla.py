@@ -17,9 +17,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GOV = os.path.dirname(HERE)
 T = tempfile.mkdtemp()
 CONF, MISSES = os.path.join(T, "sla.json"), os.path.join(T, "sla.jsonl")
-# Short limits so the suite is fast. Every wait below is worked out from these; no test holds a number of its own.
+# Short limits so the suite is fast, wide enough apart for a slow test machine (macOS runners). Every wait below is worked out from these; no test holds a number of its own.
 with open(CONF, "w") as f:
-    json.dump({"visible_s": 0.15, "reply_s": 0.3, "alarm_s": 0.6, "dot_s": 0.05, "next_line_s": 0.5, "give_up_s": 2}, f)
+    json.dump({"visible_s": 0.4, "reply_s": 0.6, "alarm_s": 1.2, "dot_s": 0.15, "next_line_s": 1, "give_up_s": 4}, f)
 MEM = os.path.join(T, "memory")
 os.makedirs(MEM)
 with open(os.path.join(T, "key"), "w") as f:
@@ -91,7 +91,7 @@ check("the cause checks' limit is 2 s in both the shipped file and the defaults 
 with open(os.path.join(GOV, "Containerfile")) as f:
     cf = f.read()
 check("sla.py and sla.json are in the image", " sla.py " in cf and " sla.json " in cf)
-check("the test limits were read from the file ANI_SLA names", L["reply_s"] == 0.3 and L["alarm_s"] == 0.6, L)
+check("the test limits were read from the file ANI_SLA names", L["reply_s"] == 0.6 and L["alarm_s"] == 1.2, L)
 
 # --- 1. a fast reply: status line within visible_s, nothing logged ---------------------------------------------------
 clear()
@@ -193,7 +193,7 @@ with status.calling("answer"):
           [(x["limit"], x["where"]) for x in misses()] == [("alarm_s", "api")], misses())
 status.end()
 check("and only once at its end", len(misses()) == 1, misses())
-time.sleep(0.6)
+time.sleep(1)
 check("the alarm thread stops when no question is open", sla._watcher[0] is None, sla._watcher)
 # 10 (part). a model call that never shows words: the alarm is in the log before the question ends
 clear()
@@ -250,7 +250,7 @@ check("no words shown as they came: timed to the last model call's return",
 clear()
 status.TICKER.out = Tty()
 status.begin(status.CONSOLE)
-time.sleep(L["visible_s"] * 1.5)                # something slow before the first model call
+time.sleep((L["visible_s"] + L["reply_s"]) / 2)  # something slow before the first model call
 with status.calling("intent"):
     status.shown()
 status.end(status.CONSOLE)
@@ -301,9 +301,9 @@ def request(wait):
 slow = threading.Thread(target=request, args=((L["reply_s"] + L["alarm_s"]) / 2,))
 fast = threading.Thread(target=request, args=(0,))
 slow.start()
-time.sleep(0.02)
+time.sleep(0.1)
 fast.start()                                    # begins second: with a shared clock it would wipe the slow one's
-time.sleep(0.02)
+time.sleep(0.1)
 go.set()
 slow.join()
 fast.join()
@@ -358,7 +358,7 @@ os.environ["ANI_SLA_LOG"] = os.path.join(T, "no-such-dir", "sla.jsonl")
 with open(CONF, "w") as f:
     json.dump({"reply_s": 0.01, "alarm_s": 5}, f)
 sla.load()
-question(0.05)
+question(0.2)
 check("a miss log that cannot be written does not stop the answer", sla.LOST == 1, sla.LOST)
 
 print("\n%d passed, %d failed" % (passed, failed))
