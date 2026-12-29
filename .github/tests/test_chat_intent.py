@@ -55,12 +55,20 @@ try:
 except Exception as e:          # the governor's modules need what the governor's container has
     intent = None
     print("(governor intent.py not importable here: %s; the parity checks are skipped)" % e)
+
+
+def as_governor(call):
+    """The Linux governor no longer asks "Do you want my name to be Bob?" for a line that names nobody (its v1 names
+    list, Phil 2026-12-28 20:55: not acted on). This program still asks; that call compares as the governor's None."""
+    return None if call and call[1].get("ask") else call
+
+
 if intent is not None:
     same_ask = [r["line"] for r in ROWS if c.worth_asking(r["line"], r["prev"]) != intent.worth_asking(r["line"], r["prev"])]
     check("1: worth_asking() is the governor's on all %d recorded lines" % len(ROWS), not same_ask, same_ask)
     same_call = []
     for r in ROWS:
-        mine = c.accept_call(*c.read_call(r["raw"]), r["line"], r["prev"])
+        mine = as_governor(c.accept_call(*c.read_call(r["raw"]), r["line"], r["prev"]))
         theirs = intent.read(r["raw"])
         theirs = intent.accept(theirs[0], theirs[1], r["line"], r["prev"])
         if mine != theirs:
@@ -79,7 +87,7 @@ if intent is not None:
     for raw, line, prev in more:
         theirs = intent.read(raw)
         theirs = intent.accept(theirs[0], theirs[1], line, prev)
-        mine = c.accept_call(*c.read_call(raw), line, prev)
+        mine = as_governor(c.accept_call(*c.read_call(raw), line, prev))
         if mine != theirs or c.asked_name(prev) != intent.asked_name(prev) or \
                 c.worth_asking(line, prev) != intent.worth_asking(line, prev):
             drift.append((line, prev, mine, theirs))
@@ -203,7 +211,7 @@ if intent is not None:
     drift2 = []
     for r in ROWS2:
         theirs = intent.accept(*intent.read(r["raw"]), r["line"]) if intent.worth_asking(r["line"]) else None
-        mine = c.accept_call(*c.read_call(r["raw"]), r["line"]) if c.worth_asking(r["line"]) else None
+        mine = as_governor(c.accept_call(*c.read_call(r["raw"]), r["line"])) if c.worth_asking(r["line"]) else None
         if mine != theirs:
             drift2.append((r["line"], mine, theirs))
     check("4: the governor's call on all %d lines of the second recording" % len(ROWS2), not drift2, drift2)

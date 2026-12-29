@@ -79,7 +79,7 @@ check("new version: /user sam opens sam's folder", g.switch_user("sam") == "Now 
 check("new version: sam's fact still recalled", "Your name is Sam" in "\n".join(map(memory.fact_text, g.mem.facts)),
       g.mem.facts)
 check("new version: ANI's own record is not made again", identity.first_run() is False)
-check("new version: ANI's own record still reads", identity.load().get("name") == "ANI", identity.load())
+check("new version: ANI's own record still reads", identity.names() == ["ANI"], identity.load())
 check("new version: users.json not written again", registry.ensure_users() is False)
 check("new version: users.json, self.json.age and every folder byte for byte as they were", tree() == before,
       sorted(set(tree().items()) ^ set(before.items())))

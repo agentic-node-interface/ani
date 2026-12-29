@@ -274,15 +274,14 @@ def _ask(text, uid=None):
     """One question from the person `uid` (bound to the token) through the same gate and tools as the chat window.
     Returns (answer, tool used or None). The source addresses of a web search, the governor's own list, are left in
     _REQ.sources for this request's thread, and what memory should keep as ANI's side of the turn in _REQ.keep
-    (None: the turn is not kept, as in the chat window, where naming ANI or asking its name is not saved)."""
+    (None: the turn is not kept)."""
     _REQ.sources, _REQ.keep = [], None
     gov = _Gov.fresh(uid)
-    # ANI's own name, as in the chat window: asked -> the record's name, fixed, never the model. Naming ANI happens
-    # only in the chat window (the person's typed turn, the one writer; memory is read-only here).
-    if identity.ASK.match(text or ""):
-        return "My name is %s." % gov.ani_name(), None
-    if identity.given_word(text):
-        return governor.NAME_AWAY % gov.ani_name(), None
+    # "I'll call you Sol", as in the chat window: the name goes on ANI's list and the model answers. Where the list
+    # cannot be written, the model's note says so and why.
+    gov.name_note = ""
+    if identity.given_word(text) and hasattr(gov, "name_given"):
+        gov.name_given(identity.given_word(text))
     if selfrestart.wanted(text or ""):          # never left to the model, which would say it had done it
         return selfrestart.away_answer(text, gov.manifest.get("version")), None
     stop = governor.gate.quit_reply(text, api=True)     # how to stop ANI, worded for someone who is not at its window
@@ -302,7 +301,7 @@ def _ask(text, uid=None):
         return _REQ.keep, None
     reply, lang = gov.gate(text, say=lambda _msg: None)
     if (reply is None and lang == "en" and not getattr(gov, "replay", "") and getattr(gov, "forced", None) is None
-            and governor.intent.worth_asking(text, "")):
+            and not gov.name_note and governor.intent.worth_asking(text, "")):
         # A command to ANI in the person's own wording, as in the chat window (tasks 15bfb51d, 1ecb819d): the model
         # restates it as one function call and the governor's own fixed handler answers, worded for this path.
         got = gov.intent_reply(text, "", away=True)

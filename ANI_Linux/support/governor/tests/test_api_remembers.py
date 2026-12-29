@@ -214,10 +214,11 @@ call("/v1/ask", {"text": "what do you know"}, SAM_TOK)
 check("another person's question never sees it",
       SENT and "Okafor" not in json.dumps(SENT[-1]) and "bins" not in json.dumps(SENT[-1])
       and "I like plums" in SENT[-1][0]["content"], SENT[-1][0]["content"][-300:] if SENT else None)
-n_before = len(P.lines())
+del SENT[:]
 code, got = call("/v1/ask", {"text": "what is your name?"}, OWNER_TOK)
-check("asking ANI's name is not kept, as in the chat window: remembered is null",
-      code == 200 and "remembered" in got and got["remembered"] is None and len(P.lines()) == n_before, got)
+check("asking ANI's name is an ordinary question, as in the chat window: the model answers from the names line",
+      code == 200 and SENT and "This is your list of names: ANI." in SENT[-1][0]["content"], got)
+n_before = len(P.lines())
 api.ask("Hello, are you there?")
 check("the server's own warm-up question is never saved", len(P.lines()) == n_before)
 

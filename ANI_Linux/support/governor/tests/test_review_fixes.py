@@ -2,7 +2,7 @@
 """threepio's review of V1-MEMORY-IAM-PLAN-2026-12-18, items 1, 3, 4 and 5. No Podman, no model, no internet.
     python3 ANI_Linux/support/governor/tests/test_review_fixes.py
 
-  1  naming: the record takes exactly "keep" or one validated word, once per name the person gives
+  1  naming: ANI's list of names takes one validated word at a time, added at the end (Phil 2026-12-28 20:55, v1)
   3  the AND rule: machine grant AND the person's tools list AND a ready state
   4  API binding: the person is the one the client was paired for; a request body cannot change it
   5  no silent save: facts come only from the person's own typed turn, under the stated rule
@@ -56,29 +56,30 @@ def digest(p):
 check("first run writes the record", identity.first_run() is True)
 check("second run writes nothing", identity.first_run() is False)
 rec = identity.load()
-check("starts as ANI/ANI, no choice open", rec["name"] == "ANI" and rec["given_name"] == "ANI" and not rec["pending"], rec)
+check("starts with one name, ANI", rec["names"] == [["ANI", 0]] and identity.names() == ["ANI"], rec)
 check("record goes through age (encrypted at rest)", open(identity.path(), "rb").read().startswith(b"FAKE-AGE "))
-check("model answer with no open choice changes nothing", identity.choose(rec, "Zed") is None
-      and identity.load()["name"] == "ANI")
+before = digest(identity.path())
 for bad in ("Sol Two", "Sol.", "", "x" * 21, "S0l", "the", "tonight", "rm -rf /", "Sol\nname: Evil",
             '{"name":"X"}', "https://x.y", "Sol;Moon", "--Sol"):
-    check("person cannot give %r" % bad, identity.give(rec, bad) is None if bad != "Sol." else True)
-rec = identity.give(rec, "sol")
-check("person gives one word: given_name set, choice opens", rec and rec["given_name"] == "Sol" and rec["pending"], rec)
+    check("not a name, not added: %r" % bad, identity.add_name(bad) == "" and digest(identity.path()) == before)
+check("one word is added at the end", identity.add_name("sol") == "Sol" and identity.names() == ["ANI", "Sol"])
 before = digest(identity.path())
-for bad in ("I would like to be called Nova", "name=Nova", "Nova Star", "Nova\nkeep", "", "42", "keep it",
-            '{"name": "Nova", "given_name": "Nova"}', "the"):
-    check("naming pass answer %r rejected, file unchanged" % bad[:30],
-          identity.choose(rec, bad) is None and digest(identity.path()) == before)
-rec2 = identity.choose(rec, "Vega.")
-check("one validated word accepted as name", rec2 and rec2["name"] == "Vega" and rec2["given_name"] == "Sol"
-      and not rec2["pending"] and rec2["chosen_at"], rec2)
-before = digest(identity.path())
-check("second model answer after the choice changes nothing", identity.choose(rec2, "Zed") is None
-      and identity.choose(identity.load(), "keep") is None and digest(identity.path()) == before)
-check("restart keeps name and given_name", identity.load()["name"] == "Vega" and identity.load()["given_name"] == "Sol")
-rec3 = identity.choose(identity.give(identity.load(), "Kai"), " keep ")
-check("person renames; 'keep' takes the given name", rec3 and rec3["name"] == "Kai" and rec3["given_name"] == "Kai")
+check("a name already on the list (any case) is not added again", identity.add_name("SOL") == "Sol"
+      and identity.names() == ["ANI", "Sol"] and digest(identity.path()) == before)
+for i in range(28):
+    identity.add_name("Name" + "abcdefghijklmnopqrstuvwxyz"[i % 26] + "xy"[i // 26])
+got = identity.names()
+check("30 names: no limit, in the order given, usage left at 0", len(got) == 30 and got[:2] == ["ANI", "Sol"]
+      and got[-1] == "Nameby" and all(n[1] == 0 for n in identity.load()["names"]), got)
+memory.encrypt_to(identity.path(), json.dumps({"type": "machine", "given_name": "Sol", "name": "Vega",
+                                               "chosen_at": "x", "pending": False, "born": "b", "version": "1"}))
+rec = identity.load()
+check("an old record becomes a list: its name first, then the name the person gave", rec["names"] ==
+      [["Vega", 0], ["Sol", 0]] and rec["born"] == "b" and identity.names()[0] == "Vega", rec)
+memory.encrypt_to(identity.path(), json.dumps({"type": "machine", "given_name": "ANI", "name": "ANI", "pending": True}))
+check("an old record that was never renamed: just ANI", identity.load()["names"] == [["ANI", 0]], identity.load())
+check("the old record's first rename keeps ANI first", identity.add_name("Bob") == "Bob"
+      and identity.names() == ["ANI", "Bob"] and "pending" not in memory.decrypt(identity.path()))
 check("a common word is never a name ('nova' is Portuguese for new)", identity.valid_name("nova") == "")
 check("non-Latin one-word name accepted", identity.valid_name("ソル") == "ソル" and identity.valid_name("Zoë") == "Zoë")
 

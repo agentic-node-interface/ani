@@ -44,16 +44,20 @@ LOG = os.environ.get("ANI_LOG", os.path.join(memory.MEM, "governor.log"))
 RESTART = 42
 HISTORY_CHARS = 5000
 
+# ANI's list of names (identity.py, Phil 2026-12-28 20:55, v1): the model gets the list and does all the wording.
+NAMES = "This is your list of names: %s. Any of them is acceptable."
+NAME_ADDED = "OK, %s is on your list of names."
+NAME_NOT_ADDED = ("The person asked to call you %s, but it could not be added to your list of names right now, because "
+                  "your memory cannot be written here. Tell them so, with that reason.")
+
 INTRO = ("I am ANI, a chatbot running on your computer. What I can do depends on what you allow me to do. "
          "Right now I can chat with you here.")
 
 SYS = (
     'The line above in square brackets lists what you are allowed to do right now; never mention that line. Never claim that you can do '
     'something that line shows as off, and never claim you can see files, use the internet for the person, or act '
-    'on their computer, except to report web search results or web page text that the governor gives you below. Your name is ANI. You are a chatbot running on this computer. Never agree to a new '
-    'name yourself: only the governor changes your name. If the person wants to call you something else, say: '
-    '"To give me a name, type: I\'ll call you NAME." Answer the question that '
-    'was asked. Keep every answer short: one to three sentences, in plain words. Do not use lists, bullet points, '
+    'on their computer, except to report web search results or web page text that the governor gives you below. ' + NAMES % "ANI" + ' You are a chatbot running on this computer. Answer '
+    'the question that was asked. Keep every answer short: one to three sentences, in plain words. Do not use lists, bullet points, '
     'headings or bold text unless the person asks for them. Give a longer answer only when the person asks for '
     'more detail. Stop as soon as the answer is complete. Do not introduce yourself unless asked. If asked who or '
     'what you are, say: "' + INTRO + '" If asked what ANI stands for, say: "Agentic Node Interface." Only if the '
@@ -380,7 +384,7 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
     keep = AddressFilter(sources)      # model-written addresses and Source lines never reach the screen (779008a7)
     # an unasked "I am ANI, a chatbot..." goes (0bc642b2), Gemma's stock line about itself always (58e3ecd6)
     said_last = [m.get("content") for m in messages if m.get("role") == "user"][-1:] or [""]
-    intro = IntroFilter(_asked_about_self(messages), identity.current().get("name") or "ANI",
+    intro = IntroFilter(_asked_about_self(messages), identity.names()[0],
                         model_asked=bool(isinstance(said_last[0], str) and _MODEL_ASKED.search(said_last[0])))
     head = HeadingFilter()             # the governor's search heading, copied by the model, goes (940e3c65)
 
@@ -1158,9 +1162,6 @@ def restated(line, prev=""):
         return ""
 
 
-# The fixed wordings the existing rules answer: a call from the menu is handed to them in these words, so there is
-# one handler for each thing, reached by the fixed wording or by the model's restating.
-NAME_AWAY = "To give me a name, type it in ANI's chat window on this computer. For now I am %s."
 # The governor's own reasons for a refusal the model wrote about one of ANI's governed things (refusal.py, task 5d2d290b).
 NET_WHY = {"off": "My internet is turned off. To turn it on, say: turn on the internet.",
            "owner": "My internet is turned off, and only the owner of this computer can turn it on.",
@@ -1377,52 +1378,40 @@ class Governor:
         reply_in = "The person writes in %s. Answer only in %s." % ((gate.LANG_NAMES[lang],) * 2)
         # Fixed text first, then what changes rarely, then per-message lines LAST: llama.cpp re-reads everything
         # after the first changed token (task 690a2855).
-        sys_text = SYS.replace("Your name is ANI.", "Your name is %s." % self.ani_name())
+        sys_text = SYS.replace(NAMES % "ANI", NAMES % ", ".join(identity.names()))
+        note = getattr(self, "name_note", "")            # this turn only: a name was just added (name_given)
         return {"role": "system", "content": capabilities.permissions_line(self.caps) + "\n" + sys_text +
-                situation.facts(self.caps, self.mem) + self.mem.for_model() + "\n\n" + reply_in + situation.clock()}
+                situation.facts(self.caps, self.mem) + self.mem.for_model() + "\n\n" + reply_in + situation.clock() +
+                ("\n" + note if note else "")}
 
     def ani_name(self):
-        """ANI's own name from self.json.age (plan items 6-7), read each time so a rename counts at once."""
-        return identity.current().get("name") or "ANI"
+        """The first of ANI's names (self.json.age, plan items 6-7), read each time."""
+        return identity.names()[0]
 
-    def naming_pass(self, rec):
-        """One model answer while a choice is open: exactly "keep" or one valid name, enforced by identity.choose.
-        Anything else keeps the name offered (or ANI's current name). Returns the record after."""
+    def name_given(self, word):
+        """A rename request: the name goes on the end of ANI's list (identity.add_name), and for this turn the
+        model is told so (system()). No fixed reply: the model answers the line as usual. A word that is not one
+        name is not acted on; a list that cannot be written gets a note with the reason."""
         try:
-            answer = ask(identity.naming_prompt(rec), show=False, limit=8, one_line_only=True)
-        except OSError:
-            answer = ""
-        got = identity.choose(rec, answer) or identity.choose(rec, "keep")
-        log("naming pass -> %s" % ("chosen" if got and got["name"] != rec.get("given_name") else "kept"))
-        return got or rec
-
-    def give_name(self, word):
-        """The person's "I'll call you WORD". Only the owner names ANI; one choice, then a fixed line to show."""
-        import registry
-        if self.user.id != registry.OWNER:
-            return "Only the owner of this computer can give me a name. I am %s." % self.ani_name()
-        try:
-            rec = identity.give(identity.load(), word)
+            name = identity.add_name(word)
         except (OSError, ValueError):
-            return "I can't change my name right now: I could not open my own record."
-        if rec is None:
-            return "%s does not work as a name for me. A name is one word, such as Sol." % word
-        given = rec["given_name"]
-        rec = self.naming_pass(rec)
-        if rec["name"] == given:
-            return "Thank you. From now on my name is %s." % given
-        return "Thank you for the name %s. I would rather be called %s, so that is my name now." % (given, rec["name"])
+            name, self.name_note = "", NAME_NOT_ADDED % identity.valid_name(word)
+            log("names: could not be saved")
+        if name:
+            self.name_note = NAME_ADDED % name
+            log("names: name added or already listed")
+        return name
 
     def intent_reply(self, line, prev="", again=None, away=False):
         """A line no fixed rule took, that may still be a command to ANI (intent.worth_asking): the model restates
         it as one function call, and a call the governor has (intent.REGISTRY) and that fits the person's own words
-        (intent.accept) gets the governor's own fixed handler. Returns (reply, kind) or None for "answer as usual".
-        kind: "agent" for a rename of ANI (not a fact about the person), else "fixed". The model decides nothing
-        here: it cannot refuse a rename, and a function the governor lacks only goes on the wanted list.
+        (intent.accept) gets the governor's own fixed handler. Returns (reply, "fixed") or None for "answer as usual".
+        A rename of ANI adds the name to its list (name_given) and is answered as usual. The model decides nothing
+        here, and a function the governor lacks only goes on the wanted list.
         away: the person is not at ANI's chat window (a phone, another program; api.py, task 1ecb819d). The same
-        functions, with the answers that path already gives: ANI is named only in the chat window, the person's name
-        is left to the usual answer (memory is read-only there), and stopping, the version and updating get the
-        wording for someone who is not at the window."""
+        functions, with the answers that path already gives: the person's name is left to the usual answer (memory
+        is read-only there), and stopping, the version and updating get the wording for someone who is not at the
+        window."""
         fn, args = intent.read(restated(line, prev))
         if not fn:
             log("intent: no call read -> answer as usual")
@@ -1439,14 +1428,11 @@ class Governor:
         if away and fn == "rename" and args["target"] != "agent":
             log("intent: rename user -> answer as usual (not at the chat window)")
             return None
-        log("intent: %s%s -> %s" % (fn, " " + args["target"] if fn == "rename" else "", "ask" if args.get("ask") else "fixed"))
-        if args.get("ask"):                     # "go by Bob" names nobody: ask, and name ANI only on the person's yes
-            if away:
-                return NAME_AWAY % self.ani_name(), "fixed"
-            self.offered = args["name"]
-            return intent.OFFER % args["name"], "agent"
         if fn == "rename" and args["target"] == "agent":
-            return (NAME_AWAY % self.ani_name(), "fixed") if away else (self.give_name(args["name"]), "agent")
+            log("intent: rename agent -> names, answer as usual")
+            self.name_given(args["name"])
+            return None
+        log("intent: %s%s -> fixed" % (fn, " " + args["target"] if fn == "rename" else ""))
         if fn == "rename":
             if not self.mem.on or self.mem.state == "locked":
                 return None
@@ -2342,14 +2328,6 @@ def save_note(mem, saved):
     return ""
 
 
-def keep_turn(mem, line, answer, learn=True):
-    """Every question and answer goes to the day file the moment it is shown (task b580251c, Phil 12-27: after a
-    crash ANI remembered one thing). learn=False: ANI being given a name, not a fact about the person."""
-    note = save_note(mem, mem.save_turn(line, answer, learn=learn))
-    if note:
-        print("\n" + note)
-
-
 ENGINE_STOPPED = "(ANI's chat engine stopped before this was answered.)"
 
 
@@ -2418,9 +2396,6 @@ def _chat(gov):
     if mem.can_save:                        # ANI's own record (plan item 6): made once, by the chat window only
         try:
             identity.first_run(version=gov.manifest.get("version"))
-            rec = identity.load()
-            if rec.get("pending"):          # "choose" mode, or a naming pass that never finished
-                gov.naming_pass(rec)
         except (OSError, ValueError):
             log("identity: own record could not be made or opened")
     if mem.state == "first" and mem.on and not mem.can_save:
@@ -2463,7 +2438,7 @@ def _chat(gov):
             return selfrestart.RESTART_NOW
         line = line.strip()
         status.begin(status.CONSOLE)        # this question's stages and elapsed time (task 4f8f48b8)
-        offered, gov.offered = getattr(gov, "offered", ""), ""    # ANI's name question stands for one line only
+        gov.name_note = ""                  # "OK, Bob is on your list of names." stands for one line only
         if not line:
             continue
         gov.tr_line = line
@@ -2555,19 +2530,8 @@ def _chat(gov):
                 return RESTART
             print("\nNothing was changed.")
             continue
-        word = identity.given_word(line)
-        if word:                                # "I'll call you Sol": the person's own turn, never model output
-            answer = safetext.clean(gov.give_name(word))
-            print("\n" + answer)
-            history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
-            keep_turn(mem, line, answer, learn=False)   # kept, but not read as a fact about the person
-            continue
-        if identity.ASK.match(line):
-            answer = safetext.clean("My name is %s." % gov.ani_name())
-            print("\n" + answer)
-            history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
-            keep_turn(mem, line, answer)
-            continue
+        if identity.given_word(line):           # "I'll call you Sol": on ANI's list of names, then answered as usual
+            gov.name_given(identity.given_word(line))
         name = introduced(line)
         if name and mem.on and mem.state != "locked":
             # "my name is Phil" (Phil 2026-12-24): say plainly that ANI keeps it, never "I can't store information".
@@ -2593,13 +2557,6 @@ def _chat(gov):
                     print("\n" + note)
                 continue
         typeahead.hold()                        # from here to the next prompt typed keys are kept, not shown
-        said = intent.offer_answer(line) if offered else None  # the answer to "Do you want my name to be Bob?"
-        if said is not None:
-            answer = safetext.clean(gov.give_name(offered) if said else "Okay. I am still %s." % gov.ani_name())
-            print("\n" + answer)
-            history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
-            keep_turn(mem, line, answer, learn=False)
-            continue
         gov.prev = history[-1]["content"] if history else ""    # ANI's last answer: "sure" after an offer to search
         reply, lang = gov.gate(line)
         if gov.replay:                          # "yes" to the internet question: the waiting query is answered now
@@ -2609,15 +2566,9 @@ def _chat(gov):
         if reply is None and lang == "en" and p in ("who are you", "what are you"):
             reply = INTRO if gov.ani_name() == "ANI" else INTRO.replace("I am ANI,", "I am %s, an ANI," % gov.ani_name())
         if (reply is None and lang == "en" and not gov.replay and getattr(gov, "forced", None) is None
-                and intent.worth_asking(line, history[-1]["content"] if history else "")):
+                and not gov.name_note and intent.worth_asking(line, history[-1]["content"] if history else "")):
             # No fixed rule took it, and it may be a command to ANI in the person's own wording (task 15bfb51d).
             got = gov.intent_reply(line, history[-1]["content"] if history else "", again)
-            if got and got[1] == "agent":       # ANI's new name: as "I'll call you Sol" above, not a fact about them
-                answer = safetext.clean(got[0])
-                print("\n" + answer)
-                history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
-                keep_turn(mem, line, answer, learn=False)
-                continue
             reply = got[0] if got else None
         if reply is not None:
             answer = safetext.clean(reply)
@@ -2646,7 +2597,6 @@ def _chat(gov):
                 else:
                     answer = ask(sent)
                     answer = said_it_searched(gov, line, answer, lang, history)
-                    gov.offered = intent.offered_in(answer)     # the model copied ANI's name question: a yes counts
                     for note in (currency_note(answer), gov.why_note(answer, lang=lang, line=line)):
                         if note:                    # a refusal always says why (why_note, task 5d2d290b)
                             print("\n\n" + note, end="")

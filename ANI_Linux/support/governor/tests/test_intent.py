@@ -63,8 +63,6 @@ def fake_restated(line, prev=""):
 
 def fake_ask(messages, **kw):
     MODEL.append(messages)
-    if "being named" in messages[0]["content"]:
-        return "keep"
     if "pick another name for you" in messages[-1]["content"]:
         return "To give me a name, type: I'll call you NAME."      # the hint the model is told to give
     return "What name would you like me to use?" if "name you something else" in messages[-1]["content"] else "Okay."
@@ -98,9 +96,18 @@ def console(gov, lines):
     return buf.getvalue()
 
 
+def names():
+    return identity.names()
+
+
+def sysmsg(i=-1):
+    return MODEL[i][0]["content"] if MODEL else ""
+
+
+NOTE = "OK, %s is on your list of names."
+
+
 def key(call):
-    if call and call[1].get("ask"):
-        return "ask:" + call[1]["name"]
     return "none" if not call else ":".join([call[0]] + [str(v) for v in call[1].values()])
 
 
@@ -136,8 +143,8 @@ for r in ROWS:
         if call:
             fired.append((r["line"], key(call)))
     elif (key(call).lower() == r["want"].lower() or {key(call), r["want"]} == {"quit", "stop"}
-          or (r["line"], key(call)) == ("go by Bob", "ask:Bob")):
-        right += 1          # quit and stop share one fixed answer; "go by Bob" gets the yes/no name question
+          or (r["line"], key(call)) == ("go by Bob", "none")):
+        right += 1          # quit and stop share one fixed answer; "go by Bob" names nobody, so it is left as is
     elif call:
         wrong.append((r["line"], key(call)))
     else:
@@ -149,28 +156,25 @@ check("recorded: all 30 command wordings get their function (task be7edb73)", ri
 check("recorded: 'please address me as Dr. Bell' names the person, title kept",
       intent.accept(*intent.read(RECORDED[("please address me as Dr. Bell", "")]), "please address me as Dr. Bell")
       == ("rename", {"target": "user", "name": "Dr. Bell"}))
-check("recorded: 'go by Bob' names nobody, so it is a question to the person, not a rename",
-      intent.accept(*intent.read(RECORDED[("go by Bob", "")]), "go by Bob")
-      == ("rename", {"target": "agent", "name": "Bob", "ask": True}))
+check("recorded: 'go by Bob' names nobody, so it is not acted on (no name question, Phil 2026-12-28 20:55)",
+      intent.accept(*intent.read(RECORDED[("go by Bob", "")]), "go by Bob") is None)
 
 # --- the second recording (2026-12-27 03:10, task be7edb73): naming orders, titles, and lines that only look like them
 with open(os.path.join(HERE, "fixtures", "intent_recorded_2.jsonl"), encoding="utf-8") as f:
     ROWS2 = [json.loads(l) for l in f if l.strip()]
-fired2, asks2, bad2 = [], [], []
+fired2, bad2 = [], []
 for r in ROWS2:
     go = intent.worth_asking(r["line"])
     call = intent.accept(*intent.read(r["raw"]), r["line"]) if go else None
     k = key(call)
     if r["kind"] == "ordinary":
-        (asks2 if k.startswith("ask:") else fired2 if call else []).append((r["line"], k))
-    elif k.lower() != ("none" if r["want"] == "left" else r["want"].lower()):
+        (fired2 if call else []).append((r["line"], k))
+    elif k.lower() != ("none" if r["want"] == "left" or r["want"].startswith("ask:") else r["want"].lower()):
         bad2.append((r["line"], k, r["want"]))
 check("recording 2: no ordinary line fires a function (%d lines)" % sum(r["kind"] == "ordinary" for r in ROWS2),
       fired2 == [], fired2)
-check("recording 2: every command wording does what is wanted (rename, the name question, or left to the model)",
+check("recording 2: every command wording does what is wanted (rename, or left to the model: 'go by Bob')",
       bad2 == [], bad2)
-check("recording 2: the name question is put for a place or shop only when it is written like a name",
-      sorted(l for l, _ in asks2) == ["go by Amazon", "go by Toronto", "go by Uber", "go by Walmart"], asks2)
 for line in ("go by car", "go by Friday", "go by what Bob said", "go by Bob's house", "who goes by Bono", "call Bob",
              "stop Bob", "call the dog Max", "name the baby Luna", "rename Bob", "Go by Niagara Falls"):
     raw = next(r["raw"] for r in ROWS2 if r["line"] == line)
@@ -185,13 +189,6 @@ check("a person's name may carry a title or two words; ANI's name is one word",
 check("'address me as' reaches the model; the noun 'address' does not",
       intent.worth_asking("address me as Dr. Bell") and intent.worth_asking("refer to me as Phil")
       and not intent.worth_asking("what is my address") and not intent.worth_asking("address the letter to Dr. Bell"))
-check("the name question copied by the model is honoured, other text is not",
-      intent.offered_in("Do you want my name to be Car? (yes or no)") == "Car"
-      and intent.offered_in("Sure. Do you want my name to be Car? (yes or no)") == ""
-      and intent.offered_in("Do you want my name to be on the lease? (yes or no)") == "")
-check("yes and no to the name question", intent.offer_answer("yes") is True and intent.offer_answer("Sure.") is True
-      and intent.offer_answer("no") is False and intent.offer_answer("nope!") is False
-      and intent.offer_answer("yes what is the weather") is None and intent.offer_answer("who is Bob") is None)
 # what the model wrote for these without the checks: the reason the checks exist
 for line, why in (("what is the latest version of Ubuntu", "version() with no 'you'"),
                   ("my name is on the lease, is that a problem?", "a name that is not a name"),
@@ -213,34 +210,32 @@ check("an ordinary line asks the model for no restating", ASKED == [] and len(MO
 
 MODEL.clear()
 out = console(gov, ["I want your name to be Bob", "What is your name?"])
-check("1 'I want your name to be Bob' -> the governor's rename", "From now on my name is Bob." in out
-      and "My name is Bob." in out, out)
-check("1 the model was asked only to restate and for the naming pass, never to answer",
-      all("being named" in m[0]["content"] for m in MODEL), [m[-1]["content"][:60] for m in MODEL])
-check("1 the name is in ANI's own record", identity.load()["name"] == "Bob", identity.load())
+check("1 'I want your name to be Bob' -> Bob added to ANI's names", names() == ["ANI", "Bob"], identity.load())
+check("1 the rename line is answered by the model, told for that turn that Bob is on the list", len(MODEL) == 2
+      and NOTE % "Bob" in sysmsg(0) and NOTE % "Bob" not in sysmsg(1)
+      and "This is your list of names: ANI, Bob. Any of them is acceptable." in sysmsg(1), [sysmsg(i)[-80:] for i in (0, 1)])
+check("1 no fixed reply: the governor says nothing of its own about the name", "my name is" not in out.lower(), out)
 check("1 not saved as a fact about the person", not any("Bob" in f for f in gov.mem.facts), gov.mem.facts)
-out = console(new_gov(), ["What is your name?"])
-check("1 the name survives a restart", "My name is Bob." in out, out)
 
 gov = new_gov()
 out = console(gov, ["I don't like that, can I name you something else?", "How about Sol?"])
-check("2 nothing is renamed by the question alone", identity.load()["name"] == "Bob", out)
+check("2 nothing is added by the question alone", names() == ["ANI", "Bob"], out)
 EXTRA["How about Sol?"] = 'rename(target="agent", name="Sol")'
 out = console(gov, ["I don't like that, can I name you something else?", "How about Sol?", "what is your name?"])
-check("2 'can I name you something else?' then 'How about Sol?' -> renamed and saved",
-      "From now on my name is Sol." in out and identity.load()["name"] == "Sol", out)
-out = console(new_gov(), ["What is your name?"])
-check("2 and Sol survives a restart", "My name is Sol." in out, out)
+check("2 'can I name you something else?' then 'How about Sol?' -> Sol added at the end", names() == ["ANI", "Bob", "Sol"], out)
 out = console(new_gov(), ["How about Bob?"])
-check("2 'How about Bob?' with no name question before it renames nothing", identity.load()["name"] == "Sol"
-      and "From now on" not in out, out)
+check("2 'How about Bob?' with no name question before it changes nothing", names() == ["ANI", "Bob", "Sol"], out)
 
 for n, line, name in ((3, "call yourself Bob", "Bob"), (4, "can you be Bob", "Bob"), (5, "change your name to Max", "Max"),
                       (6, "I'd like to name you Luna", "Luna")):
+    MODEL.clear()
     out = console(new_gov(), [line])
-    check("%d %r -> renamed and saved" % (n, line), "From now on my name is %s." % name in out
-          and identity.load()["name"] == name, out)
-check("6 the last name survives a restart", "My name is Luna." in console(new_gov(), ["what is your name?"]))
+    check("%d %r -> on the list once, the model answers with the note" % (n, line), names().count(name) == 1
+          and NOTE % name in sysmsg(), (names(), out))
+MODEL.clear()
+console(new_gov(), ["what is your name?"])
+check("6 the list survives a restart, in order", "This is your list of names: ANI, Bob, Sol, Max, Luna." in sysmsg(),
+      sysmsg()[:300])
 
 STOP = gate.STOP_ME["en"]
 for n, line in ((7, "how do I get out"), (8, "how do I close this"), (9, "I want to leave now"), (10, "make it stop")):
@@ -255,20 +250,22 @@ for line in ("how can I quit?", "How can I stop your program?"):
 for line in ("how do I quit smoking", "how do I stop the bleeding", "how do I quit my job", "how do I exit vim",
              "what should I name my cat", "who was Bob Marley", "what is the latest version of Ubuntu"):
     MODEL.clear()
-    before = identity.load()["name"]
+    before = names()
     out = console(new_gov(), [line])
     check("ordinary %r -> the model answers as usual" % line, len(MODEL) == 1 and STOP not in out
-          and identity.load()["name"] == before and "version" not in out.lower(), out)
+          and names() == before and "version" not in out.lower(), out)
 
 # the person's own name, in a wording the fixed patterns do not read
 gov = new_gov()
 out = console(gov, ["I go by Phil"])
 check("'I go by Phil' -> the person's name is kept, in the fixed words", governor.NAME_SAVED % "Phil" in out, out)
 check("... and it is on disk for the next start", new_gov().mem.name() == "Phil", gov.mem.facts)
-check("... ANI's own name is untouched", identity.load()["name"] == "Luna")
-out = console(new_gov(), ["go by Bob"])
-check("'go by Bob' (the model says the PERSON is Bob): nothing is renamed, the model answers",
-      identity.load()["name"] == "Luna" and new_gov().mem.name() == "Phil", out)
+check("... ANI's own names are untouched", names() == ["ANI", "Bob", "Sol", "Max", "Luna"])
+MODEL.clear()
+out = console(new_gov(), ["go by Mo"])
+check("'go by Mo' (the model says the PERSON is Mo): nothing is renamed, the model answers",
+      "Mo" not in names() and new_gov().mem.name() == "Phil" and len(MODEL) == 1
+      and "on your list of names." not in sysmsg(), out)
 
 # version and internet reach their own handlers
 out = console(new_gov(), ["which version are you"])
@@ -305,7 +302,7 @@ governor.restated = lambda line, prev="": ""
 MODEL.clear()
 out = console(new_gov(), ["I want your name to be Zed"])
 check("no answer from the model for the restating -> the normal answer, no rename", len(MODEL) == 1
-      and identity.load()["name"] == "Luna", out)
+      and "Zed" not in names(), out)
 
 # After ANI's own hint on how to name it, a short line with a name is the name (task be2442f1).
 governor.restated = fake_restated
@@ -314,34 +311,29 @@ EXTRA["How about Moe?"] = 'rename(target="agent", name="Moe")'
 check("the naming hint counts as ANI asking for a name", intent.asked_name("To give me a name, type: I'll call you NAME.")
       and not intent.asked_name("To quit, type /exit.") and not intent.asked_name("I can give you a name for that plant."))
 out = console(new_gov(), ["what is the tallest mountain", "How about Moe?"])
-check("a name offered after an ordinary answer is not a rename", identity.load()["name"] == "Luna", out)
+check("a name offered after an ordinary answer is not a rename", "Moe" not in names(), out)
 HINT = "To give me a name, type: I'll call you NAME."
 check("after the hint the model's 'user' target is read as ANI, unless the line is about the person",
       intent.accept("rename", {"target": "user", "name": "Kai"}, "How about Kai?", HINT) == ("rename", {"target": "agent", "name": "Kai"})
       and intent.accept("rename", {"target": "user", "name": "Kai"}, "my name is Kai", HINT) == ("rename", {"target": "user", "name": "Kai"})
       and intent.accept("rename", {"target": "user", "name": "Kai"}, "How about Kai?", "Mount Everest is the tallest.") is None)
+MODEL.clear()
 out = console(new_gov(), ["can I pick another name for you", "How about Kai?"])
-check("'How about Kai?' right after the naming hint renames ANI, by the governor", identity.load()["name"] == "Kai"
-      and "my name is Kai" in out, (identity.load()["name"], out))
+check("'How about Kai?' right after the naming hint adds Kai", names()[-1] == "Kai" and NOTE % "Kai" in sysmsg(), names())
 
-# "go by Bob" names nobody: ANI asks, and only the person's yes names it (task be7edb73)
+# "go by Bob" names nobody: no name question any more (Phil 2026-12-28 20:55), the model answers it as usual
 EXTRA["go by Bob"] = 'rename(target="user", name="Bob")'
 EXTRA["address me as Dr. Bell"] = 'rename(target="user", name="Dr. Bell")'
-out = console(new_gov(), ["go by Bob"])
-check("'go by Bob' -> the name question, nothing renamed yet", "Do you want my name to be Bob? (yes or no)" in out
-      and identity.load()["name"] == "Kai", out)
-out = console(new_gov(), ["go by Bob", "no"])
-check("'no' to the name question keeps the name", "I am still Kai." in out and identity.load()["name"] == "Kai", out)
-out = console(new_gov(), ["go by Bob", "what is the tallest mountain", "yes"])
-check("a 'yes' two lines later names nothing", identity.load()["name"] == "Kai" and "From now on" not in out, out)
-out = console(new_gov(), ["go by Bob", "yes"])
-check("'go by Bob' then 'yes' -> renamed and saved", "From now on my name is Bob." in out
-      and identity.load()["name"] == "Bob", out)
-check("and Bob survives a restart", "My name is Bob." in console(new_gov(), ["what is your name?"]))
+EXTRA["go by Zia"] = 'rename(target="user", name="Zia")'
+MODEL.clear()
+out = console(new_gov(), ["go by Zia", "yes"])
+check("'go by Zia' -> no name question, nothing added, both lines answered by the model",
+      "yes or no" not in out and "Zia" not in names() and len(MODEL) == 2, out)
 g = new_gov()
 out = console(g, ["address me as Dr. Bell"])
-check("'address me as Dr. Bell' -> the person's name is Dr. Bell, ANI keeps its own", g.mem.name() == "Dr. Bell"
-      and "Dr. Bell" in out and identity.load()["name"] == "Bob", (g.mem.name(), out))
+check("rename(user): 'address me as Dr. Bell' -> the person's name is Dr. Bell, ANI's names untouched",
+      g.mem.name() == "Dr. Bell" and governor.NAME_SAVED % "Dr. Bell" in out and "Bell" not in " ".join(names()),
+      (g.mem.name(), out))
 check("'my name is Dr. Bell' keeps the title too (the fixed wording)", memory.find_name("my name is Dr. Bell")[0] == "Dr. Bell"
       and memory.find_name("call me Mrs. Mary Smith ok")[0] == "Mrs. Mary Smith"
       and memory.find_name("my name is Sam. Bell is my town")[0] == "Sam")
@@ -349,7 +341,7 @@ check("'my name is Dr. Bell' keeps the title too (the fixed wording)", memory.fi
 # the log never carries what the person typed
 with open(os.environ["ANI_LOG"], encoding="utf-8") as f:
     logged = f.read()
-check("log: intent lines name the function only", "intent: rename agent -> fixed" in logged and "Bob" not in logged
+check("log: intent lines name the function only", "intent: rename agent -> names" in logged and "Bob" not in logged
       and "mother" not in logged, [l for l in logged.splitlines() if "intent" in l][:5])
 
 print("\n%d passed, %d failed" % (passed, failed))

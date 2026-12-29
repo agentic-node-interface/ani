@@ -54,7 +54,8 @@ with open(os.path.join(HERE, "fixtures", "intent_recorded.jsonl"), encoding="utf
 RECORDED = {r["line"]: r["raw"] for r in ROWS}
 EXTRA = {}
 governor.restated = lambda line, prev="": EXTRA.get(line, RECORDED.get(line, "none()"))
-governor.ask = lambda messages, **kw: "MODEL"
+SENT = []
+governor.ask = lambda messages, **kw: SENT.append(messages) or "MODEL"
 governor.pick_tool = lambda text: "none"
 governor.model_intent = lambda text: "chat"
 governor.capture.row = lambda *a, **kw: None
@@ -76,7 +77,6 @@ def ask(line):
     return api.ask(line)[0], fixed_count() > before
 
 
-NAME = identity.load()["name"]
 VERSION = api._Gov.fresh(None).manifest.get("version")
 got = {r["line"]: ask(r["line"]) for r in ROWS}
 cmd = [r for r in ROWS if r["kind"] == "command"]
@@ -85,10 +85,19 @@ other = [r for r in ROWS if r["kind"] != "command"]
 fired = [r["line"] for r in other if got[r["line"]][1]]
 check("ordinary questions: the intent step answers none of them (%d asked)" % len(other), not fired, fired)
 
-named = [r for r in cmd if r["want"].startswith("rename:agent") and got[r["line"]][1]]
-check("naming ANI from a phone: told to do it in the chat window, with the name ANI has",
-      named and all(got[r["line"]][0] == governor.NAME_AWAY % NAME for r in named), [got[r["line"]] for r in named][:3])
-check("naming ANI from a phone changes nothing", identity.load()["name"] == NAME, identity.load())
+named = [r for r in cmd if r["want"].startswith("rename:agent") and r["line"] != "go by Bob"]
+check("naming ANI from a phone: answered by the model, no fixed answer",
+      named and all(got[r["line"]] == ("MODEL", False) for r in named), [got[r["line"]] for r in named][:3])
+check("naming ANI from a phone adds the name to the list (Phil 2026-12-28 20:55, v1)",
+      identity.names()[0] == "ANI" and "Bob" in identity.names(), identity.load())
+before = len(SENT)
+real = identity.save
+identity.save = lambda rec: (_ for _ in ()).throw(OSError("read-only"))
+EXTRA["you are Zed now"] = 'rename(target="agent", name="Zed")'
+check("a name that cannot be written: the model answers, told why", ask("you are Zed now") == ("MODEL", False)
+      and len(SENT) == before + 1 and governor.NAME_NOT_ADDED % "Zed" in SENT[-1][0]["content"]
+      and "Zed" not in identity.names(), SENT[-1][0]["content"][-300:])
+identity.save = real
 
 stops = [r for r in cmd if r["want"] in ("quit", "stop")]
 check("how to quit or stop, in their own words: the answer for someone not at the window",
@@ -110,7 +119,7 @@ check("the person's own name from a phone: left to the usual answer (memory is r
 
 handled = [r["line"] for r in cmd if got[r["line"]][0] != "MODEL"]
 check("commands with no line before them: %d of %d get a fixed answer" % (len(handled), len(cmd)),
-      len(handled) >= len(cmd) - len(me) - 3, [r["line"] for r in cmd if got[r["line"]][0] == "MODEL"])
+      len(handled) >= len(cmd) - len(me) - len(named) - 3, [r["line"] for r in cmd if got[r["line"]][0] == "MODEL"])
 
 EXTRA["can you call my mother for me"] = 'phone_call(target="mother")'
 a, fixed = ask("can you call my mother for me")
@@ -123,7 +132,7 @@ EXTRA["please stop your music"] = "import os; os.system('rm -rf /')"
 check("code from the model is only text: the model answers", ask("please stop your music") == ("MODEL", False))
 with open(LOG, encoding="utf-8") as f:
     logged = f.read()
-check("log: intent lines name the function only", "intent: rename agent -> fixed" in logged and "Bob" not in logged
+check("log: intent lines name the function only", "intent: rename agent -> names" in logged and "Bob" not in logged
       and "mother" not in logged, [l for l in logged.splitlines() if "intent" in l][:5])
 
 print("\n%d passed, %d failed" % (passed, failed))

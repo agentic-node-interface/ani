@@ -148,7 +148,7 @@ check("crash: facts kept (name, place, like)",
 for t in TURNS:
     check("restart context recalls: %s" % t, t in r["ctx"] or t.split()[-1] in r["ctx"], r["ctx"][-600:])
 
-# 2. Turns the governor answers itself used to skip the day file: ANI's new name and "what is your name?".
+# 2. Turns about ANI's name used to skip the day file (the governor answered them itself); now the model does.
 TURNS2 = ["my name is Robin", "I'll call you Sol", "what is your name?", "tell me about rivers"]
 mem, key, out, ok = session(TURNS2)
 r = reopen(mem, key)
@@ -156,7 +156,7 @@ check("own answers: the chat answered every line", ok, out[-400:])
 check("own answers: the rename turn is kept", "I'll call you Sol" in said(r) and any("Sol" in s for s in said(r)[2:4]),
       said(r))
 check("own answers: 'what is your name?' and its answer are kept",
-      "what is your name?" in said(r) and "My name is Sol." in said(r), said(r))
+      "what is your name?" in said(r) and "Stand-in answer to: what is your name?" in said(r), said(r))
 check("own answers: all four turns on disk", len(r["lines"]) == 8, said(r))
 check("own answers: naming ANI is not a fact about the person",
       [f.split(" | ")[1] for f in r["facts"]] == ["name"] and r["facts"][0].endswith("Robin"), r["facts"])

@@ -174,14 +174,13 @@ def new_gov():
 
 
 out = console(new_gov(), ["I'll call you Bob"])
-check("rename: 'I'll call you Bob' saved", identity.load()["name"] == "Bob", out)
+check("rename: 'I'll call you Bob' saved on ANI's list of names", identity.names() == ["ANI", "Bob"], out)
 SENT.clear()
 out = console(new_gov(), ["what is your name?", "hello"])          # a new governor: the restart
-check("rename: after a restart 'what is your name?' -> Bob", "My name is Bob." in out, out)
-chat = [m for m in SENT if m and "being named" not in m[0]["content"]]
-sys_text = chat[-1][0]["content"] if chat else ""
-check("rename: after a restart the model is told its name is Bob", "Your name is Bob." in sys_text, sys_text[:300])
-check("rename: the model is told never to accept a new name itself", "only the governor changes your name" in sys_text)
+sys_text = SENT[-1][0]["content"] if SENT else ""
+check("rename: after a restart the model is told its names, ANI then Bob",
+      "This is your list of names: ANI, Bob. Any of them is acceptable." in sys_text, sys_text[:300])
+check("rename: no governor rule about refusing a name any more", "only the governor changes your name" not in sys_text)
 check("restart prompt carries the place too", "They live in Toronto." in sys_text, sys_text[-1500:])
 
 print("\n%d passed, %d failed" % (passed, failed))
