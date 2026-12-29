@@ -87,7 +87,7 @@ RULES = {
     "speech": [r"\bspeak\b", r"\bsay (it|that|this) (out )?loud", r"\bout loud\b", r"\baloud\b", r"\bvoice\b",
                r"\btalk to me\b", r"\bread (it|this|that) to me\b", r"\bhabla(r)?\b", r"\ben voz alta\b",
                r"\bà voix haute\b", r"\bparle(r|z)?\b", r"\bvorlesen\b", r"\blaut\b", r"\bsprich\b"],
-    "internet": [r"\binternet\b", r"\bonline\b", r"\bweb\b", r"\bwebsite\b", r"https?://", r"\bwww\.",
+    "internet": [r"\binternet\b", r"\bonline\b", r"\boffline\b", r"\bweb\b", r"\bwebsite\b", r"https?://", r"\bwww\.",
                  r"\blook (it|this|that)? ?up\b", r"\bsearch\b", r"\bgoogle\b", r"\bbrowse\b",
                  r"\bweather\b", r"\bnews\b", r"\bstock price\b", r"\bbusca(r)?\b", r"\ben línea\b",
                  r"\bcherche(r)?\b", r"\ben ligne\b", r"\bsuche\b", r"\bnachschlagen\b", r"\bwetter\b",
@@ -128,8 +128,25 @@ REVOKE = [r"\b(don'?t|do not|never) (let|allow) you\b", r"\bstop (using|going on
           r"\b(stop|disable|remove|turn off|switch off)\b[^.?!]*\b(you|your)\b[^.?!]*"
           r"\b(internet|online|web|files?|folders?|documents?|access)\b",
           r"\b(turn|switch) off (the |your )?(internet|web|files?|access)\b",
-          r"\b(turn|switch|put) (the |your )?(internet|web|files?|access) (back )?off\b"]
+          r"\b(turn|switch|put) (the |your )?(internet|web|files?|access) (back )?off\b",
+          # Phil 2026-12-29 15:56, test_internet_cycle.py: off phrasings that went to the model or to the ability answer
+          r"\bno more (internet|web|online|going online)\b",
+          r"\b(disable|cut off|shut off|kill) (the |your )?(internet|web|online)( access)?\b",
+          r"\bstop (going )?(online|on the (internet|web))\b",
+          r"\b(don'?t|do not) want you (using|to use|going on|to go on|going|to go|on) (the )?(internet|web|online)\b",
+          r"^\s*(please )?(don'?t|do not|never) (use|go on|go) (the )?(internet|web|online)\b",
+          r"^\s*(please )?go offline\b", r"^\s*(the |your )?internet off\b"]
 REVOKE_C = [re.compile(p, re.I) for p in REVOKE]
+# Not ANI's internet: a how-to question, or another device, with no "you"/"your" in the line ("how do I turn off the
+# internet on my kid's tablet"). test_internet_cycle.py part 9.
+_NOT_REVOKE = re.compile(r"^\s*how (do|can|would|should|to)\b|\bhow to\b|\bon (my|the|his|her|their|our)( \w+'?s)? "
+                         r"(tablet|phone|router|laptop|computer|tv|ipad|xbox|switch|modem)\b", re.I)
+_YOU = re.compile(r"\b(you|your|yourself)\b", re.I)
+
+
+def revoke(text):
+    """True when the line takes a permission back from ANI."""
+    return any(p.search(text) for p in REVOKE_C) and not (_NOT_REVOKE.search(text) and not _YOU.search(text))
 # Words that might need a capability, or might not ("check my grammar", "find a word for..."): ask the model.
 UNCLEAR = [r"\bcheck\b", r"\bfind\b", r"\bdownload\b", r"\bsend\b", r"\bopen\b", r"\bsave\b", r"\bemail\b",
            r"\blatest\b", r"\btoday'?s\b", r"\bright now\b"]
@@ -141,7 +158,7 @@ def classify(text):
     """One of INTENTS, "forget", "memory_owner", or "unclear"."""
     if any(p.search(text) for p in MEMORY_OWNER_C):
         return "memory_owner"
-    if any(p.search(text) for p in REVOKE_C):
+    if revoke(text):
         return "permission"
     for intent in ("forget", "permission", "speech", "internet", "files", "computer"):
         if any(p.search(text) for p in COMPILED[intent]) or (intent == "internet" and live_fact(text)):
@@ -376,6 +393,8 @@ FIXED["ask_plain"] = {
 for _k, _v in {
     "files_upgrade": "To read your files, I need to upgrade to the newer version of ANI.",
     "ask_owner": "My internet is off. Only the owner of this computer can turn it on.",
+    "ask_at_window": "My internet is off. It can only be turned on at my own chat window on this computer, not "
+                     "from here.",
     "grant_no": "OK. My internet stays off.",
     "grant_nothing_asked": "I had not asked about the internet, so nothing was turned on.",
     "grant_once_next": "OK. I will use the internet for your next question only. What would you like me to look up?",
@@ -419,7 +438,7 @@ def permission_what(text):
     what = next((n for n in ("internet", "files", "computer") if any(p.search(text) for p in COMPILED[n])), None)
     if what is None and FOLDERS[0][0].search(text):
         what = "files"
-    return what, any(p.search(text) for p in REVOKE_C)
+    return what, revoke(text)
 
 
 # The person's answer to ANI's internet question (ask_query / ask_plain). Read from what the person typed, never
