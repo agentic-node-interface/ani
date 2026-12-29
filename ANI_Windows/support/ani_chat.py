@@ -55,17 +55,23 @@ URL = "http://127.0.0.1:8080"
 RESTART = 42
 
 MAX_FACTS = 30          # facts kept
-ANI_NAME_KIND = "ani-name"   # the facts line that holds the name the owner gave ANI (intent step)
+ANI_NAME_KIND = "ani-name"   # facts lines that hold the names ANI was given (intent step), one each, in order
 RECENT_ENTRIES = 12     # lines of the most recent day given to the model
 ENTRY_CHARS = 220       # each of those lines is cut to this length
 HISTORY_CHARS = 5000    # this session's chat given to the model, newest kept
 
 INTRO = ("I am ANI, a chatbot running on your computer. Right now I can't see any of your files or reach the "
          "internet. I can only chat with you here. You can give me permission to do more later.")
+# ANI's list of names, in the governor's words (governor.py, Phil 2026-12-28 20:55, v1): the model gets the list and
+# does all the wording. A rename only adds a name; for that turn the model is told so.
+NAMES = "This is your list of names: %s. Any of them is acceptable."
+NAME_ADDED = "OK, %s is on your list of names."
+NAME_NOT_ADDED = ("The person asked to call you %s, but it could not be added to your list of names right now, because "
+                  "your memory cannot be written here. Tell them so, with that reason.")
 LOCKED = "I have memories from before, but I can't open them right now: the key that opens them is not here or does not fit. I can still chat, and I won't touch them."
 
 SYS = (
-    'Your name is ANI. You are a chatbot running on this computer. You cannot see any files on this computer and '
+    NAMES % "ANI" + ' You are a chatbot running on this computer. You cannot see any files on this computer and '
     'you cannot reach the internet. You can only chat with the person here. Answer the question that was asked. '
     'Keep every answer short: one to three sentences, in plain words. Do not use lists, bullet points, headings '
     'or bold text unless the person asks for them. Give a longer answer only when the person asks you for more '
@@ -73,25 +79,31 @@ SYS = (
     'it. Do not introduce yourself unless asked. If asked who you are or what you are, say exactly: "' + INTRO +
     '" Add nothing to that. If asked how to give you permission, or how to let you do more, say: "That is coming '
     'soon. For now I can only chat." If asked your name, say: "I am ANI." If asked what ANI stands for, say: '
-    '"Agentic Node Interface." Only if the person asks what you are built on, which model you are, or who made '
-    'the model, say: "I am ANI, built on the Gemma model from Google." Otherwise never mention Gemma or Google. '
-    'Never say that your name is Gemma. You keep a memory of your chats with this person. It is stored encrypted '
+    '"Agentic Node Interface." You keep a memory of your chats with this person. It is stored encrypted '
     'on this computer and nowhere else. If the person wants you to forget them, tell them to type: forget '
     'everything'
 )
 
 
-def system_text(ani_name="ANI"):
-    """SYS with the name the owner gave ANI (intent step, rename of ANI). "ANI" gives SYS unchanged."""
-    if not ani_name or ani_name == "ANI":
-        return SYS
-    return (SYS.replace("Your name is ANI.", "Your name is %s. You are an ANI (Agentic Node Interface)." % ani_name)
-               .replace('say: "I am ANI."', 'say: "I am %s."' % ani_name)
-               .replace('"' + INTRO + '"', '"' + intro(ani_name) + '"'))
+def system_text(names=("ANI",)):
+    """SYS with ANI's list of names, in list order (governor Governor.system())."""
+    return SYS.replace(NAMES % "ANI", NAMES % ", ".join(names))
 
 
-def intro(ani_name="ANI"):
-    return INTRO if not ani_name or ani_name == "ANI" else INTRO.replace("I am ANI,", "I am %s, an ANI," % ani_name)
+# "What are you built on?", "Which model are you?", "Are you Gemma?": the governor's own fixed answer (governor.py
+# own_answer, task d99f1eca), so the prompt never names the base model. Same patterns, same words.
+MODEL_ANSWER = "I am ANI, built on the Gemma model from Google."
+MODEL_Q = re.compile(r"\bwhat are you (built|based|running) on\b|\bwhich (ai )?model\b|\bwhat (ai )?model\b|"
+                     r"\bwhat llm\b", re.I)
+MODEL_MAKER_Q = re.compile(r"\b(?:gemma|google|deepmind)\b[^.!?]{0,40}\b(?:made?|make|created?|built|build|trained?|"
+                           r"developed?|wrote) (?:you|u)\W*$|"
+                           r"\b(?:you|u)\b[^.!?]{0,20}\b(?:made|created|built|trained|developed|written) by "
+                           r"(?:the )?(?:gemma|google|deepmind)\b|"
+                           r"\bare (?:you|u) (?:really |actually |just )?(?:(?:a|an|from|by) )?(?:gemma|google)\b", re.I)
+
+
+def model_question(line):
+    return bool(MODEL_Q.search(line) or MODEL_MAKER_Q.search(line))
 
 
 def now_utc():
@@ -248,21 +260,34 @@ class Memory:
         names = [parse(l)[2] for l in self.facts if parse(l)[1] == "name"]
         return names[-1] if names else ""
 
-    def ani_name(self):
-        """The name the owner gave ANI (fact kind "ani-name"), or "ANI"."""
-        names = [parse(l)[2] for l in self.facts if parse(l)[1] == ANI_NAME_KIND]
-        return names[-1] if names else "ANI"
+    def names(self):
+        """ANI's list of names (governor identity.names(), Phil 2026-12-28 20:55, v1): "ANI" first, then each name
+        it was given (fact kind "ani-name"), in the order given. A memory from before the list has one such fact,
+        so it reads as [ANI, that name]."""
+        out = ["ANI"]
+        for l in self.facts:
+            if parse(l)[1] == ANI_NAME_KIND and parse(l)[2].lower() not in [n.lower() for n in out]:
+                out.append(parse(l)[2])
+        return out
 
-    def set_ani_name(self, name):
-        """ANI's new name (intent step): one, replacing the old one, kept with the facts. Known at once for this
-        chat; on disk when memory works (held like a turn until then). True when it is on disk."""
-        self.facts = [l for l in self.facts if parse(l)[1] != ANI_NAME_KIND]
-        if name and name != "ANI":
-            self.facts.insert(0, "%s | %s | %s" % (stamp(), ANI_NAME_KIND, name))
-        if not self.on:
-            return False
+    def add_name(self, word):
+        """A rename request: the name goes on the END of ANI's list, if it is not on it already (any case), as the
+        governor's identity.add_name. Returns the name as listed, or "" when the word is not one acceptable name.
+        Raises OSError when the list cannot be kept (memory off or locked). Otherwise it is written at once, or held
+        like a turn and written as soon as memory works."""
+        name = valid_name(word)
+        if not name:
+            return ""
+        have = [n for n in self.names() if n.lower() == name.lower()]
+        if have:
+            return have[0]
+        if not self.on or self.state == "locked":
+            raise OSError("ANI's memory cannot be written")
+        at = [i for i, l in enumerate(self.facts) if parse(l)[1] == ANI_NAME_KIND]
+        self.facts.insert(at[-1] + 1 if at else 0, "%s | %s | %s" % (stamp(), ANI_NAME_KIND, name))
         self.facts_unwritten = True
-        return self.flush()
+        self.flush()
+        return name
 
     def told_name(self, name):
         """The person's name from a line the fixed patterns did not read ("I go by Phil"; intent step). The caller
@@ -706,13 +731,6 @@ _CAP_WORD = re.compile(r"(?<=\s)[A-Z][^\W\d_]+")
 _NAME_ASKED = re.compile(r"\bname\b[^?]*\?\s*$|\bto give me a name\b[^?\n]*$", re.I)
 _HINT = re.compile(r"\bto give me a name\b[^?\n]*$", re.I)
 _CALL = re.compile(r"([A-Za-z][A-Za-z0-9 _-]{0,40}?)\s*\((.*?)\)", re.S)
-# "go by Bob": an order that opens with a naming word, ends with the name and names nobody. The model writes
-# target="user" for every such line, "go by Walmart" too, so ANI asks first (governor intent.py, task be7edb73).
-_ORDER = re.compile(r"\s*(?:(?:please|ok|okay|hey|now|so)[\s,]+)*(?:name[ds]?|rename|call(?:ed)?|go(?:es)? by)\b", re.I)
-_TAIL = re.compile(r"(?:[\s,]+(?:please|now|from now on|then|ok|okay))*[\s.!]*$", re.I)
-NAME_OFFER = "Do you want my name to be %s? (yes or no)"
-_YES = re.compile(r"\W*(?:yes|yeah|yep|yup|y|ok|okay|sure|please|please do|go ahead|do it|yes please)\W*$", re.I)
-_NO = re.compile(r"\W*(?:no|nope|nah|n|no thanks|no thank you|don't|do not)\W*$", re.I)
 _ONE_NAME = re.compile(r"[^\W\d_]{1,20}(?:['-][^\W\d_]{1,20})?")
 WANTED = os.environ.get("ANI_WANTED_FILE", os.path.join(MEM, "wanted-functions.jsonl"))
 
@@ -731,11 +749,6 @@ def valid_name(word):
     if len(w) > 20 or not _ONE_NAME.fullmatch(w) or w.lower() in NOT_NAMES:
         return ""
     return w[:1].upper() + w[1:]
-
-
-def offer_answer(line):
-    """The person's answer to NAME_OFFER: True for yes, False for no, None for anything else."""
-    return True if _YES.match(line or "") else False if _NO.match(line or "") else None
 
 
 def person_name(name):
@@ -820,10 +833,6 @@ def accept_call(fn, args, line, prev=""):
         # whichever target the model wrote (governor 24c9495, task be2442f1).
         if target == "user" and answering and _HINT.search((prev or "")[-200:]) and not _ME.search(line):
             target = "agent"
-        if (target == "user" and not answering and not _ME.search(line) and not _YOU.search(line)
-                and valid_name(written) and written[:1].isupper() and _ORDER.match(line)
-                and _TAIL.fullmatch(line[line.lower().rfind(written.lower()) + len(written):])):
-            return fn, {"target": "agent", "name": name, "ask": True}      # "go by Bob": ask before naming ANI
         if target == "agent" and not (_YOU.search(line) or answering):
             return None
         if target == "user" and not _ME.search(line):
@@ -863,9 +872,23 @@ def restated(line, prev=""):
         return ""
 
 
+def name_given(mem, word):
+    """A rename request: the name goes on the end of ANI's list (Memory.add_name), and for this turn the model is
+    told so (mem.name_note, read by the system message). No fixed reply: the model answers the line as usual. A list
+    that cannot be kept gets a note with the reason. As the governor's Governor.name_given."""
+    try:
+        name = mem.add_name(word)
+    except OSError:
+        name, mem.name_note = "", NAME_NOT_ADDED % valid_name(word)
+    if name:
+        mem.name_note = NAME_ADDED % name
+    return name
+
+
 def intent_reply(mem, line, prev=""):
-    """(reply, kind) for a line the model restates as a call this program has and that fits the person's words,
-    else None for "answer as usual". kind "agent" is a rename of ANI (not a fact about the person), else "fixed"."""
+    """(reply, "fixed") for a line the model restates as a call this program has and that fits the person's words,
+    else None for "answer as usual". A rename of ANI adds the name to its list (name_given) and is answered as usual.
+    An order that names nobody ("go by Bob") is not acted on (Phil 2026-12-28 20:55: no yes/no question)."""
     fn, args = read_call(restated(line, prev))
     if not fn:
         return None
@@ -876,13 +899,9 @@ def intent_reply(mem, line, prev=""):
     if call is None:
         return None
     fn, args = call
-    if args.get("ask"):                         # "go by Bob" names nobody: the chat loop names ANI only on a yes
-        return NAME_OFFER % args["name"], "offer", args["name"]
     if fn == "rename" and args["target"] == "agent":
-        if mem.state == "locked":
-            return "I can't change my name right now: I could not open my memory. I am %s." % mem.ani_name(), "agent"
-        mem.set_ani_name(args["name"])
-        return "Thank you. From now on my name is %s." % args["name"], "agent"
+        name_given(mem, args["name"])
+        return None
     if fn == "rename":
         if not mem.on or mem.state == "locked":
             return None
@@ -974,8 +993,8 @@ def show_memory(mem, arg):
             print("  %s  %s: %s" % (local(ts), "You" if who == "YOU" else "ANI", text))
         mem.asked.append((arg, lines))
         return
-    if mem.ani_name() != "ANI":
-        print("\nMy name: %s (you gave it to me)." % mem.ani_name())
+    if len(mem.names()) > 1:
+        print("\nMy names: %s." % ", ".join(mem.names()))
     about = [l for l in mem.facts if parse(l)[1] != ANI_NAME_KIND]
     print("\nWhat I remember about you:")
     if not about:
@@ -1029,7 +1048,7 @@ def save_note(mem, saved):
 
 def keep_turn(mem, line, answer, learn=True):
     """Every question and answer goes to the day file the moment it is shown (task b580251c, Phil 12-27: after a
-    crash ANI remembered one thing). learn=False: ANI being given a name, not a fact about the person."""
+    crash ANI remembered one thing). learn=False: a line that gave ANI a name, not a fact about the person."""
     note = save_note(mem, mem.save_turn(line, answer, learn=learn))
     if note:
         print("\n" + note)
@@ -1049,8 +1068,9 @@ def chat(mem):
 
 def _chat(mem):
     history = []
-    offered = ""                            # the name in ANI's "Do you want my name to be Bob?", for one turn
-    system = lambda: {"role": "system", "content": system_text(mem.ani_name()) + mem.for_model()}
+    mem.name_note = ""                      # "OK, Bob is on your list of names.": for one line only
+    system = lambda: {"role": "system", "content": system_text(mem.names()) + mem.for_model() +
+                      ("\n" + mem.name_note if mem.name_note else "")}
     if mem.state == "first" and mem.on and not mem.can_save:
         print("\nNote: ANI's memory could not be set up, so this chat will not be remembered.")
     elif mem.state == "locked":
@@ -1085,6 +1105,7 @@ def _chat(mem):
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
+        mem.name_note = ""
         if not line:
             continue
         mem.tr_line = line
@@ -1122,40 +1143,20 @@ def _chat(mem):
         hold()                              # from here to the next prompt typed keys are kept, not shown
         prev = history[-1]["content"] if history else ""
         got = None
-        said = offer_answer(line) if offered else None
-        if said is not None:                # the answer to "Do you want my name to be Bob?"
-            name, offered = offered, ""
-            if not said:
-                answer = "Okay. I am still %s." % mem.ani_name()
-            elif mem.state == "locked":
-                answer = "I can't change my name right now: I could not open my memory. I am %s." % mem.ani_name()
-            else:
-                mem.set_ani_name(name)
-                answer = "Thank you. From now on my name is %s." % name
-            print("\n" + answer)
-            history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
-            keep_turn(mem, line, answer, learn=False)
-            continue
-        offered = ""
-        if p not in ("who are you", "what are you") and worth_asking(line, prev):
+        if p not in ("who are you", "what are you") and model_question(line):
+            got = MODEL_ANSWER, "fixed"     # what ANI is built on: the governor's fixed line, never the prompt's
+        elif p not in ("who are you", "what are you") and worth_asking(line, prev):
             # No fixed rule took it, and it may be a command to ANI in the person's own wording (task 15bfb51d).
             try:
                 got = intent_reply(mem, line, prev)
             except KeyboardInterrupt:       # Ctrl+C while the model restates: stops this turn, as for an answer
                 print()
                 continue
-            if got and got[1] == "offer":
-                offered, got = got[2], (got[0], "agent")
-            if got and got[1] == "agent":   # ANI's new name: saved as a turn, never read as a fact about the person
-                print("\n" + got[0])
-                history += [{"role": "user", "content": line}, {"role": "assistant", "content": got[0]}]
-                keep_turn(mem, line, got[0], learn=False)
-                continue
         if got:
             answer = got[0]
             print("\n" + answer)
         elif p in ("who are you", "what are you"):
-            answer = intro(mem.ani_name())  # the approved wording, word for word
+            answer = INTRO                  # the approved wording, word for word
             print("\n" + answer)
         else:
             print()
@@ -1170,7 +1171,7 @@ def _chat(mem):
                 return 1
             print()
         history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
-        keep_turn(mem, line, answer)
+        keep_turn(mem, line, answer, learn=not mem.name_note)   # a line naming ANI is not a fact about the person
 
 
 if __name__ == "__main__":

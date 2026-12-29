@@ -103,7 +103,7 @@ check("on: every line the person typed, in order",
       [r["question"] for r in got])
 check("on: the model's answer is kept whole, with its line breaks",
       len(got) > 2 and got[2]["answer"] == "Line one.\n\nLine two.", got[2:3])
-check("on: a fixed answer (who are you) is kept too", len(got) > 3 and got[3]["answer"] == c.intro(mem.ani_name()),
+check("on: a fixed answer (who are you) is kept too", len(got) > 3 and got[3]["answer"] == c.INTRO,
       got[3:4])
 check("on: the reply to /transcript on is the first row", got and got[0]["answer"] == c.TRANSCRIPT_ON, got[:1])
 check("on: the reply to /transcript counts the chat being written",
