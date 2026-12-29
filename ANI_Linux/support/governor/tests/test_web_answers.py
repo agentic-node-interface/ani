@@ -288,13 +288,19 @@ classify = REAL_CLASSIFY
 for line in ("Is bitcoin up or down today?", "Is bitcoin up or down?", "What is the price of gold today?",
              "How is the stock market doing today?", "What's the exchange rate right now?", "What was the score last night?",
              "Who won the game last night?", "Are gas prices up this week?", "What are mortgage rates currently?",
-             "How's traffic on the 403 right now?", "What is ethereum worth at the moment?", "Did the Dow go up today?"):
+             "How's traffic on the 403 right now?", "What is ethereum worth at the moment?", "Did the Dow go up today?",
+             "How much is bitcoin?", "What's the bitcoin price?", "Can you tell me the bitcoin price today?"):
     check("a live fact asked for now goes to the internet gate: %s" % line, classify(line) == "internet", classify(line))
 for line in ("What is bitcoin?", "How do stocks work?", "What is the airspeed velocity of a swallow?",
              "What should I cook tonight?", "What is an exchange rate?", "How is a credit score calculated?",
              "What game should I play tonight?", "I feel tired today.", "What day is it today?", "Explain interest rates simply.",
              "Is the elevator up or down?", "Tell me a joke right now.", "How did the Romans set prices?",
-             "My heart rate was high yesterday."):
+             "My heart rate was high yesterday.",
+             # statements about the person's own day (trailblazer review 12-29)
+             "I got a great score on my exam today!", "My credit score dropped yesterday.", "Traffic was terrible today.",
+             "Prices are so high this week.", "I sold my stocks yesterday, was that dumb?", "He shares his lunch with me today.",
+             "Today I learned how interest rates work.", "I bought bitcoin yesterday.",
+             "The market was busy this morning, I got fresh bread.", "My test scores so far are 80 and 90, what is the average?"):
     check("not a live fact: %s" % line, classify(line) != "internet", classify(line))
 for a in ("According to a web search, Bitcoin is currently up.", "Top results for \"bitcoin price today\":",
           "A web search shows the price is up.", "According to the search, it rained."):

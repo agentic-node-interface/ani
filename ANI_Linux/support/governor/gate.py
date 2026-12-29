@@ -67,7 +67,7 @@ def memory_owner_lang(text, lang):
 _LIVE_WHEN = (r"(?:today|right now|currently|at the moment|this (?:morning|afternoon|evening|week)|tonight|last night|"
               r"yesterday|so far)")
 _LIVE_MARKET = r"(?:bitcoin|btc|ethereum|crypto\w*|dogecoin|stocks?|the market|stock market|dow(?: jones)?|nasdaq|s&p(?: 500)?|tsx)"
-_LIVE_WHAT = (r"(?:bitcoin|btc|ethereum|crypto\w*|dogecoin|stocks?|shares|share price|stock market|the market|markets|"
+_LIVE_WHAT = (r"(?:bitcoin|btc|ethereum|crypto\w*|dogecoin|stocks?|share price|stock market|the market|markets|"
               r"dow(?: jones)?|nasdaq|s&p(?: 500)?|tsx|prices?|exchange rate|interest rates?|mortgage rates?|gas prices|"
               r"scores?|traffic)")
 RULES = {
@@ -93,12 +93,7 @@ RULES = {
                  r"\bcherche(r)?\b", r"\ben ligne\b", r"\bsuche\b", r"\bnachschlagen\b", r"\bwetter\b",
                  r"\bclima\b", r"\bmétéo\b", r"\bnoticias\b",
                  # replay of the 12-14 generated testset: these went to the model as plain chat
-                 r"\bforecast\b", r"\b(most recent|latest) (news|updates?|headlines)\b", r"\bquel temps\b"] + [
-                 # a live fact asked for now: with the internet off the model offered a search it cannot run and once
-                 # made up its result ("According to a web search, Bitcoin is currently up", task 22c5f738).
-                 r"\b%s\b[^.?!\n]{0,40}\b%s\b" % (_LIVE_WHAT, _LIVE_WHEN), r"\b%s\b[^.?!\n]{0,40}\b%s\b" % (_LIVE_WHEN, _LIVE_WHAT),
-                 r"\b%s\b[^.?!\n]{0,30}\bup or down\b" % _LIVE_MARKET,
-                 r"\bwho won\b[^.?!\n]{0,40}\b(?:last night|today|tonight|yesterday)\b"],
+                 r"\bforecast\b", r"\b(most recent|latest) (news|updates?|headlines)\b", r"\bquel temps\b"],
     "files": [r"\bfiles?\b", r"\bfolders?\b", r"\bdocuments?\b", r"\bmy (photos|pictures|downloads|desktop)\b",
               r"\b\w+\.(pdf|docx?|txt|csv|xlsx?|jpe?g|png)\b", r"\barchivos?\b", r"\bfichiers?\b",
               r"\bdatei(en)?\b", r"\bdossiers?\b", r"\bordner\b"],
@@ -107,6 +102,27 @@ RULES = {
                  r"\bon my (computer|pc|laptop|mac)\b", r"\brun (this|the|a) (command|program|script)\b",
                  r"\bclick\b", r"\binstala(r)?\b", r"\binstaller\b", r"\binstallieren\b"],
 }
+# A live fact asked for now: with the internet off the model offered a search it cannot run and once made up its result
+# ("According to a web search, Bitcoin is currently up", task 22c5f738). Only a QUESTION about the thing itself: a
+# statement about the person's own day ("I got a great score on my exam today!", "Traffic was terrible today.") is chat
+# (trailblazer review 12-29), and so is a question about their own things ("My test scores so far are 80 and 90, what is
+# the average?"). A market price needs no when-word: "How much is bitcoin?" can only be answered live.
+LIVE = [r"\b%s\b[^.?!\n]{0,40}\b%s\b" % (_LIVE_WHAT, _LIVE_WHEN), r"\b%s\b[^.?!\n]{0,40}\b%s\b" % (_LIVE_WHEN, _LIVE_WHAT),
+        r"\b%s\b[^.?!\n]{0,30}\bup or down\b" % _LIVE_MARKET,
+        r"\bwho won\b[^.?!\n]{0,40}\b(?:last night|today|tonight|yesterday)\b",
+        r"\b(?:how much (?:is|are)|price of|value of)\b[^.?!\n]{0,20}\b%s\b" % _LIVE_MARKET,
+        r"\b%s(?:'s)?\s+(?:price|value|worth)\b" % _LIVE_MARKET, r"\b%s\b[^.?!\n]{0,20}\bworth\b" % _LIVE_MARKET]
+LIVE_C = [re.compile(p, re.I) for p in LIVE]
+_QUESTION = re.compile(r"\?|^\s*(?:what|what's|whats|how|how's|is|are|was|were|did|does|do|who|which|where|when|"
+                       r"can you tell|could you tell|tell me)\b", re.I)
+_PERSONAL = re.compile(r"\b(?:i|i'm|i've|i'd|my|mine|we|our|us|he|she|his|her|they|their)\b", re.I)
+
+
+def live_fact(text):
+    """A question asking for something that changes by the hour, about the thing itself, not about the person's day."""
+    return bool(_QUESTION.search(text)) and not _PERSONAL.search(text) and any(p.search(text) for p in LIVE_C)
+
+
 # Taking a permission back: checked before the "allow" rules, inside a permission request or on its own.
 REVOKE = [r"\b(don'?t|do not|never) (let|allow) you\b", r"\bstop (using|going on) (the )?(internet|web)\b", r"\b(revoke|take away|disallow|forbid|block)\b",
           r"\b(stop|disable|remove|turn off|switch off)\b[^.?!]*\b(you|your)\b[^.?!]*"
@@ -128,7 +144,7 @@ def classify(text):
     if any(p.search(text) for p in REVOKE_C):
         return "permission"
     for intent in ("forget", "permission", "speech", "internet", "files", "computer"):
-        if any(p.search(text) for p in COMPILED[intent]):
+        if any(p.search(text) for p in COMPILED[intent]) or (intent == "internet" and live_fact(text)):
             return intent
     if any(p.search(text) for p in UNCLEAR_C):
         return "unclear"
