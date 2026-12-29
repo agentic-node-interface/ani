@@ -223,7 +223,9 @@ for said, want in (("my surname is van der Berg", "Van der Berg"), ("my name is 
                                                                    "Pieter van der Berg Jansen"),
                    ("my name is Ana de", "Ana"), ("soy Ana de México", "Ana"), ("my name is van", "Van"), ("my name is Phil Bell", "Phil Bell")):
     check("particle: %r -> %r" % (said, want), name_of(said) == want, name_of(said))
-for said, want in (("my name is Phil I like tea", "Phil"), ("call me Phil Thanks", "Phil")):
+for said, want in (("my name is Phil I like tea", "Phil"), ("call me Phil Thanks", "Phil"),
+                   ("my name is Phil Hello there", "Phil"), ("call me Ana Hi", "Ana"),
+                   ("my name is Jos\u00e9 \u00c1lvarez", "Jos\u00e9 \u00c1lvarez")):
     check("'I' and 'thanks' end a name (task 96221766): %r" % said, name_of(said) == want, name_of(said))
 for said in ("I am de", "my name is la", "I am le tired", "soy de México"):
     check("particle alone is no name: %r" % said, name_of(said) is None, name_of(said))

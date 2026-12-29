@@ -127,7 +127,9 @@ check("past MAX_NAMES the first (greeting) name stays", len(got) == ani.MAX_NAME
 for said, want in (("my name is Maria de la Cruz", "Maria de la Cruz"), ("my name is Phil Bell", "Phil Bell"),
                    ("I am called Ana Lopez Garcia Ruiz", "Ana Lopez Garcia"), ("my name is Phil I like tea", "Phil"),
                    ("call me Phil Thanks", "Phil"), ("my name is Phil and I like tea", "Phil"),
-                   ("my name is phil bell", "Phil"), ("my name is Phil Monday", "Phil")):
+                   ("my name is phil bell", "Phil"), ("my name is Phil Monday", "Phil"),
+                   ("my name is Jos\u00e9 \u00c1lvarez", "Jos\u00e9 \u00c1lvarez"),
+                   ("my name is Phil Hello there", "Phil"), ("call me Ana Hi", "Ana")):
     check("whole name (task 96221766): %r -> %r" % (said, want), dict(ani.find_facts(said)).get("name") == want)
 check("questions are not taken as facts", ani.find_facts("do you think I like jazz?") == [])
 check("'call me later' is not a name", ani.find_facts("call me later") == [])

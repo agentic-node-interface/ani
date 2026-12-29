@@ -193,7 +193,7 @@ def decrypt(path):
 NOT_NAMES = {"later", "back", "when", "if", "tomorrow", "maybe", "a", "an", "the", "not", "now", "please",
              "anytime", "sometime", "soon", "again", "on", "at", "in", "so", "very", "just",
              "today", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
-             "morning", "evening", "afternoon", "i", "thanks", "thank"}
+             "morning", "evening", "afternoon", "i", "thanks", "thank", "hello", "hi", "hey"}
 # Lower-case words inside a surname (governor memory.NAME_PARTICLES): they join it only before a capitalised word.
 _PARTICLES = "van|von|der|den|de|del|della|degli|di|da|das|dos|do|du|la|le|les|ten|ter|bin|ibn"
 NAME_RE = re.compile(r"\b(?:my name is|my name's|my last name is|my surname is|my family name is|my first name is|"
@@ -234,7 +234,7 @@ def written_in(name, text):
 
 # The rest of a name after its first word (governor memory._name_after): up to two more capitalised words, each of
 # which may follow lower-case particles ("Phil Bell", "Maria de la Cruz", "Pieter van der Berg Jansen").
-MORE_NAME_RE = re.compile(r"[ \t]+((?:(?:%s)[ \t]+){0,3}[A-Z][\w'-]{0,30})" % _PARTICLES)
+MORE_NAME_RE = re.compile(r"[ \t]+((?:(?:%s)[ \t]+){0,3}([^\W\d_][\w'-]{0,30}))" % _PARTICLES)
 
 
 def whole_name(first, rest):
@@ -242,7 +242,7 @@ def whole_name(first, rest):
     name = first
     for _ in range(2):
         m = MORE_NAME_RE.match(rest)
-        if not m or m.group(1).split()[-1].lower().strip("'-") in NOT_NAMES:
+        if not m or not m.group(2)[0].isupper() or m.group(2).lower().strip("'-") in NOT_NAMES:   # any script
             break
         name += " " + m.group(1).strip("'-")
         rest = rest[m.end():]

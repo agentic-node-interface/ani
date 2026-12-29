@@ -289,7 +289,7 @@ NOT_MY_NAME = ("that's not my name|that is not my name|not my name|isn't my name
 # small words ("call me at", "I'm not"), states ("I'm tired"), and the nouns German capitalises ("ich bin Lehrer").
 NOT_NAMES = {
     "en": "a an the not now no please later back when if tomorrow tonight today soon again on at in so very just i "
-          "thanks thank "
+          "thanks thank hello hi hey "
           "maybe anytime sometime sometimes after before around by from with and or but to too also still really "
           "sure fine ok okay good great well sorry tired hungry thirsty sick busy bored ready done here there home "
           "going trying looking happy sad new old glad afraid confused lost late early alone this that what who "
