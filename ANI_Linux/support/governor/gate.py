@@ -62,6 +62,14 @@ def memory_owner_lang(text, lang):
     """The language of a "who owns my memory" question: the one whose pattern matched, else language()'s guess."""
     return next((k for k, v in MEMORY_OWNER_OTHER_C.items() if any(p.search(text) for p in v)), lang)
 
+# What changes by the hour, and the words that ask for it now: "Is bitcoin up or down today?", "What was the score last
+# night?". Both are needed: "What is bitcoin?" and "What should I cook tonight?" are chat (task 22c5f738).
+_LIVE_WHEN = (r"(?:today|right now|currently|at the moment|this (?:morning|afternoon|evening|week)|tonight|last night|"
+              r"yesterday|so far)")
+_LIVE_MARKET = r"(?:bitcoin|btc|ethereum|crypto\w*|dogecoin|stocks?|the market|stock market|dow(?: jones)?|nasdaq|s&p(?: 500)?|tsx)"
+_LIVE_WHAT = (r"(?:bitcoin|btc|ethereum|crypto\w*|dogecoin|stocks?|shares|share price|stock market|the market|markets|"
+              r"dow(?: jones)?|nasdaq|s&p(?: 500)?|tsx|prices?|exchange rate|interest rates?|mortgage rates?|gas prices|"
+              r"scores?|traffic)")
 RULES = {
     # Asking ANI to wipe its memory. The pod never erases memory (task c03b3ea8); the person does, on the host, with
     # ani-memory delete (memory.sh) or the uninstaller.
@@ -85,7 +93,12 @@ RULES = {
                  r"\bcherche(r)?\b", r"\ben ligne\b", r"\bsuche\b", r"\bnachschlagen\b", r"\bwetter\b",
                  r"\bclima\b", r"\bmétéo\b", r"\bnoticias\b",
                  # replay of the 12-14 generated testset: these went to the model as plain chat
-                 r"\bforecast\b", r"\b(most recent|latest) (news|updates?|headlines)\b", r"\bquel temps\b"],
+                 r"\bforecast\b", r"\b(most recent|latest) (news|updates?|headlines)\b", r"\bquel temps\b"] + [
+                 # a live fact asked for now: with the internet off the model offered a search it cannot run and once
+                 # made up its result ("According to a web search, Bitcoin is currently up", task 22c5f738).
+                 r"\b%s\b[^.?!\n]{0,40}\b%s\b" % (_LIVE_WHAT, _LIVE_WHEN), r"\b%s\b[^.?!\n]{0,40}\b%s\b" % (_LIVE_WHEN, _LIVE_WHAT),
+                 r"\b%s\b[^.?!\n]{0,30}\bup or down\b" % _LIVE_MARKET,
+                 r"\bwho won\b[^.?!\n]{0,40}\b(?:last night|today|tonight|yesterday)\b"],
     "files": [r"\bfiles?\b", r"\bfolders?\b", r"\bdocuments?\b", r"\bmy (photos|pictures|downloads|desktop)\b",
               r"\b\w+\.(pdf|docx?|txt|csv|xlsx?|jpe?g|png)\b", r"\barchivos?\b", r"\bfichiers?\b",
               r"\bdatei(en)?\b", r"\bdossiers?\b", r"\bordner\b"],
