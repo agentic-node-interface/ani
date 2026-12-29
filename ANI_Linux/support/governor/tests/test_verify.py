@@ -81,7 +81,7 @@ def fake_tool(name, caps, mem, line=""):
 
 def choose(prompt, allowed):
     PROMPTS.append(prompt)
-    key = ("kind" if "NEWS" in allowed else "agrees" if "Old answer:" in prompt
+    key = ("kind" if "WEB" in allowed else "agrees" if "Old answer:" in prompt
            else "stored" if "checked earlier" in prompt else "answers")
     return WORDS.get(key, "")
 
@@ -144,7 +144,7 @@ def daylog():
 
 
 # --- 1. the check --------------------------------------------------------------------------------------------------
-WORDS.update(kind="NEWS", answers="YES", agrees="NO")
+WORDS.update(kind="WEB", answers="YES", agrees="NO")
 out, gov = chat(Q)
 check("the answer comes first, then 'Let me verify that.', then the correction",
       -1 < out.find(SAYS[0]) < out.find("Let me verify that.") < out.find("Correction: Yes, the ferry Aldara sank"), out)
@@ -180,9 +180,13 @@ out, _ = chat(Q)
 check("nothing found: said so, still no claim", verify.FOUND_NOTHING in out and "Correction" not in out, out)
 RESULTS[0] = FOUND
 SEARCHED[:] = []; PROMPTS[:] = []
-WORDS.update(kind="FIXED")
+WORDS.update(kind="KNOW")
 out, _ = chat("Why do cats purr at night?")
 check("a settled question: no check, no search, nothing added", not SEARCHED and "verify" not in out, out)
+for kind, said in (("PRIVATE", "How much money is in my account?"), ("ACT", "Send Ana the bill"), ("OPEN", "Open the radio app")):
+    WORDS.update(kind=kind); SEARCHED[:] = []
+    out, _ = chat(said)
+    check("%s: never sent to a search engine by the check" % kind, not SEARCHED and "verify" not in out, out)
 PROMPTS[:] = []
 chat("Write a poem about the ferry news", "hello there")
 check("a writing task and a greeting are not even classified", not PROMPTS, PROMPTS)
@@ -193,7 +197,7 @@ check("the one-word pass fails: the answer stands as before", "verify" not in ou
 check("the correction does not open with 'According to the search results'",
       verify.no_lead("According to the search results, the ferry sank.") == "The ferry sank.")
 fresh_memory()
-WORDS.update(kind="NEWS", answers="YES", agrees="NO")
+WORDS.update(kind="WEB", answers="YES", agrees="NO")
 SAYS[0] = "I cannot search the web to find that."
 out, _ = chat(Q)
 check("ANI said it cannot look it up, and the governor did: no 'ask me to search the web' line",
@@ -209,7 +213,7 @@ check("a claim that names its subject still says what to search",
 SAYS[0] = "No, there are no credible reports of that. It never happened."
 
 # --- 2. the internet states ----------------------------------------------------------------------------------------
-WORDS.update(kind="NEWS", answers="YES", agrees="NO")
+WORDS.update(kind="WEB", answers="YES", agrees="NO")
 fresh_memory(); SEARCHED[:] = []
 NET[0] = (False, "turned off")
 out, gov = chat(Q)

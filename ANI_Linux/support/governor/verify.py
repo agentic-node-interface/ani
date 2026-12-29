@@ -3,7 +3,7 @@
 Found live: asked about a recent event, ANI said from its own memory that it never happened. The model's memory stops at
 its training; it cannot know. So ANI answers at once, as before, and then the GOVERNOR looks at the question:
 
-  fresh(line)          the model is asked, apart from the chat, whether the question is about news or settled things
+  fresh(line)          the model is asked, apart from the chat, which of five kinds the question is; only WEB is checked
   verdict(...)         after a web search: do the results answer the question at all, and do they agree with the answer?
   correction(...)      the answer from the results only, when they do not agree
   Store                corrections kept with their source and date, so a topic talked about for days is answered from
@@ -11,8 +11,10 @@ its training; it cannot know. So ANI answers at once, as before, and then the GO
 
 Plain code holds the gate: the model picks a word, it never opens the internet (governor.verify_answer).
 
-The prompts were measured 2026-12-29 on ANI's own model (Gemma 3n E2B Q4_K_M, temperature 0): KIND found 26 of 28
-questions that need fresh information (12 of 12 held out) with 0 false alarms in 32 (14 held out). Asking the verdict
+The prompts were measured 2026-12-29 on ANI's own model (Gemma 3n E2B Q4_K_M, temperature 0). KIND, on 113 held-out
+lines over 22 kinds of everyday internet use (fleet task ba740c0c): 46 of 49 questions that need the web found, 7 of 64
+others sent there; the first wording (NEWS or FIXED) found 30 of 49, with 3 of 64. A line sorted
+PRIVATE or ACT is not searched for (2 of the 19 such held-out lines were taken for WEB). Asking the verdict
 in two YES/NO steps was right 13 of 14; one three-way question was right 9 of 14 and called right answers wrong.
 
 The store is verified.age in the person's own memory folder, encrypted with the memory's key, one JSON record a line.
@@ -27,12 +29,22 @@ import re
 import memory
 import safetext
 
-KIND = ("Sort what a person said into one of two kinds.\n"
-        "NEWS = it is about events, politics, wars, people in office, companies, prices, laws, sports results, "
-        "schedules or anything else that changes over time.\n"
-        "FIXED = a greeting, feelings, a writing task, arithmetic, how to do something, the meaning of a word, "
-        "science or history that no longer changes.\n"
-        'The person said: "%s"\nAnswer with one word, NEWS or FIXED.')
+EXAMPLES = (("Will the ferry sail in this wind?", "WEB"), ("How do I sew on a button?", "KNOW"),
+            ("Is the bakery still open?", "WEB"), ("Mail the form to Ana", "ACT"), ("Who is the mayor of Lyon?", "WEB"),
+            ("What is a haiku?", "KNOW"), ("Did my refund arrive?", "PRIVATE"), ("Put on some rock music", "OPEN"),
+            ("What does a tent cost?", "WEB"), ("I feel great today", "KNOW"), ("Open Spotify", "OPEN"),
+            ("Which phone should I buy?", "WEB"))      # without these stock Gemma answers KNOW to most WEB lines
+ROUTES = ("WEB", "PRIVATE", "ACT", "OPEN", "KNOW")
+KIND = ("Sort what a person said into one of five kinds.\n"
+        "WEB = the answer changes over time or depends on the place: news, weather, sports, prices, opening hours, "
+        "rules and deadlines, who holds an office or a record, what is new, what people say about something.\n"
+        "PRIVATE = the answer is in the person's own accounts: their messages, bank, orders, bookings, health record.\n"
+        "ACT = do something for the person: send, call, post, buy, book, cancel, pay, submit.\n"
+        "OPEN = open a site or an app, or play music or video.\n"
+        "KNOW = talk, feelings, writing, translating, arithmetic, how to do something, what a word means, science or "
+        "history that no longer changes.\n"
+        "Examples:\n" + "".join('"%s" = %s\n' % e for e in EXAMPLES) +
+        'The person said: "%s"\nAnswer with one word: WEB, PRIVATE, ACT, OPEN or KNOW.')
 ANSWERS = "Question: %s\n%s\n\nDo these results answer the question? Answer with one word, YES or NO."
 AGREES = ("Question: %s\nOld answer: %s\n%s\n\nDo the results agree with the old answer? Answer with one word, YES "
           "or NO.")
@@ -100,9 +112,9 @@ def quoted(text, most=300):
 
 
 def fresh(line, choose):
-    """True when the question is about something that changes over time. choose(prompt, words) is the model's one-word
+    """True when the answer changes over time or with the place. choose(prompt, words) is the model's one-word
     pass; "" when it fails, and then nothing is checked."""
-    return candidate(line) and choose(KIND % quoted(line), ("NEWS", "FIXED")) == "NEWS"
+    return candidate(line) and choose(KIND % quoted(line), ROUTES) == "WEB"
 
 
 def verdict(line, answer, block, choose):
