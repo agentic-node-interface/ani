@@ -124,6 +124,11 @@ for i in range(ani.MAX_NAMES + 2):
 got = ani.Memory().person_names()
 check("past MAX_NAMES the first (greeting) name stays", len(got) == ani.MAX_NAMES and got[0] == first
       and ani.Memory().name() == first and got[-1] == "Name%s" % chr(65 + ani.MAX_NAMES + 1))
+for said, want in (("my name is Maria de la Cruz", "Maria de la Cruz"), ("my name is Phil Bell", "Phil Bell"),
+                   ("I am called Ana Lopez Garcia Ruiz", "Ana Lopez Garcia"), ("my name is Phil I like tea", "Phil"),
+                   ("call me Phil Thanks", "Phil"), ("my name is Phil and I like tea", "Phil"),
+                   ("my name is phil bell", "Phil"), ("my name is Phil Monday", "Phil")):
+    check("whole name (task 96221766): %r -> %r" % (said, want), dict(ani.find_facts(said)).get("name") == want)
 check("questions are not taken as facts", ani.find_facts("do you think I like jazz?") == [])
 check("'call me later' is not a name", ani.find_facts("call me later") == [])
 check("'remember that' keeps a note", ani.find_facts("Remember that my sister is Ann.") == [("note", "my sister is Ann")])

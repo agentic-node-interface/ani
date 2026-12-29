@@ -193,7 +193,7 @@ def decrypt(path):
 NOT_NAMES = {"later", "back", "when", "if", "tomorrow", "maybe", "a", "an", "the", "not", "now", "please",
              "anytime", "sometime", "soon", "again", "on", "at", "in", "so", "very", "just",
              "today", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
-             "morning", "evening", "afternoon"}
+             "morning", "evening", "afternoon", "i", "thanks", "thank"}
 # Lower-case words inside a surname (governor memory.NAME_PARTICLES): they join it only before a capitalised word.
 _PARTICLES = "van|von|der|den|de|del|della|degli|di|da|das|dos|do|du|la|le|les|ten|ter|bin|ibn"
 NAME_RE = re.compile(r"\b(?:my name is|my name's|my last name is|my surname is|my family name is|my first name is|"
@@ -232,6 +232,23 @@ def written_in(name, text):
     return bool(name and re.search(r"(?<!\w)%s(?!\w)" % re.escape(name), text, re.I))
 
 
+# The rest of a name after its first word (governor memory._name_after): up to two more capitalised words, each of
+# which may follow lower-case particles ("Phil Bell", "Maria de la Cruz", "Pieter van der Berg Jansen").
+MORE_NAME_RE = re.compile(r"[ \t]+((?:(?:%s)[ \t]+){0,3}[A-Z][\w'-]{0,30})" % _PARTICLES)
+
+
+def whole_name(first, rest):
+    """first (what NAME_RE read) and the words of the same name that follow it in rest."""
+    name = first
+    for _ in range(2):
+        m = MORE_NAME_RE.match(rest)
+        if not m or m.group(1).split()[-1].lower().strip("'-") in NOT_NAMES:
+            break
+        name += " " + m.group(1).strip("'-")
+        rest = rest[m.end():]
+    return name[:40]
+
+
 def find_facts(text):
     """Facts in something the person typed: (kind, text) pairs. Plain patterns, no model involved.
     ("not-name", NAME): the person said NAME is not theirs; ("not-name", ""): a name they did not write is not."""
@@ -243,7 +260,7 @@ def find_facts(text):
     # A name given in the same line ("that's not my name, my name is Rob") is read outside the rejection itself.
     m = (NAME_RE.search(text, wrong.end()) or NAME_RE.search(text[:wrong.start()])) if wrong else NAME_RE.search(text)
     if m and m.group(1).lower() not in NOT_NAMES:
-        name = m.group(1).strip("'-")
+        name = whole_name(m.group(1).strip("'-"), m.string[m.end():])
         found.append(("name", name[:1].upper() + name[1:]))
     m = KEEP_RE.search(text)
     if m:
