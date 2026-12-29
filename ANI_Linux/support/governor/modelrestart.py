@@ -1,7 +1,7 @@
 """The governor's side of a model server restart (task 6e92c5f1; model_restart.sh is the computer's side).
 
-The model server is boxed outside the governor's pod (run_pod.sh), so the governor only asks: it leaves one line, a
-random id, in ANI_MODELCTL_OUT/request, and the computer's side restarts the model's box and answers with the id
+The model server is boxed outside the governor's pod (run_pod.sh), so the governor only asks: it leaves an empty file
+named request.<random id> in ANI_MODELCTL_OUT, and the computer's side restarts the model's box and answers with the id
 and the result in ANI_MODELCTL_IN/done. Where those two folders are not given (the Mac and Windows launchers have
 no boxed model server, and a test run has none) available() is False and nothing is ever asked, so the stall line
 that promises a restart is never said there.
@@ -45,13 +45,9 @@ def request():
     """Ask the computer's side for a restart. The id, or None when there is nowhere to ask or the write failed."""
     if not available():
         return None
-    out = _dirs()[1]
     rid = secrets.token_hex(8)
-    tmp = os.path.join(out, ".request")
-    try:
-        with open(tmp, "w", encoding="ascii") as f:
-            f.write(rid + "\n")
-        os.replace(tmp, os.path.join(out, "request"))
+    try:                                    # the id is in the name; the file stays empty and is never read
+        os.close(os.open(os.path.join(_dirs()[1], "request." + rid), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     except OSError:
         return None
     return rid

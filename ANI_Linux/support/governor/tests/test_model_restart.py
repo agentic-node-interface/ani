@@ -2,8 +2,8 @@
 """The model server restart (task 6e92c5f1): the computer's side (model_restart.sh watch) and the governor's side
 (modelrestart.py) against each other, with a stand-in podman that only writes down what it was asked. No model, no
 network, no Podman. Covers: one request gives one `podman restart <pod>-model` and an answer with the same id; a
-second request within the gap is refused, not acted on; a request through a link, or one that is not a plain hex
-id, is removed and never acted on; no folders (the Mac and Windows launchers) means nothing is asked; wanted() asks
+second request within the gap is refused, not acted on; the id is taken from the file's name only, never its content
+(a link or a bad name is removed and never acted on); no folders (the Mac and Windows launchers) means nothing is asked; wanted() asks
 for "model" only, never for a 503 (still loading); wait_healthy() waits a 503 through and gives up at its deadline.
     python3 ANI_Linux/support/governor/tests/test_model_restart.py
 """
@@ -76,22 +76,34 @@ try:
     os.environ.update(ANI_MODELCTL_IN=IN, ANI_MODELCTL_OUT=OUT)
     check("folders given: available", modelrestart.available())
 
-    # A link planted as the request: removed, never read, never acted on.
-    os.symlink(SECRET, os.path.join(OUT, "request"))
-    check("link request removed", wait_for(lambda: not os.path.lexists(os.path.join(OUT, "request"))))
-    check("link request: no restart", calls() == [], calls())
-    check("link request: no answer", not os.path.exists(os.path.join(IN, "done")))
+    # Old style, the id in the content: never read, removed, nothing done.
+    with open(os.path.join(OUT, "request"), "w") as f:
+        f.write("0123456789abcdef\n")
+    check("an id inside the file is never used: removed", wait_for(lambda: not os.path.exists(os.path.join(OUT, "request"))))
+    check("an id inside the file: no restart, no answer", calls() == [] and not os.path.exists(os.path.join(IN, "done")),
+          calls())
+
+    # A link to a host file under a name with no valid id: removed (the link only), never read or acted on.
+    os.symlink(SECRET, os.path.join(OUT, "request.link"))
+    check("link with a bad name removed", wait_for(lambda: not os.path.lexists(os.path.join(OUT, "request.link"))))
+    check("link with a bad name: no restart, no answer", calls() == [] and not os.path.exists(os.path.join(IN, "done")),
+          calls())
     check("link target untouched", open(SECRET).read() == "0123456789abcdef0123\n")
 
-    # Not a hex id: removed, nothing done.
-    with open(os.path.join(OUT, "request"), "w") as f:
-        f.write("$(reboot)\n")
-    check("bad id removed", wait_for(lambda: not os.path.exists(os.path.join(OUT, "request"))))
+    # Not a hex id in the name: removed, nothing done.
+    bad = os.path.join(OUT, "request.$(reboot)")
+    open(bad, "w").close()
+    check("bad id in the name removed", wait_for(lambda: not os.path.exists(bad)))
     check("bad id: no restart", calls() == [], calls())
+    short = os.path.join(OUT, "request.abc123")
+    open(short, "w").close()
+    check("too short an id removed, no restart", wait_for(lambda: not os.path.exists(short)) and calls() == [], calls())
 
     # One real request: one restart of the model's box, and the answer carries the same id.
     rid = modelrestart.request()
     check("request() gives a 16-digit hex id", bool(rid) and len(rid) == 16, rid)
+    check("the request is an empty file named after the id", not os.listdir(OUT) or os.listdir(OUT) == ["request." + rid]
+          and os.path.getsize(os.path.join(OUT, "request." + rid)) == 0, os.listdir(OUT))
     got = modelrestart.result(rid, timeout=5)
     check("answer for the same id: rc=0", got == "rc=0", got)
     check("exactly one restart, of <pod>-model", calls() == ["restart -t 5 ani-test-model"], calls())

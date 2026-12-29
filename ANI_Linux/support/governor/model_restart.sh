@@ -3,14 +3,16 @@
 #
 # The model server runs in a box of its own, outside the governor's pod (run_pod.sh, "$POD-model"), so the governor
 # cannot restart it. When the cause checks find the model server not answering (and it is not just loading), the
-# governor leaves one line in its "out" folder: a request with a random id. This watcher sees it, removes it,
+# governor leaves an empty file in its "out" folder whose NAME carries a random id: request.<id>. This watcher sees
+# it, removes it,
 # restarts the model's box and leaves the id and the result in the "in" folder, which the governor can only read.
 #
 #   sh model_restart.sh watch      POD, MODELCTL_IN and MODELCTL_OUT set by run_pod.sh; stops when killed
 #
 # The most the governor can cause from here is a restart of the model server, at most once every MIN_GAP seconds.
-# The request is read only as a plain file (never through a link) and only as 16 to 32 hex digits; anything else is
-# removed and refused, so nothing the governor plants in "out" makes this script read or write another file.
+# The id is taken from the file's name only, never from what is in it (gonk/trailblazer review of 99f1e06: a check
+# for a plain file, then a read, leaves a moment in which the governor can swap in a link to any host file). A name
+# that is not request.<16 to 32 hex digits> is removed and refused, so nothing planted in "out" is ever read.
 MIN_GAP=${ANI_MODEL_RESTART_GAP:-60}
 POLL=${ANI_MODEL_RESTART_POLL:-1}
 
@@ -24,11 +26,14 @@ watch() {
   [ -n "$POD" ] && [ -d "$MODELCTL_IN" ] && [ -d "$MODELCTL_OUT" ] || exit 1
   last=0
   while :; do
-    req="$MODELCTL_OUT/request"
-    if [ -e "$req" ] || [ -L "$req" ]; then
-      id=""
-      [ -f "$req" ] && [ ! -L "$req" ] && id=$(head -c 64 "$req" | head -n 1)
+    for req in "$MODELCTL_OUT"/request*; do
+      [ -e "$req" ] || [ -L "$req" ] || continue        # no match: the pattern itself
+      id=${req##*/}
       rm -f "$req"
+      case "$id" in
+        request.*) id=${id#request.} ;;
+        *) id="" ;;
+      esac
       case "$id" in
         ''|*[!0-9a-f]*) id="" ;;
         *) [ ${#id} -ge 16 ] && [ ${#id} -le 32 ] || id="" ;;
@@ -43,7 +48,7 @@ watch() {
           answer "$id" "rc=$?"
         fi
       fi
-    fi
+    done
     sleep "$POLL"
   done
 }
