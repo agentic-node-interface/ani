@@ -28,8 +28,14 @@ the question still has no answer; nothing after that. A stall line is longer tha
 prints it as a line of its own. Not yet (slice 4): handing the prompt back under it while the model call goes on.
 
 Slice 5: at the alarm the cause checks (causes.py) run on a thread of their own, cause_check_s at most for all of
-them. The causes found go into the question's closing line in the miss log. They do not choose the stall line yet:
-the "model" line promises a restart, and that restart comes with slice 4."""
+them. The causes found go into the question's closing line in the miss log.
+
+Slice 4: the cause checks are told what the question needs (needs(): a web search or a page fetch is under way, so
+the internet and the search service are checked too). A cause found by the time the first stall line is due is said
+plainly in its place, once for a question (CAUSE_SAID), with Phil's line for it where he gave one; the give-up line
+names it too. The model's "unplug myself" line is not said yet: it promises a restart of the model server, and
+that restart is a later slice. A model server that answers 503 is still loading, which is said as such. The chat
+window hands the prompt back under the first stall line (status.Ticker, typeahead.offer)."""
 import datetime
 import json
 import os
@@ -111,7 +117,8 @@ def begin(turn):
         _turns.pop(turn, None)
         _turns[turn] = {"t0": time.monotonic(), "visible": None, "calls": 0, "stage": None, "quiet": None,
                         "replied": False, "alarmed": False, "q": os.urandom(4).hex(), "causes": [],
-                        "lines": 0, "next": None, "gave_up": False}
+                        "lines": 0, "next": None, "gave_up": False, "needs": {}, "found": {},
+                        "cause_said": False}
         if _watcher[0] is None or not _watcher[0].is_alive():
             _watcher[0] = threading.Thread(target=_watch, name="ani-sla", daemon=True)
             _watcher[0].start()
@@ -151,22 +158,40 @@ def _drop(turn):
             if t["alarmed"] else None)
 
 
+def needs(turn, internet=None, search=None):
+    """What this question needs from outside, told by the governor when it starts a web search or opens a page:
+    the cause checks at the alarm then look at the internet and the search service too. Once needed, needed for
+    the rest of the question."""
+    with _lock:
+        t = _turns.get(turn)
+        if t is not None:
+            if internet:
+                t["needs"]["need_internet"] = True
+            if search:
+                t["needs"]["need_search"] = True
+
+
 def _causes(turn, q):
-    """At the alarm, on its own thread: why is this question slow? Only the names of the causes found are kept,
-    for the question's closing line in the miss log. Any error here means no cause found, never a broken answer."""
+    """At the alarm, on its own thread: why is this question slow? The names of the causes found go into the
+    question's closing line in the miss log; what each check saw is kept only to choose the words said on screen.
+    Any error here means no cause found, never a broken answer."""
+    with _lock:
+        t = _turns.get(turn)
+        want = dict(t["needs"]) if t is not None else {}
     try:
         if cause_check is not None:
-            found = cause_check()
+            found = cause_check(**want)
         else:
             import causes
-            found = causes.check()
+            found = causes.check(**want)
         names = [str(c["cause"]) for c in found]
+        seen = {str(c["cause"]): str(c.get("detail", "")) for c in found}
     except Exception:
-        names = []
+        names, seen = [], {}
     with _lock:
         t = _turns.get(turn)
         if t is not None and t["q"] == q:
-            t["causes"] = names
+            t["causes"], t["found"] = names, seen
 
 
 def call(turn, stage):
@@ -240,6 +265,23 @@ def stalled(turn):
 
 
 GIVE_UP = "I still have no answer after %d seconds. Your question is still running."
+# A cause found by the checks, said plainly (agent wording, Phil has not seen it). The order is the order of blame
+# when more than one was found: without the internet the search fails too, and so on.
+CAUSE_SAID = (("internet", "The internet is not answering."),
+              ("search", "My search service is not answering."),
+              ("model", "My model is not answering."),
+              ("hardware", "This computer is very busy or short of memory or disk space."))
+LOADING = "My model is still loading."
+
+
+def _cause(t):
+    """(cause name, the plain sentence for it) for the first cause found for this question, or (None, "")."""
+    for name, words in CAUSE_SAID:
+        if name in t["found"]:
+            if name == "model" and "HTTP 503" in t["found"][name]:
+                return name, LOADING            # 503 from /health: the server is up and reading the model in
+            return name, words
+    return None, ""
 
 
 def said(turn):
@@ -263,12 +305,18 @@ def stall_due(turn, pick=None):
         if waited >= lim["give_up_s"]:
             t["gave_up"] = True
             t["lines"] += 1
-            return GIVE_UP % int(waited)
+            head, tail = (GIVE_UP % int(waited)).split(". ", 1)
+            return ". ".join(x for x in (head, _cause(t)[1].rstrip("."), tail) if x)
         due = t["next"] if t["next"] is not None else t["t0"] + lim["alarm_s"] + 3 * lim["dot_s"]
         if now < due:
             return None
         t["next"] = now + lim["next_line_s"]
         t["lines"] += 1
+        cause, words = (None, "") if t["cause_said"] else _cause(t)
+        if cause:
+            t["cause_said"] = True              # the cause is said once for a question; after it the lines rotate
+    if cause:
+        return " ".join(x for x in (STILL + "...", words, CAUSE_LINES.get(cause) if cause != "model" else "") if x)
     return stall_line(pick=pick)
 
 

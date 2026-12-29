@@ -377,11 +377,11 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
         if text:
             said.append(text)
             if show:
-                status.shown()             # the elapsed-time line goes before the first words (task 4f8f48b8)
-                sys.stdout.write(text)
+                head = status.shown()      # the elapsed-time line goes before the first words (task 4f8f48b8)
+                sys.stdout.write(head + text)   # head: "ani> " when the prompt had been handed back (task 6e92c5f1)
                 sys.stdout.flush()
                 if KEEPING[0]:
-                    SHOWN.append(text)
+                    SHOWN.append(head + text)
     with status.calling("answer"), post(want) as r:
         for raw in r:
             if not raw.startswith(b"data: ") or raw.strip() == b"data: [DONE]":
@@ -2207,6 +2207,13 @@ _print = print
 
 
 def print(*args, **kw):                                         # noqa: A001 (this module's own print, on purpose)
+    if kw.get("file") is None:
+        # A slow answer whose prompt was handed back (task 6e92c5f1, slice 4): the prompt goes and what is printed
+        # now stands under its own "ani> ". An empty line (after Ctrl+C) only takes the prompt away.
+        body = kw.get("sep", " ").join(str(a) for a in args)
+        head = status.output(head=bool(body.strip()))
+        if head:
+            args = (head + body.lstrip("\n"),)
     if KEEPING[0] and kw.get("file") is None:
         SHOWN.append(kw.get("sep", " ").join(str(a) for a in args) + kw.get("end", "\n"))
     _print(*args, **kw)
@@ -2455,14 +2462,21 @@ def _chat(gov):
     if KEEPING[0]:
         print("\n" + TRANSCRIPT_NOTE)
         del SHOWN[:]
+    carry = ""
     while True:
         transcript_turn(gov)
         try:
             # Keys typed while the last answer was coming (task 966372da): not shown then, not lost; they start
             # this line, and the person finishes it and presses Enter. Nothing typed mid-answer is sent by itself.
             status.end(status.CONSOLE)      # the last question is over: no elapsed-time line at the prompt
-            typed = typeahead.release()
-            line = typeahead.edit("\n> ", typed) if typed else again.read("\n> ", input)
+            typed = carry + typeahead.release()
+            carry = ""
+            line = typeahead.queued()       # sent at a prompt handed back during a slow answer: asked now, in order
+            if line is not None:
+                carry = typed               # letters typed after it and not sent start the next prompt line
+                print("\n> " + line)
+            else:
+                line = typeahead.edit("\n> ", typed) if typed else again.read("\n> ", input)
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -2470,6 +2484,7 @@ def _chat(gov):
             return selfrestart.RESTART_NOW
         line = line.strip()
         status.begin(status.CONSOLE)        # this question's stages and elapsed time (task 4f8f48b8)
+        status.asked(line)                  # quoted in a few words if its answer comes late (task 6e92c5f1)
         gov.name_note = ""                  # "OK, Bob is on your list of names." stands for one line only
         if not line:
             continue

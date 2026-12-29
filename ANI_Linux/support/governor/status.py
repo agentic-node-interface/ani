@@ -8,12 +8,21 @@ answer (writing the answer).
 
 The chat window shows the stage as "<word>... <N>s" on one line (Ticker), only while a model call runs, and wipes
 it before anything else is printed. The phone page reads the same record for its own question through
-GET /v1/status?turn=<id> (api.py). Nothing here is kept on disk or in memory after the turn ends."""
+GET /v1/status?turn=<id> (api.py). Nothing here is kept on disk or in memory after the turn ends.
+
+The slow answer (task 6e92c5f1, slice 4; Phil 2026-12-28 20:1x). Once a question has reached the model, the chat
+window's line is watched for the whole question, also between two model calls and under counted(): past the alarm
+it says "Still thinking", and under the first stall line the prompt is handed back (typeahead.offer), so the person
+can type while the answer is still on its way. Whatever the governor prints next for that question is the late
+answer: the prompt is taken away first and the answer goes under its own "ani> " (late()), with the question
+quoted in a few words when the person has typed something since."""
 import sys
 import threading
 import time
 
+import safetext
 import sla
+import typeahead
 
 STAGES = ("intent", "deep_intent", "answer")
 WORDS = {"intent": "Checking your request", "deep_intent": "Checking more closely", "answer": "Answering"}
@@ -43,6 +52,9 @@ def begin(turn=CONSOLE, owner=None):
     with _lock:
         _prune()
         _turns[turn] = {"owner": owner, "stage": None, "since": None, "tokens": 0, "calls": 0, "ended": None}
+    if turn == CONSOLE:
+        with TICKER.lock:           # a new question: the line under the prompt is not the ticker's yet
+            TICKER.free = TICKER.mute = False
     sla.begin(_clock())             # the question's clock for the time limits (task 6e92c5f1)
 
 
@@ -57,7 +69,53 @@ def end(turn=None):
     sla.end(clock)
     if turn == CONSOLE:
         TICKER.wipe()
+        typeahead.withdraw()        # a prompt handed back and never answered under: gone, its typed letters kept
+        _asked[0] = ""
     _local.turn = _local.clock = None
+
+
+_asked = [""]                   # the chat window's question, kept only while it is open, to quote under a late answer
+LATE = "ani> "
+FEW = 6                         # words of the question quoted with a late answer
+
+
+def asked(line):
+    """The chat window's question, for late(). Never logged, gone when the question ends."""
+    if getattr(_local, "turn", None) == CONSOLE:
+        _asked[0] = line
+
+
+def needs(internet=None, search=None):
+    """This question is searching the web or opening a page: the cause checks at the alarm look there too."""
+    sla.needs(_clock(), internet=internet, search=search)
+
+
+def late(head=True):
+    """The governor is about to print for the chat window's question. If the prompt was handed back, it is taken
+    off the screen and, with head, the answer's own opening is returned for the caller to print before its text:
+    "ani> ", or when the person typed anything at that prompt, "ani> (about "<the first words of the question>")"
+    and a new line. "" when no prompt was open."""
+    got = typeahead.withdraw()
+    if got is None:
+        return ""
+    sla.reply(CONSOLE)              # the first words are shown now: nothing more is drawn for this question
+    TICKER.wipe()
+    if not head:
+        return ""
+    text = LATE
+    if got["typed"]:
+        words = safetext.clean(_asked[0]).split()
+        text = '%s(about "%s")\n' % (LATE, " ".join(words[:FEW]) + ("..." if len(words) > FEW else ""))
+    return text
+
+
+def output(head=True):
+    """Called by the governor before it prints anything in the chat window. A "Still thinking" left on the line
+    between two model calls goes, and a handed-back prompt gives way to the late answer (late())."""
+    if getattr(_local, "turn", None) != CONSOLE:
+        return ""
+    TICKER.printing()
+    return late(head)
 
 
 def _prune():
@@ -105,6 +163,8 @@ class counted:
 
     def __enter__(self):
         sla.call(_clock(), self.stage)
+        if getattr(_local, "turn", None) == CONSOLE:
+            TICKER.watching()       # no elapsed-time line, but "Still thinking" past the alarm (slice 4)
         return self
 
     def __exit__(self, *_exc):
@@ -120,14 +180,17 @@ def quiet():
             t["calls"] -= 1
     sla.quiet(_clock())
     if turn == CONSOLE:
-        TICKER.wipe()
+        TICKER.wipe(final=False)    # the question goes on: a "Still thinking" stays through the gap to the next call
 
 
 def shown():
-    """The first words of the answer are about to be printed: the chat window's line goes (the call goes on)."""
+    """The first words of the answer are about to be printed: the chat window's line goes (the call goes on).
+    Returns the late answer's opening when the prompt had been handed back (late()), else ""."""
     if getattr(_local, "turn", None) == CONSOLE:
         sla.reply(CONSOLE)          # the reply has started: the 5 s and 10 s limits are read here (task 6e92c5f1)
         TICKER.wipe()
+        return late()
+    return ""
 
 
 def token(n=1):
@@ -162,14 +225,22 @@ def line(rec):
 
 
 class Ticker:
-    """The chat window's one status line. Drawn only on a real terminal and only while a model call runs; wiped
-    (carriage return + erase line) before the governor prints anything else. Off with ANI_TICKER=0."""
+    """The chat window's one status line. Drawn only on a real terminal; wiped (carriage return + erase line)
+    before the governor prints anything else. Off with ANI_TICKER=0.
+
+    The elapsed time ("Answering... 12s") is drawn only while a model call runs that may draw (on). "Still
+    thinking" and the stall lines are drawn for the whole question once it has reached the model (watch): between
+    two model calls and under counted() too. There the line may not be the ticker's own (the end of something
+    printed may be on it), so it starts a new line first unless it knows the line is free."""
 
     def __init__(self, out=None, every=0.25):
         self.out, self.every = out, every
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.drawn = ""                 # what is on the line now ("" = nothing)
-        self.on = False
+        self.on = False                 # a model call that may draw the elapsed time is running
+        self.watch = False              # the question has reached the model and has shown no words yet
+        self.free = False               # the cursor's line is empty and ours: the last thing done to it was our wipe
+        self.mute = False               # the governor printed: nothing is drawn until the next model call starts
         self.thread = None
 
     def stream(self):
@@ -184,62 +255,99 @@ class Ticker:
         except (AttributeError, ValueError):
             return False
 
+    def _start(self):
+        if self.thread is None or not self.thread.is_alive():
+            self.thread = threading.Thread(target=self._run, name="ani-status", daemon=True)
+            self.thread.start()
+
     def show(self):
         if not self.enabled():
             return
         with self.lock:
-            self.on = True
-            if self.thread is None or not self.thread.is_alive():
-                self.thread = threading.Thread(target=self._run, name="ani-status", daemon=True)
-                self.thread.start()
+            self.on = self.watch = True
+            self.mute = False
+            self._start()
         self.draw()
 
-    def draw(self):
-        # Past the alarm (sla.json alarm_s) with no first words yet: "Still thinking" and its dots take the place
-        # of the elapsed time (task 6e92c5f1, slice 2). The clock is the governor's; nothing is asked of the model.
-        # At the third dot, and every next_line_s after, a stall line is printed as a line of its own (it is longer
-        # than a row); the status line under it then stays empty (slice 3).
-        text = sla.stalled(CONSOLE) or line(get(CONSOLE))
+    def watching(self):
+        """A model call that must not draw the elapsed time: the question is still watched for the alarm."""
+        if not self.enabled():
+            return
         with self.lock:
-            if not self.on:
-                return
-            said = sla.stall_due(CONSOLE)
-            if said:
-                try:
-                    self.stream().write("\r\x1b[K" + said + "\n")
-                    self.stream().flush()
-                except (OSError, ValueError):
-                    return
-                self.drawn = ""
-            if sla.said(CONSOLE):
-                return
-            if not text or text == self.drawn:
-                return
-            try:
-                self.stream().write("\r\x1b[K" + text)
-                self.stream().flush()
-            except (OSError, ValueError):
-                return
-            self.drawn = text
-        sla.visible(CONSOLE)
+            self.watch = True
+            self.mute = False
+            self._start()
 
-    def wipe(self):
+    def printing(self):
+        """The governor is about to print: what is drawn goes, and nothing is drawn until the next model call."""
         with self.lock:
-            self.on = False
-            if not self.drawn:
-                return
+            self._erase()
+            self.free = False
+            self.mute = True
+
+    def _erase(self):
+        if self.drawn:
             try:
                 self.stream().write("\r\x1b[K")
                 self.stream().flush()
             except (OSError, ValueError):
                 pass
             self.drawn = ""
+            self.free = True
+
+    def _lead(self):
+        return "\r\x1b[K" if self.on or self.drawn or self.free else "\n"
+
+    def draw(self):
+        # Past the alarm (sla.json alarm_s) with no first words yet: "Still thinking" and its dots take the place
+        # of the elapsed time (task 6e92c5f1, slice 2). The clock is the governor's; nothing is asked of the model.
+        # At the third dot, and every next_line_s after, a stall line is printed as a line of its own (it is longer
+        # than a row). Under the first one the prompt is handed back; later ones go above the open prompt (slice 4).
+        still = sla.stalled(CONSOLE)
+        with self.lock:
+            if not (self.on or self.watch) or self.mute:
+                return
+            text = still or (line(get(CONSOLE)) if self.on else "")
+            said = sla.stall_due(CONSOLE)
+            if said and not typeahead.above(said):
+                try:
+                    self.stream().write(self._lead() + said + "\n")
+                    self.stream().flush()
+                except (OSError, ValueError):
+                    return
+                self.drawn, self.free = "", True
+                if typeahead.offer("> "):       # the prompt is back: the person can type while the answer comes
+                    self.free = False
+            if sla.said(CONSOLE):
+                return
+            if not text or text == self.drawn:
+                return
+            try:
+                self.stream().write(self._lead() + text)
+                self.stream().flush()
+            except (OSError, ValueError):
+                return
+            self.drawn, self.free = text, False
+        sla.visible(CONSOLE)
+
+    def wipe(self, final=True):
+        """The line goes. final=False (a model call returned, the question goes on): a "Still thinking" stays."""
+        with self.lock:
+            was, self.on = self.on, False
+            if final:
+                self.watch = False
+            elif self.watch and self.drawn.startswith(sla.STILL):
+                return
+            if self.drawn:
+                self._erase()
+            elif was and not typeahead.is_open():
+                self.free = True
 
     def _run(self):
         while True:
             time.sleep(self.every)
             with self.lock:
-                if not self.on:
+                if not (self.on or self.watch):
                     self.thread = None
                     return
             self.draw()

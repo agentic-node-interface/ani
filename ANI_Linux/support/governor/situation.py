@@ -238,11 +238,22 @@ def last_search():
     return got
 
 
+def _needs(**what):
+    """Tells the question's clock that it is out on the web now, so a slow answer's cause checks look at the
+    internet and the search service too (task 6e92c5f1, slice 4). Never a reason for a search to fail."""
+    try:
+        import status
+        status.needs(**what)
+    except Exception:
+        pass
+
+
 def web_search(query, url=None):
     """Top results from SearXNG in the pod, with sources. Reads its limits from its own tool file."""
     import urllib.parse
     import urllib.request
     import registry
+    _needs(internet=True, search=True)
     cfg = registry.config_for("web_search")
     n = int(cfg.get("max_results", 5))
     _SEARCH.results, _SEARCH.refused = [], []
@@ -283,6 +294,7 @@ def web_fetch(url, caps=None):
     import events
     import registry
     import webpage
+    _needs(internet=True)
     _SEARCH.page = None
     if caps is not None and not (caps.get("internet") or (False,))[0]:
         events.record("web_fetch", ok=False, why="internet_off")

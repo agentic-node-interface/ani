@@ -34,7 +34,15 @@ sys.path.insert(0, GOV)
 import sla  # noqa: E402
 import status  # noqa: E402
 FOUND = []                                      # what the cause checks "find" (no model, network or Podman here)
-sla.cause_check = lambda: [{"cause": c, "detail": "test"} for c in FOUND]
+WANTED = []                                     # what each run of the cause checks was told the question needs
+
+
+def fake_causes(**want):
+    WANTED.append(want)
+    return [{"cause": c.split("=")[0], "detail": c.split("=")[-1]} for c in FOUND]
+
+
+sla.cause_check = fake_causes
 
 passed = failed = 0
 
@@ -210,7 +218,13 @@ status.end(status.CONSOLE)
 lines = [x.split("\r")[-1].replace("\x1b[K", "") for x in after.split("\n")[:-1]]
 check("a second stall line comes next_line_s after the first, and differs from it",
       two.count("\n") == 2 and lines[0] != lines[1] and at_two >= L["alarm_s"] + 3 * L["dot_s"] + L["next_line_s"]
-      and all(x in [sla.STILL + "... " + y for y in sla.LINES] for x in lines[:2]), (at_two, lines))
+      and lines[1] in [sla.STILL + "... " + y for y in sla.LINES], (at_two, lines))
+check("a cause found at the alarm is said plainly in place of the first stall line, once (slice 4)",
+      lines[0] == sla.STILL + "... " + dict(sla.CAUSE_SAID)["hardware"]
+      and sum(dict(sla.CAUSE_SAID)["hardware"] in x for x in lines[:-1]) == 1, lines)
+check("the give-up line names the cause too",
+      lines[-1] == (sla.GIVE_UP % int(L["give_up_s"])).replace(". ", ". " + dict(sla.CAUSE_SAID)["hardware"] + " ", 1)
+      or dict(sla.CAUSE_SAID)["hardware"] in lines[-1], lines[-1])
 check("at give_up_s the plain give-up line is printed, once",
       at_gave >= L["give_up_s"] and after.count(sla.GIVE_UP[:20]) == 1 and lines[-1].startswith(sla.GIVE_UP[:20]),
       (at_gave, lines))
@@ -224,11 +238,84 @@ check("the causes found at the alarm are named in the question's closing line, a
       pair(m) and m[0]["causes"] == [] and m[1]["causes"] == ["hardware"], m)
 FOUND[:] = []
 clear()
-sla.cause_check = lambda: 1 / 0
+sla.cause_check = lambda **want: 1 / 0
 question(L["alarm_s"] * 1.2)
 check("cause checks that break do not break the question: its closing line has no causes",
       pair(misses()) and misses()[1]["causes"] == [], misses())
-sla.cause_check = lambda: [{"cause": c, "detail": "test"} for c in FOUND]
+sla.cause_check = fake_causes
+# --- slice 4: which cause is said, and what the checks are told the question needs ----------------------------------
+def first_line(found, internet=False, search=False):
+    """The first stall line of a question for which the cause checks found `found`."""
+    FOUND[:] = found
+    del WANTED[:]
+    clear()
+    status.TICKER.out = Tty()
+    status.begin(status.CONSOLE)
+    if internet or search:
+        status.needs(internet=internet, search=search)
+    with status.calling("answer"):
+        wait_for(lambda: "\n" in status.TICKER.out.getvalue(), time.monotonic() + L["alarm_s"] + 3 * L["dot_s"] + 2)
+        status.shown()
+    status.end(status.CONSOLE)
+    FOUND[:] = []
+    return status.TICKER.out.getvalue().split("\n")[0].split("\r")[-1].replace("\x1b[K", "")
+
+
+SAID = dict(sla.CAUSE_SAID)
+got = first_line(["internet=no route"], internet=True, search=True)
+check("6: the internet is down during a search: the line names the internet and has Phil's Wi-Fi line, no joke",
+      got == "%s... %s %s" % (sla.STILL, SAID["internet"], sla.CAUSE_LINES["internet"]), got)
+check("6: the cause checks were told the question needs the internet and the search service",
+      WANTED == [{"need_internet": True, "need_search": True}], WANTED)
+got = first_line([])
+check("a question that needs nothing from outside: the checks are told so, and the line is one of Phil's",
+      WANTED == [{}] and got in [sla.STILL + "... " + y for y in sla.LINES], (WANTED, got))
+got = first_line(["model=model server: TimeoutError"])
+check("the model server gives no answer: said plainly, without the unplug line (no restart yet to promise)",
+      got == "%s... %s" % (sla.STILL, SAID["model"]) and sla.CAUSE_LINES["model"] not in got, got)
+got = first_line(["model=model server: HTTP 503"])
+check("the model server answers 503: it is still loading, said as such",
+      got == "%s... %s" % (sla.STILL, sla.LOADING), got)
+got = first_line(["model=x", "internet=y", "search=z", "hardware=w"], internet=True, search=True)
+check("several causes: the internet is blamed first", SAID["internet"] in got, got)
+check("the miss log names every cause found, never what a check saw",
+      pair(misses()) and misses()[1]["causes"] == ["model", "internet", "search", "hardware"]
+      and "x" not in json.dumps([m.get("causes") for m in misses()]), misses())
+
+# --- slice 4: "Still thinking" is drawn for the whole question, not only while a model call may draw ----------------
+clear()
+status.TICKER.out = Tty()
+status.begin(status.CONSOLE)
+with status.calling("intent"):
+    pass
+gap_from = len(status.TICKER.out.getvalue())
+wait_for(lambda: sla.STILL + "." in status.TICKER.out.getvalue(), time.monotonic() + L["alarm_s"] + 2 * L["dot_s"] + 1)
+gap = status.TICKER.out.getvalue()[gap_from:]
+check("between two model calls, past the alarm: Still thinking is drawn", sla.STILL in gap, gap)
+check("the line the first call left free is drawn on, no empty line added", "\n" not in gap, gap)
+with status.calling("answer"):
+    status.shown()
+check("the first words take it away", status.TICKER.out.getvalue().endswith("\r\x1b[K") and status.TICKER.drawn == "",
+      status.TICKER.out.getvalue()[-30:])
+status.end(status.CONSOLE)
+clear()
+status.TICKER.out = Tty()
+status.begin(status.CONSOLE)
+with status.counted("intent"):
+    wait_for(lambda: sla.STILL in status.TICKER.out.getvalue(), time.monotonic() + L["alarm_s"] + 1)
+    under = status.TICKER.out.getvalue()
+    status.output()
+    after_print = status.TICKER.out.getvalue()[len(under):]
+    time.sleep(L["dot_s"] * 3)
+    quiet_after = status.TICKER.out.getvalue()[len(under) + len(after_print):]
+status.end(status.CONSOLE)
+check("under a call that draws no elapsed time, past the alarm: Still thinking, on a line of its own",
+      under.startswith("\n" + sla.STILL) and "Checking" not in under, under)
+check("before the governor prints, the line is wiped", after_print == "\r\x1b[K", after_print)
+check("and nothing is drawn again until the next model call starts", quiet_after == "", quiet_after)
+out = question(L["reply_s"] * 0.5)
+check("before the alarm nothing but the elapsed time is ever drawn (4)", sla.STILL not in out and "\n" not in out, out)
+
 os.environ["ANI_TICKER"] = "0"
 status.TICKER.out = Tty()
 status.begin(status.CONSOLE)
