@@ -111,7 +111,7 @@ LIVE = [r"\b%s\b[^.?!\n]{0,40}\b%s\b" % (_LIVE_WHAT, _LIVE_WHEN), r"\b%s\b[^.?!\
         r"\b%s\b[^.?!\n]{0,30}\bup or down\b" % _LIVE_MARKET,
         r"\bwho won\b[^.?!\n]{0,40}\b(?:last night|today|tonight|yesterday)\b",
         r"\b(?:how much (?:is|are)|price of|value of)\b[^.?!\n]{0,20}\b%s\b" % _LIVE_MARKET,
-        r"\b%s(?:'s)?\s+(?:price|value|worth)\b" % _LIVE_MARKET, r"\b%s\b[^.?!\n]{0,20}\bworth\s*(?:\?|$)" % _LIVE_MARKET]
+        r"\b%s(?:'s)?\s+(?:price|value)\b" % _LIVE_MARKET, r"\b%s\b[^.?!\n]{0,20}\bworth\s*(?:\?|$)" % _LIVE_MARKET]
 LIVE_C = [re.compile(p, re.I) for p in LIVE]
 _QUESTION = re.compile(r"\?|^\s*(?:what|what's|whats|how|how's|is|are|was|were|did|does|do|who|which|where|when|"
                        r"can you tell|could you tell|tell me)\b", re.I)
