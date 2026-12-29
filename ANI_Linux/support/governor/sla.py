@@ -18,6 +18,9 @@ The clock for the reply runs only for a question that reached the model: a fixed
 Slice 2, the watcher: once a question has waited alarm_s with no first words, the chat window's status line stops
 showing the elapsed time and shows "Still thinking", then a dot each dot_s up to three (stalled(), read by
 status.Ticker on its own thread, so it needs nothing from the model). The alarm_s miss is logged at that moment.
+When an alarmed question closes it gets a second alarm_s line with its real total wait and "end": "answered",
+"no words" (it ended with no answer) or "abandoned" (never ended, dropped after DROP_AFTER give_up_s). Every line
+of one question carries the same "q", a random id, so the two can be joined (gonk's review of 5afa81f).
 
 Slice 3, first half: the stall lines themselves and their rotation (stall_line()). Nothing prints them yet: a line
 is longer than a terminal row, so it has to be printed as a line of its own with the prompt handed back under it,
@@ -36,6 +39,7 @@ DEFAULTS = {"visible_s": 1, "reply_s": 5, "alarm_s": 10, "dot_s": 1, "next_line_
             "cause_check_s": 2}
 CONSOLE = "console"             # status.CONSOLE (status.py imports this module, not the other way round)
 MAX_TURNS = 64
+DROP_AFTER = 10                 # a question that never ended is dropped after this many give_up_s
 
 _lock = threading.Lock()
 _turns = {}                     # turn id -> {"t0", "visible", "calls", "stage", "quiet", "replied", "alarmed"}
@@ -79,12 +83,15 @@ def log_path():
     return os.path.join(memory.MEM, "sla.jsonl")
 
 
-def _miss(turn, limit, waited, stage):
-    """One line in the miss log. Nothing from the question: only times, the limit and the stage."""
+def _miss(turn, limit, waited, stage, q, end=None):
+    """One line in the miss log. Nothing from the question: only times, the limit and the stage. q is the
+    question's random id; end is set on the closing line of an alarmed question."""
     global LOST
-    rec = {"t": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "limit": limit,
+    rec = {"t": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "q": q, "limit": limit,
            "limit_s": limits()[limit], "waited_s": round(waited, 2), "stage": stage,
            "where": "window" if turn == CONSOLE else "api", "causes": []}
+    if end:
+        rec["end"] = end
     try:
         with open(log_path(), "a", encoding="utf-8") as f:
             f.write(json.dumps(rec) + "\n")
@@ -100,7 +107,7 @@ def begin(turn):
             del _turns[next(iter(_turns))]
         _turns.pop(turn, None)
         _turns[turn] = {"t0": time.monotonic(), "visible": None, "calls": 0, "stage": None, "quiet": None,
-                        "replied": False, "alarmed": False}
+                        "replied": False, "alarmed": False, "q": os.urandom(4).hex()}
         if _watcher[0] is None or not _watcher[0].is_alive():
             _watcher[0] = threading.Thread(target=_watch, name="ani-sla", daemon=True)
             _watcher[0].start()
@@ -123,6 +130,20 @@ def _watch():
                 return
         for turn in turns:
             stalled(turn)
+            _drop(turn)
+
+
+def _drop(turn):
+    """A question that never got its end (a path that skipped status.end) must not be watched for ever."""
+    with _lock:
+        t = _turns.get(turn)
+        if t is None:
+            return None
+        waited = time.monotonic() - t["t0"]
+        if waited < DROP_AFTER * limits()["give_up_s"]:
+            return None
+        del _turns[turn]
+    return _miss(turn, "alarm_s", waited, t["stage"], t["q"], end="abandoned") if t["alarmed"] else None
 
 
 def call(turn, stage):
@@ -150,8 +171,8 @@ def visible(turn):
         if t is None or t["visible"] is not None:
             return None
         t["visible"] = waited = time.monotonic() - t["t0"]
-        stage = t["stage"]
-    return _miss(turn, "visible_s", waited, stage) if waited > limits()["visible_s"] else None
+        stage, q = t["stage"], t["q"]
+    return _miss(turn, "visible_s", waited, stage, q) if waited > limits()["visible_s"] else None
 
 
 def reply(turn, at=None):
@@ -161,13 +182,14 @@ def reply(turn, at=None):
         if t is None or t["replied"] or not t["calls"]:
             return None
         t["replied"] = True
-        if t["alarmed"]:                # the watcher logged this question's alarm_s miss when the alarm went
-            return None
-        waited = (time.monotonic() if at is None else at) - t["t0"]
-        stage = t["stage"]
+        alarmed = t["alarmed"]         # past the alarm the wait runs to now: "at" may be an early call's return
+        waited = (time.monotonic() if at is None or alarmed else at) - t["t0"]
+        stage, q = t["stage"], t["q"]
+    if alarmed:                         # its alarm line was logged when the alarm went: this one has the real wait
+        return _miss(turn, "alarm_s", waited, stage, q, end="answered")
     lim = limits()
     which = "alarm_s" if waited > lim["alarm_s"] else "reply_s" if waited > lim["reply_s"] else None
-    return _miss(turn, which, waited, stage) if which else None
+    return _miss(turn, which, waited, stage, q) if which else None
 
 
 STILL = "Still thinking"        # the cue every stall line starts with (Phil 2026-12-28 20:1x)
@@ -187,9 +209,9 @@ def stalled(turn):
         if over < 0:
             return None
         first, t["alarmed"] = not t["alarmed"], True
-        stage = t["stage"]
+        stage, q = t["stage"], t["q"]
     if first:
-        _miss(turn, "alarm_s", over + lim["alarm_s"], stage)
+        _miss(turn, "alarm_s", over + lim["alarm_s"], stage, q)
     return STILL + "." * min(3, int(over / lim["dot_s"]))
 
 
@@ -231,5 +253,7 @@ def end(turn):
         at = None if t is None else t["quiet"] if turn == CONSOLE else time.monotonic()
     rec = reply(turn, at=at) if at is not None else None
     with _lock:
-        _turns.pop(turn, None)
+        t = _turns.pop(turn, None)
+    if rec is None and t is not None and t["alarmed"] and not t["replied"]:
+        rec = _miss(turn, "alarm_s", time.monotonic() - t["t0"], t["stage"], t["q"], end="no words")
     return rec

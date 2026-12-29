@@ -54,6 +54,12 @@ def misses():
         return []
 
 
+def pair(m, end="answered"):
+    """An alarmed question's two lines: the alarm when it went, then the close with the real wait; one id."""
+    return (len(m) == 2 and [x["limit"] for x in m] == ["alarm_s", "alarm_s"] and m[0]["q"] == m[1]["q"]
+            and "end" not in m[0] and m[1].get("end") == end and m[1]["waited_s"] >= m[0]["waited_s"])
+
+
 def clear():
     if os.path.exists(MISSES):
         os.remove(MISSES)
@@ -117,12 +123,13 @@ with status.calling("answer"):
     status.shown()
 status.end(status.CONSOLE)
 m = misses()
-check("past the alarm: one miss, for alarm_s", len(m) == 1 and m[0]["limit"] == "alarm_s", m)
+check("past the alarm: the alarm_s line, then its closing line with the real wait", pair(m), m)
 with open(MISSES) as f:
     text = f.read()
 check("the miss log never holds the question", "zebra" not in text and "password" not in text, text)
 check("a miss line has only the known keys",
-      set(m[0]) == {"t", "limit", "limit_s", "waited_s", "stage", "where", "causes"}, sorted(m[0]))
+      set(m[0]) == {"t", "q", "limit", "limit_s", "waited_s", "stage", "where", "causes"}
+      and set(m[1]) == set(m[0]) | {"end"}, (sorted(m[0]), sorted(m[1])))
 
 # --- 4. the watcher: nothing before alarm_s; then "Still thinking" and a dot each dot_s, three at most ----------------
 status.TICKER.every = L["dot_s"] / 5            # the line is redrawn often enough to see each dot
@@ -155,7 +162,8 @@ check("the elapsed time came first and is not drawn again after the alarm",
       frames)
 check("the line is wiped before the first words", status.TICKER.out.getvalue().endswith("\r\x1b[K"))
 m = misses()
-check("still one line for the question when the answer comes", [x["limit"] for x in m] == ["alarm_s"], m)
+check("when the answer comes the question gets its closing line, with the whole wait",
+      pair(m) and m[1]["waited_s"] > L["alarm_s"] + L["dot_s"] * 5, m)
 check("the miss was timed at the alarm, not at the late answer", m and m[0]["waited_s"] < L["alarm_s"] + L["dot_s"] * 5, m)
 # 5 (part). the next question starts clean: its own clock, the elapsed time again
 clear()
@@ -165,13 +173,13 @@ check("the next question shows the elapsed time, no stall text, no miss", sla.ST
 os.environ["ANI_TICKER"] = "0"
 clear()
 out = question(L["alarm_s"] * 1.2)
-check("ANI_TICKER=0 past the alarm: nothing drawn, the alarm_s miss logged when the answer comes",
-      out == "" and [x["limit"] for x in misses()] == ["alarm_s"], (out, misses()))
+check("ANI_TICKER=0 past the alarm: nothing drawn, the alarm_s miss and its closing line logged",
+      out == "" and pair(misses()), (out, misses()))
 os.environ.pop("ANI_TICKER")
 clear()
 out = question(L["alarm_s"] * 1.2, tty=False)
 check("not a terminal past the alarm: nothing drawn, the alarm_s miss logged",
-      out == "" and [x["limit"] for x in misses()] == ["alarm_s"], (out, misses()))
+      out == "" and pair(misses()), (out, misses()))
 # the alarm goes with no status line too, and between model calls (gonk's review of 69dc6bc)
 os.environ["ANI_TICKER"] = "0"
 clear()
@@ -183,7 +191,8 @@ time.sleep(L["alarm_s"] + L["dot_s"] * 6)       # stuck after the intent check, 
 check("no status line and no model call running: the alarm_s miss is still logged when the alarm goes",
       [x["limit"] for x in misses()] == ["alarm_s"] and status.TICKER.out.getvalue() == "", misses())
 status.end(status.CONSOLE)
-check("and only once", len(misses()) == 1, misses())
+check("and its end adds only the closing line, timed to the end and not to the early call's return",
+      pair(misses()) and misses()[1]["waited_s"] > L["alarm_s"], misses())
 os.environ.pop("ANI_TICKER")
 clear()
 status.begin("phone-9", owner="u1")
@@ -192,7 +201,7 @@ with status.calling("answer"):
     check("a phone's question past the alarm is logged while it still waits",
           [(x["limit"], x["where"]) for x in misses()] == [("alarm_s", "api")], misses())
 status.end()
-check("and only once at its end", len(misses()) == 1, misses())
+check("and its end adds only the closing line", pair(misses()), misses())
 time.sleep(1)
 check("the alarm thread stops when no question is open", sla._watcher[0] is None, sla._watcher)
 # 10 (part). a model call that never shows words: the alarm is in the log before the question ends
@@ -203,7 +212,25 @@ with status.calling("answer"):
     time.sleep(L["alarm_s"] + L["dot_s"])
     check("a question that has not answered yet is already in the miss log", [x["limit"] for x in misses()] == ["alarm_s"], misses())
 status.end(status.CONSOLE)
-check("and it is not logged a second time at the end", len(misses()) == 1, misses())
+check("and the end adds only the closing line", pair(misses()), misses())
+# an alarmed question that ends with no answer, and one that never ends (gonk's review of 5afa81f)
+clear()
+sla.begin(sla.CONSOLE)
+sla.call(sla.CONSOLE, "answer")
+time.sleep(L["alarm_s"] + L["dot_s"] * 2)
+sla.end(sla.CONSOLE)                            # the model call never returned
+check("an alarmed question that ends with no answer: its closing line says so", pair(misses(), "no words"), misses())
+clear()
+sla.begin("fast-no-end")
+sla.end("fast-no-end")
+check("a question that never reached the model and ends: nothing logged", misses() == [], misses())
+keep, sla.DROP_AFTER = sla.DROP_AFTER, L["alarm_s"] * 1.3 / L["give_up_s"]
+sla.begin("never-ended")
+sla.call("never-ended", "answer")
+time.sleep(L["alarm_s"] * 1.3 + L["dot_s"] * 4)
+check("a question that never gets its end is dropped, with a closing line",
+      pair(misses(), "abandoned") and "never-ended" not in sla._turns, (misses(), sla._turns))
+sla.DROP_AFTER = keep
 
 # --- 9. the limit is the file's: move alarm_s and the same wait is judged differently ---------------------------------
 clear()
@@ -310,7 +337,8 @@ slow.join()
 fast.join()
 m = misses()
 check("two requests with no turn id do not share a clock: the slow one is logged, once",
-      [x["limit"] for x in m] == ["reply_s"] and sla._turns == {}, (m, sla._turns))
+      m and len({x["q"] for x in m}) == 1 and ([x["limit"] for x in m] == ["reply_s"] or pair(m))
+      and sla._turns == {}, (m, sla._turns))     # one question logged; a loaded machine may push it past the alarm
 # a model call that must not draw the status line is still on the clock
 clear()
 status.TICKER.out = Tty()
