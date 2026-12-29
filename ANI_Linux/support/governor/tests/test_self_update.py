@@ -214,7 +214,7 @@ case "$*" in
   "run "*" --rm --pod "*) n=$(cat "$D/n" 2>/dev/null || echo 0); echo $((n+1)) > "$D/n"
      out=$(printf '%s\n' "$*" | tr ' ' '\n' | sed -n 's|^\(/.*/restart/out\):/restart/out:z$|\1|p')
      [ "$n" = 0 ] || exit 0
-     if [ -n "$CHANGE" ]; then sed -i 's/^upgrades=.*/upgrades=on/' "$XDG_CONFIG_HOME/ani/permissions"; exit 129; fi
+     if [ -n "$CHANGE" ]; then f="$XDG_CONFIG_HOME/ani/permissions"; sed 's/^upgrades=.*/upgrades=on/' "$f" > "$f.new" && cat "$f.new" > "$f" && rm -f "$f.new"; exit 129; fi
      [ -z "$ASK" ] || echo "$ASK" > "$out/request"
      [ -z "$AUTO" ] || echo "$AUTO" > "$out/auto"
      exit 44 ;;
