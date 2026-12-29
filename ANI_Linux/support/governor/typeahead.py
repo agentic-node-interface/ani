@@ -276,6 +276,9 @@ def _read(o):
         if not data:
             return
         with _screen:
+            if o["stop"].is_set() or _open is not o:    # the prompt was withdrawn while these keys waited for the
+                _keep(data)                             # screen: not shown, they start the next line like any others
+                return                                  # typed mid-answer (gonk's review of a3114dc)
             out = sys.stdout
             try:
                 for event in o["keys"].feed(data):
@@ -293,7 +296,8 @@ def _read(o):
 
 
 def _close():
-    """Stops the open prompt's thread. Returns what was on its line, or None when no prompt was open."""
+    """Stops the open prompt's thread. Returns what was on its line, or None when no prompt was open. Never call it
+    with _screen held: the thread may be waiting for the screen with a key in hand, and the join would wait it out."""
     global _open, _pre
     o = _open
     if o is None:
@@ -312,10 +316,10 @@ def withdraw():
     """Takes the handed-back prompt off the screen: the answer is about to be printed. None when no prompt was open.
     Else {"typed": whether the person typed or sent anything at it}. Letters typed and not sent are kept: they start
     the next prompt line (release())."""
+    shown = _close()                                # first, and outside _screen: see _close()
+    if shown is None:
+        return None
     with _screen:
-        shown = _close()
-        if shown is None:
-            return None
         try:
             _erase(sys.stdout, shown)
             sys.stdout.flush()

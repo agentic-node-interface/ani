@@ -232,5 +232,62 @@ for keys, want in ((b"what is my name", "what is my name"), (b"abc\r", "abc"), (
                    (b"one\rtwo\r", "one two"), (b"\r\r", "")):
     check("8: %r" % keys, typeahead.text(keys) == want, typeahead.text(keys))
 
+# 9. A key that lands just as the handed-back prompt is withdrawn (gonk's review of a3114dc, task 6e92c5f1): the
+# reader has the key in hand and is waiting for the screen. withdraw() must not wait on it, the key must not be shown
+# after the prompt is gone (it would land in the answer), and it must start the next line with the others.
+import io
+import threading
+rd, wr = os.pipe()
+real_out, sys.stdout = sys.stdout, io.StringIO()
+real_lock = typeahead._screen
+typeahead._saved, typeahead._typed, typeahead._pre = (rd, None), b"", ""
+try:
+    opened = typeahead.offer("> ")
+    os.write(wr, b"ab")
+    end = time.time() + 2
+    while "ab" not in sys.stdout.getvalue() and time.time() < end:
+        time.sleep(0.01)
+
+    class Gated:
+        """The screen lock, with the reader made to stand in front of it, key in hand, until the gate opens."""
+        def __init__(self, lock):
+            self.lock, self.armed, self.there, self.gate = lock, False, threading.Event(), threading.Event()
+
+        def __enter__(self):
+            if self.armed and threading.current_thread().name == "ani-prompt":
+                self.there.set()
+                self.gate.wait(5)
+            return self.lock.__enter__()
+
+        def __exit__(self, *a):
+            return self.lock.__exit__(*a)
+
+    typeahead._screen = gated = Gated(real_lock)
+    gated.armed = True
+    os.write(wr, b"c\r")
+    arrived = gated.there.wait(2)                   # the reader has read the key and wants the screen
+    threading.Timer(0.1, gated.gate.set).start()    # it gets to the lock just after withdraw() has begun
+    t0 = time.time()
+    got = typeahead.withdraw()
+    took = time.time() - t0
+    at = len(sys.stdout.getvalue())
+    time.sleep(0.3)
+    after = sys.stdout.getvalue()[at:]
+    line = typeahead.text(typeahead._pre.encode("utf-8") + typeahead._typed)
+finally:
+    typeahead._close()
+    typeahead._screen = real_lock
+    typeahead._saved, typeahead._typed, typeahead._pre = None, b"", ""
+    del typeahead._queue[:]
+    sys.stdout = real_out
+    os.close(rd)
+    os.close(wr)
+check("9: the prompt was handed back on a pipe", opened is True, opened)
+check("9: the reader was holding the key when the prompt was withdrawn", arrived is True, arrived)
+check("9: withdraw does not wait out the reader", took < 1.0, took)
+check("9: nothing is written after the prompt is gone", after == "", after)
+check("9: the late key starts the next line with the others, and its Enter sends nothing", line == "abc", line)
+check("9: withdraw says something was typed", got == {"typed": True}, got)
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
