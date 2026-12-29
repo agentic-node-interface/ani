@@ -120,8 +120,16 @@ def gives_reason(reply):
             and not WEB.search(reply))
 
 
+# Where an offer starts inside the reason's own sentence: "That is because I have no tool for it, but I can search
+# the web for it." (trailblazer, merging 670737f).
+_TURN = re.compile(r"[,;]?\s*\b(?:but|however|instead|though|although|yet)\b|;", re.I)
+
+
 def offers(reply):
-    """Which governed thing the REASK reply's "what to do instead" part (every sentence after the first) offers:
-    "internet", "files", "computer" or "". The governor answers with its own line when that one is off: the model
-    must not suggest "I can search the web for it" with the internet off (trailblazer review 2)."""
-    return topic(" ".join(sentences(reply)[1:]))
+    """Which governed thing the REASK reply's "what to do instead" part offers: "internet", "files", "computer" or
+    "". That part is every sentence after the first, and in the first the words after a "but" / "instead" / ";".
+    The governor answers with its own line when that one is off: the model must not suggest "I can search the web
+    for it" with the internet off (trailblazer review 2)."""
+    said = sentences(reply)
+    first = _TURN.split(said[0], 1) if said else [""]
+    return topic(" ".join(first[1:] + said[1:]))

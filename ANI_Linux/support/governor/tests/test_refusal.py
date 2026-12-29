@@ -189,6 +189,13 @@ try:
     check("REASK offers file reading with files off -> the governor's own files line", got == governor.FILES_WHY["off"], got)
     governor.post = fake_post("That is because the internet is off. Visit example.com for it.")
     check("gives_reason rejects a web address", not refusal.gives_reason("That is because the internet is off. Visit example.com for it."))
+    check("offers() reads an offer inside the reason's own sentence (trailblazer, merging 670737f)",
+          refusal.offers("That is because I have no tool for it, but I can search the web for it.") == "internet")
+    check("... and not a reason that only names the internet", refusal.offers("That is because my internet is off.") == "")
+    gov.caps = dict(gov.caps, internet=(False, "turned off"))
+    governor.post = fake_post("That is because I have no tool for it, but I can search the web for it.")
+    got = gov.why_note("I won't guess the score.", line="What was the score last night?")
+    check("same-sentence web offer with the internet off -> the governor's own internet line", got == governor.NET_WHY["off"], got)
     check("offers() reads only the 'instead' part", refusal.offers("That is because my internet is off. Ask me again later.") == "")
 finally:
     governor.post = real_post
