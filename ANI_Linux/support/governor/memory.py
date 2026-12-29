@@ -350,6 +350,18 @@ def _cut_endings(word):
     return word
 
 
+# Lower-case words inside a surname ("van der Berg", "de la Cruz", "von Trapp"): they join the name when a
+# capitalised word follows them, and are kept as written (review of task ca36d2f2, trailblazer, point c). Only after
+# a strong phrase ("my name is"): after a weak one they mean "from" ("soy de México", "eu sou do Brasil").
+NAME_PARTICLES = frozenset("van von der den de del della degli di da das dos do du la le les ten ter bin ibn".split())
+
+
+def keep_names(names):
+    """At most MAX_NAMES of the person's names. Past that the oldest go first, except the very first one, which
+    is the name they are greeted by (Memory.name()): it stays (review of task ca36d2f2, trailblazer, point b)."""
+    return names if len(names) <= MAX_NAMES else names[:1] + names[1 - MAX_NAMES:]
+
+
 def _name_after(rest, lang, weak):
     """(name, characters used) for the name at the start of rest, the text right after an introducing phrase."""
     if lang in NO_SPACES:
@@ -364,23 +376,46 @@ def _name_after(rest, lang, weak):
         name, used = _name_after(rest[titled.end():], lang, weak)
         if name and name[0].isupper():
             return ("%s. %s" % (titled.group(1)[:1].upper() + titled.group(1)[1:].lower(), name))[:40], titled.end() + used
-    tokens = list(re.finditer(r"[^%s]+|[^\s]" % STOP_CHARS, rest))[:4]
+    tokens = list(re.finditer(r"[^%s]+|[^\s]" % STOP_CHARS, rest))[:8]
     if not tokens:
         return "", 0
     first = tokens[0].group()
+    lead = 0                                      # "my surname is de la Cruz": particles before the first word
+    while not weak and lead < len(tokens) - 1 and lead < 3 and tokens[lead].group().lower() in NAME_PARTICLES:
+        lead += 1
+    if lead and not tokens[lead].group()[:1].isupper():
+        lead = 0
+    first = tokens[lead].group()
     if not first[0].isalpha() or first.lower().strip("'-") in NOT_NAMES or (weak and not first[0].isupper()):
         return "", 0
     cased = first[0].lower() != first[0].upper()
-    kept = [tokens[0]]
-    for t in tokens[1:3 if cased else 2]:        # "Sam Smith"; one more word at most where there are no capitals
-        w = t.group()
-        if not w[0].isalpha() or w.lower() in NOT_NAMES or (cased and not w[0].isupper()):
+
+    def ok(w):
+        return w[0].isalpha() and w.lower() not in NOT_NAMES and (not cased or w[0].isupper())
+
+    kept, words, i = tokens[:lead + 1], 1, lead + 1
+    while i < len(tokens) and words < (3 if cased else 2):   # "Sam Smith"; one more word at most without capitals
+        j = i
+        while (cased and not weak and j < len(tokens) and j - i < 3   # "soy de México" is where, not who
+               and tokens[j].group().lower() in NAME_PARTICLES):
+            j += 1                                # "van der", "de la": only with a capitalised word after them
+        if j > i and not (j < len(tokens) and tokens[j].group().lower() not in NAME_PARTICLES
+                          and ok(tokens[j].group())):
             break
-        kept.append(t)
-    after = tokens[len(kept)].group() if len(tokens) > len(kept) else "."
+        if j == i and not ok(tokens[i].group()):
+            break
+        kept += tokens[i:j + 1]
+        words += 1
+        i = j + 1
+    after = tokens[i].group() if i < len(tokens) else "."
     if weak and after[0].isalpha() and after.lower() not in NOT_NAMES:
         return "", 0                              # "Soy Sauce is great": a weak phrase needs the name to end there
-    name = " ".join(t.group().strip("'-")[:1].upper() + t.group().strip("'-")[1:] for t in kept)
+
+    def written(k, t):
+        w = t.group().strip("'-")
+        return w if k and w.lower() in NAME_PARTICLES else w[:1].upper() + w[1:]
+
+    name = " ".join(written(k, t) for k, t in enumerate(kept))
     return name[:40], kept[-1].end()
 
 
@@ -787,7 +822,7 @@ class Memory:
             elif any(parse(l)[2].lower() == text.lower() for l in self.facts):
                 continue
             self.facts.append("%s | %s | %s" % (stamp(t), kind, text))
-        names = [l for l in self.facts if parse(l)[1] == "name"][-MAX_NAMES:]
+        names = keep_names([l for l in self.facts if parse(l)[1] == "name"])
         kept = names + [l for l in self.facts if parse(l)[1] in ONE_PER_KIND]
         notes = [l for l in self.facts if parse(l)[1] not in ONE_PER_KIND + ("name",)][-(MAX_FACTS - len(kept)):]
         self.facts = kept + notes

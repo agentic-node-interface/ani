@@ -194,20 +194,56 @@ NOT_NAMES = {"later", "back", "when", "if", "tomorrow", "maybe", "a", "an", "the
              "anytime", "sometime", "soon", "again", "on", "at", "in", "so", "very", "just",
              "today", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
              "morning", "evening", "afternoon"}
+# Lower-case words inside a surname (governor memory.NAME_PARTICLES): they join it only before a capitalised word.
+_PARTICLES = "van|von|der|den|de|del|della|degli|di|da|das|dos|do|du|la|le|les|ten|ter|bin|ibn"
 NAME_RE = re.compile(r"\b(?:my name is|my name's|my last name is|my surname is|my family name is|my first name is|"
                      r"my middle name is|my full name is|my given name is|my name\u2019s|call me|i'm called|i\u2019m called|i am called)\s+"
-                     r"((?:(?:dr|mr|mrs|ms|mx|prof|rev)\.\s+(?=[A-Z]))?[^\W\d_][\w'\u2019-]{0,30})", re.I)   # "Dr. Bell"
+                     r"((?:(?:dr|mr|mrs|ms|mx|prof|rev)\.\s+(?=[A-Z]))?"                      # "Dr. Bell"
+                     r"(?:(?:%s)\s+(?=(?:(?:%s)\s+)*(?-i:[A-Z]))){0,3}"
+                     r"[^\W\d_][\w'\u2019-]{0,30})" % (_PARTICLES, _PARTICLES), re.I)   # "van der Berg"
+# "That's not my name" (governor memory.NOT_MY_NAME, English part): the name meant goes, never some other one.
+NOT_MY_NAME_RE = re.compile(r"\b(?:that's not my name|that is not my name|not my name|isn't my name|"
+                            r"my name isn't|my name is not|wrong name)\b", re.I)
+NOT_MY_NAME_THEN = re.compile(r"(?:my name is not|my name isn't)$", re.I)
+SUBJECT_RE = re.compile(r"((?:\S+\s+){0,2}\S+)\s+is(?:\s+not)?\s*$", re.I)     # "Bob is" (not my name)
+NOT_THESE = ("that", "it", "this", "that's", "it's")
 LIKE_RE = re.compile(r"\bi (?:really |also |do not |don't |don\u2019t |dont )?"
                      r"(?:like|love|prefer|enjoy|hate|dislike)\b[^.!?\n]{2,80}", re.I)
 KEEP_RE = re.compile(r"\bremember(?: that|:)\s+([^\n]{3,120})", re.I)
 
 
+def rejected_name(text, wrong):
+    """What the person said is not their name, as written, or "" when the line names none ("that's not my name").
+    Loose on purpose, as governor memory.rejected_name: Memory._learn takes off only a name ON THE LIST that is
+    written in it, so "bob is not my name" or "my name is not important" never takes off some other name."""
+    if NOT_MY_NAME_THEN.search(text[:wrong.end()]):
+        m = re.match(r"\s*((?:[^\s,.!?;:]+\s*){1,3})", text[wrong.end():])
+        return m.group(1).strip() if m else ""
+    before = text[:wrong.start()] + (" is" if wrong.group().lower().startswith("isn't") else "")
+    m = SUBJECT_RE.search(before)
+    if not m:
+        return ""
+    said = re.split(r"[,!?;:]\s*", m.group(1))[-1].strip(" .\"'(")
+    return "" if not said or any(w.lower() in NOT_THESE for w in said.split()) else said
+
+
+def written_in(name, text):
+    """Is this name written in the text as whole words, any case?"""
+    return bool(name and re.search(r"(?<!\w)%s(?!\w)" % re.escape(name), text, re.I))
+
+
 def find_facts(text):
-    """Facts in something the person typed: (kind, text) pairs. Plain patterns, no model involved."""
+    """Facts in something the person typed: (kind, text) pairs. Plain patterns, no model involved.
+    ("not-name", NAME): the person said NAME is not theirs; ("not-name", ""): a name they did not write is not."""
+    text = text.replace("\u2019", "'")
     found = []
-    m = NAME_RE.search(text)
+    wrong = NOT_MY_NAME_RE.search(text)
+    if wrong:
+        found.append(("not-name", rejected_name(text, wrong)))
+    # A name given in the same line ("that's not my name, my name is Rob") is read outside the rejection itself.
+    m = (NAME_RE.search(text, wrong.end()) or NAME_RE.search(text[:wrong.start()])) if wrong else NAME_RE.search(text)
     if m and m.group(1).lower() not in NOT_NAMES:
-        name = m.group(1).strip("'\u2019-")
+        name = m.group(1).strip("'-")
         found.append(("name", name[:1].upper() + name[1:]))
     m = KEEP_RE.search(text)
     if m:
@@ -234,6 +270,7 @@ class Memory:
         self.could_save_at_start = self.can_save   # False: the chat window said at the start it cannot remember
         self.held = []             # (you, ani, time) said but not on disk yet; written as soon as memory works
         self.facts_unwritten = False   # facts learned from a held turn, known for this chat, not on disk yet
+        self.last_ani = ""         # what ANI said last in this chat, its greeting included (governor Memory.last_ani)
         files = self.files()
         if not files:
             self.state = "first"
@@ -331,11 +368,12 @@ class Memory:
         everything said so far is on disk, False while something is held. Never raises for a failed write. Memory
         switched off (no memory volume when ANI started) holds nothing. Called for EVERY question and answer, each
         turn (task b580251c); learn=False for ANI being given a name, kept but never read for facts."""
+        prev, self.last_ani = self.last_ani, ani or ""
         if not self.on:
             return False
         t = now_utc()
         self.held.append((you, ani, t))
-        if learn and self._learn(you, t):
+        if learn and self._learn(you, t, prev=prev):
             self.facts_unwritten = True
         return self.flush()
 
@@ -362,13 +400,31 @@ class Memory:
         self.can_save = True
         return True
 
-    def _learn(self, you, t):
+    def _learn(self, you, t, prev=""):
         """New facts in what the person said join the facts in RAM. Returns True when the facts changed."""
         new = find_facts(you)
         if not new:
             return False
         before = list(self.facts)
         for kind, text in new:
+            if kind == "not-name":
+                # Only the name they mean goes, as governor Memory._learn: the listed name they wrote ("Bob is not
+                # my name"), none when it is not on the list. They named none: a listed name written in their line,
+                # else the one ANI just called them (prev: "Hi Phil ..."), else the one learned last.
+                names = [l for l in self.facts if parse(l)[1] == "name"]
+                if text:
+                    drop = ([l for l in names if parse(l)[2].lower() == text.lower()]
+                            or [l for l in names if written_in(parse(l)[2], text)])
+                else:
+                    line = you.replace("\u2019", "'")
+                    for k, given in new:
+                        if k == "name" and given:
+                            line = re.sub(re.escape(given), " ", line, flags=re.I)
+                    drop = [l for l in names if written_in(parse(l)[2], line)]
+                    if not drop:
+                        drop = ([l for l in names if written_in(parse(l)[2], prev)] or names)[-1:]
+                self.facts = [l for l in self.facts if l not in drop]
+                continue
             if kind == "name":          # a later name joins the list, never replaces (task ca36d2f2)
                 if any(parse(l)[1] == "name" and parse(l)[2].lower() == text.lower() for l in self.facts):
                     continue
@@ -376,7 +432,9 @@ class Memory:
                 continue
             self.facts.append("%s | %s | %s" % (stamp(t), kind, text))
         ani = [l for l in self.facts if parse(l)[1] == ANI_NAME_KIND]
-        names = [l for l in self.facts if parse(l)[1] == "name"][-MAX_NAMES:]
+        names = [l for l in self.facts if parse(l)[1] == "name"]
+        if len(names) > MAX_NAMES:      # the oldest go first, but never the first: it is the greeting name
+            names = names[:1] + names[1 - MAX_NAMES:]
         notes = [l for l in self.facts if parse(l)[1] not in ("name", ANI_NAME_KIND)][-(MAX_FACTS - len(names)):]
         self.facts = ani + names + notes
         return self.facts != before
@@ -1104,6 +1162,7 @@ def _chat(mem):
         print("This chat will not be remembered. If you want me to begin a new memory, type: start fresh")
     elif mem.state == "known":
         name = mem.name()
+        mem.last_ani = "Hi %s, good to see you again." % name if name else ""
         sys.stdout.write("\nHi %s, good to see you again. " % name if name else "\nHi, good to see you again. ")
         sys.stdout.flush()
         if mem.recent:

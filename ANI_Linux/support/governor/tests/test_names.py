@@ -211,8 +211,20 @@ p.save_turn("my name is Phil", "Hello Phil.")
 for i in range(memory.MAX_NAMES + 3):
     p.save_turn("call me Name%s" % chr(65 + i), "OK.")
 got = memory.Memory().names()
-check("at most MAX_NAMES names, the oldest going first", len(got) == memory.MAX_NAMES and got[-1] == "Name%s"
-      % chr(65 + memory.MAX_NAMES + 2) and "Phil" not in got, got)
+check("at most MAX_NAMES names, the oldest after the first going first", len(got) == memory.MAX_NAMES
+      and got[-1] == "Name%s" % chr(65 + memory.MAX_NAMES + 2) and "NameA" not in got, got)
+check("the first name, the greeting name, stays past MAX_NAMES (review of ca36d2f2, point b)",
+      got[0] == "Phil" and memory.Memory().name() == "Phil", got)
+
+# Surname particles (review of ca36d2f2, point c): lower-case words inside a surname join it, as written.
+for said, want in (("my surname is van der Berg", "Van der Berg"), ("my name is Maria de la Cruz", "Maria de la Cruz"),
+                   ("my name is Ludwig von Beethoven", "Ludwig von Beethoven"), ("call me de la Cruz", "De la Cruz"),
+                   ("me llamo Ana de la Cruz", "Ana de la Cruz"), ("my name is Pieter van der Berg Jansen",
+                                                                   "Pieter van der Berg Jansen"),
+                   ("my name is Ana de", "Ana"), ("soy Ana de México", "Ana"), ("my name is van", "Van"), ("my name is Phil Bell", "Phil Bell")):
+    check("particle: %r -> %r" % (said, want), name_of(said) == want, name_of(said))
+for said in ("I am de", "my name is la", "I am le tired", "soy de México"):
+    check("particle alone is no name: %r" % said, name_of(said) is None, name_of(said))
 p.save_turn("remember that I keep bees", "I will.")
 check("names do not push out the notes", any("keep bees" in memory.parse(l)[2] for l in memory.Memory().facts),
       memory.Memory().facts)

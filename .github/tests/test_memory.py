@@ -92,6 +92,38 @@ check("a last name joins too and is not doubled when said again", ani.Memory().p
       and ani.Memory().person_names().count("Bell") == 1)
 check("the model gets all the names on one line", "Their names are " in ani.Memory().for_model()
       and "Philip and Bell. Each of these is them." in ani.Memory().for_model())
+# "That's not my name" (review of task ca36d2f2, trailblazer, point a): the name meant goes, never another one.
+m = ani.Memory()
+m.save_turn("my name is Bobb", "Hello Bobb.")
+check("not my name: 'Bobb is not my name' takes off Bobb only", "Bobb" not in ani.Memory().person_names()
+      if (m.save_turn("Bobb is not my name", "Sorry.") or True) else False)
+before = ani.Memory().person_names()
+m = ani.Memory()
+m.save_turn("my name is not important", "OK.")
+m.save_turn("bob is not my name", "OK.")
+check("not my name: a name not on the list, or no name, takes off nothing", ani.Memory().person_names() == before)
+m.save_turn("my name is Bobb", "Hello Bobb.")
+m.save_turn("bobb isn't my name", "Sorry.")
+check("not my name: lower case and 'isn't' work", "Bobb" not in ani.Memory().person_names()
+      and ani.Memory().person_names() == before)
+m = ani.Memory()
+m.last_ani = "Hi Phil, good to see you again."
+m.save_turn("that's not my name", "Sorry.")
+check("not my name after the greeting takes off the greeted name, not the last learned",
+      "Phil" not in ani.Memory().person_names() and "Bell" in ani.Memory().person_names())
+m.save_turn("my name is Phil", "Hello Phil.")
+m.save_turn("that's not my name, my name is Rob", "Hello Rob.")
+check("not my name with a new name in the same line: the new one joins, the last one goes",
+      ani.Memory().person_names()[-1] == "Rob" and "Phil" not in ani.Memory().person_names())
+check("surname particles join the name", ani.find_facts("my surname is van der Berg") == [("name", "Van der Berg")]
+      and ani.find_facts("call me de la Cruz") == [("name", "De la Cruz")])
+m = ani.Memory()
+first = m.name()
+for i in range(ani.MAX_NAMES + 2):
+    m.save_turn("call me Name%s" % chr(65 + i), "OK.")
+got = ani.Memory().person_names()
+check("past MAX_NAMES the first (greeting) name stays", len(got) == ani.MAX_NAMES and got[0] == first
+      and ani.Memory().name() == first and got[-1] == "Name%s" % chr(65 + ani.MAX_NAMES + 1))
 check("questions are not taken as facts", ani.find_facts("do you think I like jazz?") == [])
 check("'call me later' is not a name", ani.find_facts("call me later") == [])
 check("'remember that' keeps a note", ani.find_facts("Remember that my sister is Ann.") == [("note", "my sister is Ann")])
