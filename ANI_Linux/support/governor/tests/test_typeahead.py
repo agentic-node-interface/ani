@@ -46,13 +46,20 @@ def child():
     g = governor.Governor(manifest={"version": "test"}, caps={n: (False, "off") for n in ("internet", "files", "computer")})
     g.gate = lambda line, **kw: (None, "en")
     g.tool_result = lambda line, pick=None: ""
-    before = termios.tcgetattr(0)
+    pendin = getattr(termios, "PENDIN", 0)          # macOS: the kernel sets it on going back to line mode with keys queued
+
+    def attrs():
+        a = termios.tcgetattr(0)
+        a[3] &= ~pendin
+        return a
+
+    before = attrs()
     try:
         rc = governor.chat(g)
     except RuntimeError:
         rc = "crash"
     with open(os.path.join(t, "result"), "w") as f:
-        json.dump({"rc": rc, "restored": termios.tcgetattr(0) == before}, f)
+        json.dump({"rc": rc, "restored": attrs() == before}, f)
     os._exit(0)
 
 
