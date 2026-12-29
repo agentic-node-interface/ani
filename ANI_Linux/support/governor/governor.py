@@ -1449,7 +1449,7 @@ class Governor:
         def ask(prompt, tokens):
             body = {"messages": [{"role": "user", "content": prompt % args}], "temperature": 0,
                     "max_tokens": tokens, "stream": False}
-            with post(body) as r:
+            with status.counted("intent"), post(body) as r:    # timed, no status line: it runs after the answer
                 return safetext.clean(str(json.loads(r.read())["choices"][0]["message"]["content"])).strip()
         try:
             if not refusal.declined(ask(refusal.DECLINED, 3)):
@@ -1907,7 +1907,7 @@ def search_query(line, prev):
         {"role": "user", "content": "Assistant's last message: %s\n\nThe person now says: %s" % (prev[-1200:], line)}],
         "temperature": 0, "max_tokens": 24, "stream": False}
     try:
-        with post(body) as r:
+        with status.counted("intent"), post(body) as r:    # timed, no status line: an answer may be on screen
             text = json.loads(r.read())["choices"][0]["message"]["content"]
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         return line

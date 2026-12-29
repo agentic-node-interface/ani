@@ -30,26 +30,34 @@ def _now():
     return time.time()
 
 
+def _clock(turn=None):
+    """The time-limit clock (sla.py) for a question. One with no id of its own (an API request without X-ANI-Turn)
+    is timed under its thread, so two such requests at once do not share a clock (gonk's review of 50698c5)."""
+    return turn if turn is not None else getattr(_local, "clock", None)
+
+
 def begin(turn=CONSOLE, owner=None):
     """A new question on this thread. The previous record for the same id, if any, is replaced."""
     _local.turn = turn
+    _local.clock = turn if turn is not None else ("thread", threading.get_ident())
     with _lock:
         _prune()
         _turns[turn] = {"owner": owner, "stage": None, "since": None, "tokens": 0, "calls": 0, "ended": None}
-    sla.begin(turn)                 # the question's clock for the time limits (task 6e92c5f1)
+    sla.begin(_clock())             # the question's clock for the time limits (task 6e92c5f1)
 
 
 def end(turn=None):
     """The question is answered. Kept KEEP_ENDED seconds so a last poll reads active=false, not unknown."""
+    clock = _clock(turn)
     turn = turn or getattr(_local, "turn", None)
     with _lock:
         t = _turns.get(turn)
         if t is not None:
             t.update(stage=None, calls=0, ended=_now())
-    sla.end(turn)
+    sla.end(clock)
     if turn == CONSOLE:
         TICKER.wipe()
-    _local.turn = None
+    _local.turn = _local.clock = None
 
 
 def _prune():
@@ -78,13 +86,29 @@ class calling:
                 if t["stage"] != self.stage or t["since"] is None:
                     t.update(stage=self.stage, since=_now(), tokens=0)
                 t["calls"] += 1
-        sla.call(turn, self.stage)
+        sla.call(_clock(), self.stage)
         if turn == CONSOLE:
             TICKER.show()
         return self
 
     def __exit__(self, *_exc):
         quiet()
+
+
+class counted:
+    """`with status.counted("intent"):` around a model call that must not draw the status line (the line it would
+    wipe may hold the end of an answer already printed): the time-limit clock still knows the model was called
+    and when it returned (gonk's review of 50698c5)."""
+
+    def __init__(self, stage):
+        self.stage = stage if stage in STAGES else "answer"
+
+    def __enter__(self):
+        sla.call(_clock(), self.stage)
+        return self
+
+    def __exit__(self, *_exc):
+        sla.quiet(_clock())
 
 
 def quiet():
@@ -94,7 +118,7 @@ def quiet():
         t = _turns.get(turn)
         if t is not None and t["calls"] > 0:
             t["calls"] -= 1
-    sla.quiet(turn)
+    sla.quiet(_clock())
     if turn == CONSOLE:
         TICKER.wipe()
 
@@ -112,11 +136,6 @@ def token(n=1):
         t = _turns.get(turn)
         if t is not None and t["stage"] == "answer":
             t["tokens"] += n
-            first = t["tokens"] == n and turn != CONSOLE
-        else:
-            first = False
-    if first:
-        sla.reply(turn)             # a phone's question: the answer's first piece has come
 
 
 def get(turn, owner=None, now=None):
@@ -176,7 +195,9 @@ class Ticker:
         self.draw()
 
     def draw(self):
-        text = line(get(CONSOLE))
+        # Past the alarm (sla.json alarm_s) with no first words yet: "Still thinking" and its dots take the place
+        # of the elapsed time (task 6e92c5f1, slice 2). The clock is the governor's; nothing is asked of the model.
+        text = sla.stalled(CONSOLE) or line(get(CONSOLE))
         with self.lock:
             if not self.on or not text or text == self.drawn:
                 return

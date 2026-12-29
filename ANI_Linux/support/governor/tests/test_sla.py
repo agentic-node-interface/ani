@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """ANI's time limits and the miss log (task 6e92c5f1, slice 1; Phil 2026-12-28: 1 s something visible, 5 s the reply
 starts, 10 s alarm, all config values that the tests read). The limits come from sla.json; a question that waits past
-one gets one line in sla.jsonl, never with what the person typed. Measured only: no stall lines yet. No model, no Podman.
+one gets one line in sla.jsonl, never with what the person typed. Past alarm_s the status line says "Still thinking"
+and adds a dot each dot_s (slice 2); the stall lines after the dots are a later slice. No model, no Podman.
     python3 ANI_Linux/support/governor/tests/test_sla.py
 """
 import io
@@ -19,7 +20,15 @@ CONF, MISSES = os.path.join(T, "sla.json"), os.path.join(T, "sla.jsonl")
 # Short limits so the suite is fast. Every wait below is worked out from these; no test holds a number of its own.
 with open(CONF, "w") as f:
     json.dump({"visible_s": 0.15, "reply_s": 0.3, "alarm_s": 0.6, "dot_s": 0.05, "next_line_s": 0.5, "give_up_s": 2}, f)
-os.environ.update(ANI_SLA=CONF, ANI_SLA_LOG=MISSES, ANI_LOG=os.path.join(T, "gov.log"))
+MEM = os.path.join(T, "memory")
+os.makedirs(MEM)
+with open(os.path.join(T, "key"), "w") as f:
+    f.write("AGE-SECRET-KEY-TEST\n")
+os.environ.update(ANI_SLA=CONF, ANI_SLA_LOG=MISSES, ANI_LOG=os.path.join(T, "gov.log"), ANI_MEMORY_DIR=MEM,
+                  ANI_KEY_FILE=os.path.join(T, "key"), ANI_USERS=os.path.join(MEM, "users.json"),
+                  ANI_REGISTRY=os.path.join(T, "registry.json"), ANI_EVENTS_FILE=os.path.join(T, "events.jsonl"),
+                  ANI_PAIRING_DIR=os.path.join(T, "pairing"), ANI_DISCOVERY_FILE=os.path.join(T, "nodes.json"),
+                  ANI_PERMISSIONS="internet=off")
 os.environ.pop("ANI_TICKER", None)
 sys.path.insert(0, GOV)
 import sla  # noqa: E402
@@ -113,10 +122,63 @@ check("the miss log never holds the question", "zebra" not in text and "password
 check("a miss line has only the known keys",
       set(m[0]) == {"t", "limit", "limit_s", "waited_s", "stage", "where", "causes"}, sorted(m[0]))
 
-# --- 4. no stall text of any kind in this slice ------------------------------------------------------------------------
+# --- 4. the watcher: nothing before alarm_s; then "Still thinking" and a dot each dot_s, three at most ----------------
+status.TICKER.every = L["dot_s"] / 5            # the line is redrawn often enough to see each dot
+clear()
+out = question(L["alarm_s"] * 0.8)
+check("no stall text before alarm_s", sla.STILL not in out and "Answering..." in out, out)
+clear()
+status.TICKER.out = Tty()
+status.begin(status.CONSOLE)
+with status.calling("answer"):
+    time.sleep(L["alarm_s"] + L["dot_s"] * 0.4)
+    at_alarm, logged_at_alarm = status.TICKER.out.getvalue(), misses()
+    time.sleep(L["dot_s"] * 6)
+    waiting = status.TICKER.out.getvalue()
+    status.token()
+    status.shown()
+status.end(status.CONSOLE)
+frames = [x.replace("\x1b[K", "") for x in waiting.split("\r") if x.replace("\x1b[K", "")]
+stall = [x for x in frames if x.startswith(sla.STILL)]
+check("at alarm_s the elapsed time gives way to 'Still thinking'",
+      at_alarm.replace("\x1b[K", "").split("\r")[-1].startswith(sla.STILL), at_alarm[-60:])
+check("the alarm_s miss is logged when the alarm goes, while the question still waits",
+      [x["limit"] for x in logged_at_alarm] == ["alarm_s"], logged_at_alarm)
+# a busy test machine may miss one redraw, so the order and the end are checked, not every frame
+check("then dots are added, never taken away, three at most",
+      stall and stall == sorted(stall, key=len) and stall[-1] == sla.STILL + "..."
+      and set(stall) <= {sla.STILL + "." * n for n in range(4)} and len(set(stall)) >= 2, stall)
+check("the elapsed time came first and is not drawn again after the alarm",
+      frames[0].startswith("Answering...") and not any(x.startswith("Answering") for x in frames[frames.index(stall[0]):]),
+      frames)
+check("the line is wiped before the first words", status.TICKER.out.getvalue().endswith("\r\x1b[K"))
+m = misses()
+check("still one line for the question when the answer comes", [x["limit"] for x in m] == ["alarm_s"], m)
+check("the miss was timed at the alarm, not at the late answer", m and m[0]["waited_s"] < L["alarm_s"] + L["dot_s"] * 5, m)
+# 5 (part). the next question starts clean: its own clock, the elapsed time again
+clear()
+out = question(L["reply_s"] * 0.5)
+check("the next question shows the elapsed time, no stall text, no miss", sla.STILL not in out and misses() == [], (out, misses()))
+# 11. no status line (ANI_TICKER=0, or not a terminal): no stall text on screen, the miss is still logged
+os.environ["ANI_TICKER"] = "0"
 clear()
 out = question(L["alarm_s"] * 1.2)
-check("nothing but the elapsed-time line is drawn", "Still thinking" not in out and "Answering..." in out, out)
+check("ANI_TICKER=0 past the alarm: nothing drawn, the alarm_s miss logged when the answer comes",
+      out == "" and [x["limit"] for x in misses()] == ["alarm_s"], (out, misses()))
+os.environ.pop("ANI_TICKER")
+clear()
+out = question(L["alarm_s"] * 1.2, tty=False)
+check("not a terminal past the alarm: nothing drawn, the alarm_s miss logged",
+      out == "" and [x["limit"] for x in misses()] == ["alarm_s"], (out, misses()))
+# 10 (part). a model call that never shows words: the alarm is in the log before the question ends
+clear()
+status.TICKER.out = Tty()
+status.begin(status.CONSOLE)
+with status.calling("answer"):
+    time.sleep(L["alarm_s"] + L["dot_s"])
+    check("a question that has not answered yet is already in the miss log", [x["limit"] for x in misses()] == ["alarm_s"], misses())
+status.end(status.CONSOLE)
+check("and it is not logged a second time at the end", len(misses()) == 1, misses())
 
 # --- 9. the limit is the file's: move alarm_s and the same wait is judged differently ---------------------------------
 clear()
@@ -179,18 +241,67 @@ check("ANI_TICKER=0: nothing drawn, the reply miss is still logged",
       out == "" and [x["limit"] for x in misses()] == ["reply_s"], (out, misses()))
 os.environ.pop("ANI_TICKER")
 
-# --- a phone's question ------------------------------------------------------------------------------------------------
+# --- a phone's or program's question: the whole answer is sent at the end, so that is when it is timed ---------------
 clear()
 status.begin("phone-1", owner="u1")
 with status.calling("answer"):
+    time.sleep(L["reply_s"] * 0.2)
+    status.token()                              # the model's first piece comes early; the phone sees nothing yet
     time.sleep((L["reply_s"] + L["alarm_s"]) / 2)
     status.token()
-    time.sleep(L["alarm_s"])                    # the rest of the answer streams for a long time
-    status.token()
-status.end("phone-1")
+status.end()
 m = misses()
-check("a phone's question is timed to the answer's first piece",
+check("a phone's question is timed to when the answer is sent, not to the model's first piece",
       len(m) == 1 and m[0]["limit"] == "reply_s" and m[0]["where"] == "api", m)
+clear()
+status.begin("phone-2", owner="u1")
+with status.calling("answer"):
+    status.token()
+status.end()
+check("a fast phone answer: no miss", misses() == [], misses())
+# two requests at once with no turn id: each has its own clock (gonk's review of 50698c5)
+import threading  # noqa: E402
+clear()
+go = threading.Event()
+
+
+def request(wait):
+    status.begin(None, owner="u1")
+    with status.calling("answer"):
+        go.wait()
+        time.sleep(wait)
+    status.end()
+
+
+slow = threading.Thread(target=request, args=((L["reply_s"] + L["alarm_s"]) / 2,))
+fast = threading.Thread(target=request, args=(0,))
+slow.start()
+time.sleep(0.02)
+fast.start()                                    # begins second: with a shared clock it would wipe the slow one's
+time.sleep(0.02)
+go.set()
+slow.join()
+fast.join()
+m = misses()
+check("two requests with no turn id do not share a clock: the slow one is logged, once",
+      [x["limit"] for x in m] == ["reply_s"] and sla._turns == {}, (m, sla._turns))
+# a model call that must not draw the status line is still on the clock
+clear()
+status.TICKER.out = Tty()
+status.begin(status.CONSOLE)
+with status.counted("intent"):
+    time.sleep((L["reply_s"] + L["alarm_s"]) / 2)
+out = status.TICKER.out.getvalue()
+status.end(status.CONSOLE)
+m = misses()
+check("status.counted: nothing drawn, and the call's time is counted",
+      out == "" and [x["limit"] for x in m] == ["reply_s"] and m[0]["stage"] == "intent", (out, m))
+import governor  # noqa: E402,F401
+import inspect  # noqa: E402
+src = inspect.getsource(governor)
+check("every model call in the governor is on the clock (status.calling or status.counted)",
+      src.count("post(") - 1 == src.count("status.calling(") + src.count("status.counted("),
+      (src.count("post("), src.count("status.calling("), src.count("status.counted(")))
 
 # --- a bad config file never stops ANI ---------------------------------------------------------------------------------
 for bad in ("{not json", '{"reply_s": "soon", "alarm_s": -3, "visible_s": true}', "[1, 2]"):

@@ -6,14 +6,19 @@ The limits live in sla.json beside this file (ANI_SLA names another file, for te
 never the model: status.py tells this module when a question begins, when its status line is first drawn, when a
 model call starts and returns, when the first words of the answer are shown, and when the question is over.
 
-This slice only measures. A question that waited longer than a limit gets one line in the miss log (sla.jsonl beside
+A question that waited longer than a limit gets one line in the miss log (sla.jsonl beside
 the governor log): the time, which limit, the seconds waited, the stage, and the causes found (none yet; the cause
 checks are a later slice). Never what the person typed.
 
     visible_s   the status line was first drawn later than this (chat window on a terminal only)
     reply_s     the first words of the answer came later than this
     alarm_s     ... later than this (logged instead of reply_s, not as well)
-The clock for the reply runs only for a question that reached the model: a fixed answer is printed at once."""
+The clock for the reply runs only for a question that reached the model: a fixed answer is printed at once.
+
+Slice 2, the watcher: once a question has waited alarm_s with no first words, the chat window's status line stops
+showing the elapsed time and shows "Still thinking", then a dot each dot_s up to three (stalled(), read by
+status.Ticker on its own thread, so it needs nothing from the model). The alarm_s miss is logged at that moment.
+Not yet: the stall lines after the dots, handing the question to the background, the cause checks."""
 import datetime
 import json
 import os
@@ -26,7 +31,7 @@ CONSOLE = "console"             # status.CONSOLE (status.py imports this module,
 MAX_TURNS = 64
 
 _lock = threading.Lock()
-_turns = {}                     # turn id -> {"t0", "visible", "calls", "stage", "quiet", "replied"}
+_turns = {}                     # turn id -> {"t0", "visible", "calls", "stage", "quiet", "replied", "alarmed"}
 _limits = None
 LOST = 0                        # miss lines that could not be written
 
@@ -88,7 +93,7 @@ def begin(turn):
             del _turns[next(iter(_turns))]
         _turns.pop(turn, None)
         _turns[turn] = {"t0": time.monotonic(), "visible": None, "calls": 0, "stage": None, "quiet": None,
-                        "replied": False}
+                        "replied": False, "alarmed": False}
 
 
 def call(turn, stage):
@@ -120,13 +125,14 @@ def visible(turn):
 
 
 def reply(turn, at=None):
-    """The first words of the answer are shown (or, for a phone's question, the first piece of the answer has come).
-    Counted once for a question; later calls do nothing."""
+    """The first words of the answer are shown. Counted once for a question; later calls do nothing."""
     with _lock:
         t = _turns.get(turn)
         if t is None or t["replied"] or not t["calls"]:
             return None
         t["replied"] = True
+        if t["alarmed"]:                # the watcher logged this question's alarm_s miss when the alarm went
+            return None
         waited = (time.monotonic() if at is None else at) - t["t0"]
         stage = t["stage"]
     lim = limits()
@@ -134,12 +140,37 @@ def reply(turn, at=None):
     return _miss(turn, which, waited, stage) if which else None
 
 
-def end(turn):
-    """The question is over. One that reached the model and never showed its first words as they came (the answer
-    was checked first and printed whole, or a fixed line replaced it) is timed to its last model call's return."""
+STILL = "Still thinking"        # the cue every stall line starts with (Phil 2026-12-28 20:1x)
+
+
+def stalled(turn):
+    """The watcher's question, asked by the chat window's status line each time it redraws: has this question waited
+    past alarm_s with no first words yet? None if not. Past the alarm: the text for the line, "Still thinking" and
+    then one dot each dot_s, three at most. The first time it is past the alarm, the alarm_s miss is logged, then
+    and not when the answer finally comes: a question that never answers is still in the log."""
+    lim = limits()
     with _lock:
         t = _turns.get(turn)
-        at = t["quiet"] if t is not None else None
+        if t is None or t["replied"] or not t["calls"]:
+            return None
+        over = time.monotonic() - t["t0"] - lim["alarm_s"]
+        if over < 0:
+            return None
+        first, t["alarmed"] = not t["alarmed"], True
+        stage = t["stage"]
+    if first:
+        _miss(turn, "alarm_s", over + lim["alarm_s"], stage)
+    return STILL + "." * min(3, int(over / lim["dot_s"]))
+
+
+def end(turn):
+    """The question is over. In the chat window, one that reached the model and never showed its first words as they
+    came (the answer was checked first and printed whole, or a fixed line replaced it) is timed to its last model
+    call's return. A phone's or program's question is timed to now: the API sends the whole answer in one piece
+    when it is done, so that is when the person first sees a word (gonk's review of 50698c5)."""
+    with _lock:
+        t = _turns.get(turn)
+        at = None if t is None else t["quiet"] if turn == CONSOLE else time.monotonic()
     rec = reply(turn, at=at) if at is not None else None
     with _lock:
         _turns.pop(turn, None)
