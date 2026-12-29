@@ -84,9 +84,10 @@ def test_questions_about_other_things_go_to_the_model():
 def test_newer_signed_version_gives_the_version_and_the_three_way_question():
     r = one()
     said = r.command("are you the latest version?")
-    assert said == ME + " " + sr.NEW % "9.9.9", said
-    for word in ("0.3.0", "9.9.9", "signed", "update now", "always", "not now"):
+    assert said == sr.NEW, said
+    for word in ("signed", "update now", "always", "not now"):
         assert word in said, word
+    assert "0.3.0" not in said and "9.9.9" not in said      # no numbers unless asked for (Phil 12-29, task 9ef29dbb)
     assert r.pending == "upgrade" and os.listdir(OUT) == []            # asking changes nothing
 
 
@@ -125,7 +126,7 @@ def test_only_the_line_right_after_the_question_counts():
 
 def test_a_version_that_is_not_signed_is_never_always():
     r = one(offer="built")
-    assert r.command("are you the latest version?") == ME + " " + sr.NEW_BUILT % "9.9.9"
+    assert r.command("are you the latest version?") == sr.NEW_BUILT
     assert "always" not in sr.NEW_BUILT
     assert r.answer("always") == (sr.ALWAYS_SIGNED_ONLY + " " + sr.YES, True)
     assert got("auto") is None and got("request") == "upgrade"
@@ -141,10 +142,10 @@ def test_unsaved_chat_stops_the_restart_but_always_is_kept():
     assert got("auto") == "on" and got("request") is None
 
 
-def test_newest_and_cannot_check_still_say_the_version():
+def test_newest_and_cannot_check_leave_the_number_out():
     r = one(offer="")
     said = r.command("are you the latest version?", say=lambda _t: None, wait=0.1)        # nobody answers the look
-    assert said == ME + " " + sr.UNKNOWN and got("check") == "" and r.pending == ""
+    assert said == sr.UNKNOWN and got("check") == "" and r.pending == ""
 
     class Clock:                                            # the computer's side answers while ANI waits
         monotonic = staticmethod(time.monotonic)
@@ -156,10 +157,12 @@ def test_newest_and_cannot_check_still_say_the_version():
     real, sr.time = sr.time, Clock
     try:
         r = one(offer="")
-        assert r.command("are you the latest version?", say=lambda _t: None, wait=5) == ME + " " + sr.NEWEST
+        assert r.command("are you the latest version?", say=lambda _t: None, wait=5) == sr.NEWEST == "I'm up to date."
+        r = one(offer="")                                   # asked for the number: it is said
+        assert r.command("what version are you?", say=lambda _t: None, wait=5) == ME + " " + sr.NEWEST
         Clock.word = "unknown"                              # the internet is off: the look could not tell
         r = one(offer="")
-        assert r.command("are you the latest version?", say=lambda _t: None, wait=5) == ME + " " + sr.UNKNOWN
+        assert r.command("are you the latest version?", say=lambda _t: None, wait=5) == sr.UNKNOWN
         assert r.pending == ""
     finally:
         sr.time = real
@@ -169,19 +172,34 @@ def test_no_computer_side_and_other_callers():
     r = one(offer="")
     out = os.environ.pop("ANI_RESTART_OUT")
     try:
-        assert r.command("are you the latest version?") == ME + " " + sr.UNKNOWN
+        assert r.command("are you the latest version?") == sr.UNKNOWN
+        assert r.command("which version is ani running?") == ME + " " + sr.UNKNOWN
         assert r.command("restart yourself") is None
     finally:
         os.environ["ANI_RESTART_OUT"] = out
-    assert sr.away_answer("are you the latest version?", "0.3.0") == ME + " " + sr.CHAT_ONLY
+    assert sr.away_answer("are you the latest version?", "0.3.0") == sr.CHAT_ONLY
+    assert sr.away_answer("what is your version number?", "0.3.0") == ME + " " + sr.CHAT_ONLY
     assert sr.away_answer("restart yourself", "0.3.0") == sr.NOT_HERE
     assert sr.away_answer("always keep yourself updated", "0.3.0") == sr.NOT_HERE
     assert sr.have("") == sr.HAVE_NONE and sr.have("1.0; rm") == sr.HAVE_NONE and sr.have(None) == sr.HAVE_NONE
 
 
+def test_only_an_explicit_ask_says_the_number():
+    for t in ("what version are you?", "which version is ani running", "what is your version number",
+              "what's your version?", "which version of you is this?"):
+        assert sr.asks_version(t) and sr.wanted(t) == "update", t
+    for t in ("are you the latest version?", "update yourself", "is there a new version of you?",
+              "are you up to date", "do you need an update?", "check for updates"):
+        assert not sr.asks_version(t), t
+    r = one()                                               # a newer version, asked for the number: both are said
+    assert r.command("what version are you?") == ME + " " + sr.NEW
+    for text in (sr.NEW, sr.NEW_BUILT, sr.NEW_NOT_OWNER, sr.AUTO_NOW, sr.NEWEST, sr.UNKNOWN, sr.CHAT_ONLY):
+        assert "%s" not in text, text
+
+
 def test_someone_who_is_not_the_owner_is_told_but_never_asked():
     r = one(owner=False)
-    assert r.command("are you the latest version?") == ME + " " + sr.NEW_NOT_OWNER % "9.9.9"
+    assert r.command("are you the latest version?") == sr.NEW_NOT_OWNER
     assert r.pending == "" and r.answer("always") == (None, False)
     assert r.command("always keep yourself updated") == sr.OWNER_ONLY
     r.pending = "upgrade"                   # the owner was asked, then /user changed who is speaking

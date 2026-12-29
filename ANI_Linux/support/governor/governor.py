@@ -1183,6 +1183,7 @@ FILES_WHY = {"off": ("My file access is turned off. To let me read a folder, run
 COMPUTER_WHY = "This version of ANI can't do things on your computer, even with your permission."
 INTENT_LINES = {"quit": "how can I quit?", "stop": "how can I stop your program?",
                 "version": "are you the latest version?", "on": "turn on the internet", "off": "turn the internet off"}
+VERSION_ASK_LINE = "what version are you?"
 
 
 # --- the chat -----------------------------------------------------------------------------------------------------
@@ -1450,10 +1451,12 @@ class Governor:
             return NAME_SAVED % next((n for n in self.mem.names() if n.lower() == given), args["name"]), "fixed"
         if fn in ("quit", "stop"):
             reply = gate.quit_reply(INTENT_LINES[fn], api=away)
-        elif fn == "version" and away:
-            reply = selfrestart.away_answer(INTENT_LINES[fn], self.manifest.get("version"))
-        elif fn == "version":
-            reply = again.command(INTENT_LINES[fn]) if again is not None else None
+        elif fn == "version":                  # the number is said only when the person's own words ask for it
+            said = VERSION_ASK_LINE if selfrestart.asks_version(line) else INTENT_LINES[fn]
+            if away:
+                reply = selfrestart.away_answer(said, self.manifest.get("version"))
+            else:
+                reply = again.command(said) if again is not None else None
         else:
             reply = self.gate(INTENT_LINES[args["state"]])[0]
         return (reply, "fixed") if reply else None

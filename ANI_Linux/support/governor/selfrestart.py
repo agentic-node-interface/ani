@@ -62,6 +62,10 @@ VERSION_Q = re.compile(
     r"|(?:what|which) is your (?:current )?version(?: number)?"
     r"|do you need (?:an? |to )?(?:update|upgrade)(?:d|ing)?"
     r"|(?:is there|are there) (?:an? |any )?(?:new |newer )?(?:updates?|upgrades?) for (?:you|yourself|ani))" + _END, re.I)
+# Asked for the version number itself ("what version are you?", "which version", "your version number"): the only
+# questions whose answer says the number. Every other update or "latest" reply leaves it out (Phil, 2026-12-29:
+# "I don't think we need to divulge version numbers, unless the user asks for them."; task 9ef29dbb).
+VERSION_ASK = re.compile(r"\b(?:what|which)(?:'s| is)?\b[^.?!]*\bversion\b|\bversion number\b", re.I)
 AUTO_CMD = re.compile(
     r"\b(?:update|upgrade)s? (?:yourself|ani) automatically\b|\bautomatically (?:update|upgrade) (?:yourself|ani)\b"
     r"|^\W*(?:please )?(?:stop|quit) (?:updating|upgrading) (?:yourself|ani)(?: automatically)?\W*$"
@@ -76,18 +80,18 @@ _NOW = re.compile(r"^\W*(?:(?:yes|ok|okay|please)[\s,]+)?(?:(?:restart|upgrade|u
 HAVE = "I am version %s."
 HAVE_NONE = "I can't read my own version number: my release file is missing or unreadable."
 # The same shape as the internet question: this once, standing, or no. "Always" is offered for signed versions only.
-NEW = ("A newer signed version of me is ready (%s). Shall I update now, always keep myself updated, or not now? "
+NEW = ("A newer signed version of me is ready. Shall I update now, always keep myself updated, or not now? "
        "Your memory is kept.")
-NEW_BUILT = ("A newer version of me is ready (%s). It is not a signed one. Shall I update now, or not now? Your "
+NEW_BUILT = ("A newer version of me is ready. It is not a signed one. Shall I update now, or not now? Your "
              "memory is kept.")
-NEW_NOT_OWNER = "A newer version of me is ready (%s). Only the owner of this computer can update me."
+NEW_NOT_OWNER = "A newer version of me is ready. Only the owner of this computer can update me."
 AGAIN = "I can restart now. It takes a minute or so, and your memory is kept. Shall I? Type yes or no."
 YES = "OK. I am restarting now."
 NO = "OK. I will keep running as I am."
 NO_NEW = "OK. I will keep running this version, and ask again the next time you open ANI."
 UNSAVED = "I can't restart yet: part of this chat is not saved to my memory, and a restart would lose it."
 CHECKING = "I am checking for a newer version of me."
-NEWEST = "That is the newest version."
+NEWEST = "I'm up to date."
 UNKNOWN = "I can't check for a newer version right now: the check got no answer. Try again in a few minutes."
 ALWAYS = ("OK. I will keep myself updated from now on, with signed versions only. To stop that, say: stop automatic "
           "updates.")
@@ -96,7 +100,7 @@ ALWAYS_SIGNED_ONLY = "I can only keep myself updated with signed versions, so I 
 NOT_SET = "I could not change that setting just now. Nothing was changed."
 CHAT_ONLY = "I can only check for a newer version from ANI's chat window on the computer I run on."
 OWNER_ONLY = "Only the owner of this computer can restart or upgrade me."
-AUTO_NOW = "A new version of me is ready (%s), and you have automatic upgrades on. I am restarting now to use it."
+AUTO_NOW = "A new version of me is ready, and you have automatic upgrades on. I am restarting now to use it."
 NOT_HERE = "I can only restart or upgrade from ANI's chat window on the computer I run on."
 
 
@@ -159,6 +163,11 @@ def auto_word(text):
     return "off" if _AUTO_OFF.search(text) else "on"
 
 
+def asks_version(text):
+    """True when the person asks for the version number itself, not only whether ANI is up to date."""
+    return bool(VERSION_ASK.search(text or ""))
+
+
 def have(version):
     v = str(version or "")
     return HAVE % v if re.fullmatch(r"[0-9]+(\.[0-9]+)*", v) else HAVE_NONE
@@ -167,7 +176,7 @@ def have(version):
 def away_answer(text, version):
     """The fixed reply for a caller with no chat window (a phone, another program): the version, nothing changed."""
     if wanted(text) == "update":
-        return have(version) + " " + CHAT_ONLY
+        return (have(version) + " " if asks_version(text) else "") + CHAT_ONLY
     return NOT_HERE
 
 
@@ -205,7 +214,7 @@ class Restarter:
         if version:
             self.asked.add(version)
         self.log("restart question (%s)" % (version or "same version"))
-        return (NEW if signed else NEW_BUILT) % version if version else AGAIN
+        return (NEW if signed else NEW_BUILT) if version else AGAIN
 
     def keep_updated(self, word):
         """Leave "on" or "off" for the computer's side, which sets automatic upgrades itself. True when left."""
@@ -252,19 +261,19 @@ class Restarter:
         what = wanted(line)
         if not what:
             return None
-        me = have(self.version)
+        me = have(self.version) + " " if asks_version(line) else ""    # the number only when asked for it
         if not _folder("ANI_RESTART_OUT"):      # no computer's side to look or restart (a test run, a server)
-            return me + " " + UNKNOWN if what == "update" else None
+            return me + UNKNOWN if what == "update" else None
         owner = self.is_owner()
         if what == "update":                    # the version is no secret: anyone is told; only the owner is asked
             found = offer()
             if not found:
                 found, word = self.look(say, wait)
                 if not found:
-                    return me + " " + (NEWEST if word == "newest" else UNKNOWN)
+                    return me + (NEWEST if word == "newest" else UNKNOWN)
             if not owner:
-                return me + " " + NEW_NOT_OWNER % found[0]
-            return me + " " + self.ask(found[0], found[2])
+                return me + NEW_NOT_OWNER
+            return me + self.ask(found[0], found[2])
         if not owner:
             return OWNER_ONLY
         if what == "auto":
@@ -303,7 +312,7 @@ class Restarter:
         if auto:
             if not self.go("upgrade"):
                 return ""
-            print("\n\n" + AUTO_NOW % version)
+            print("\n\n" + AUTO_NOW)
             return "restart"
         print("\n\n" + self.ask(version, signed))
         return "asked"

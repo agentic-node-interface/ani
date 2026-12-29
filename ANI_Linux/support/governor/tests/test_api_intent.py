@@ -104,9 +104,14 @@ check("how to quit or stop, in their own words: the answer for someone not at th
       stops and all(got[r["line"]][0] == gate.STOP_ME_API for r in stops), [(r["line"], got[r["line"]]) for r in stops])
 
 ver = [r for r in cmd if r["want"] == "version"]
-want_ver = selfrestart.away_answer("are you the latest version?", VERSION)
-check("the version, in their own words: the installed version, checking only from the chat window",
-      ver and all(got[r["line"]][0] == want_ver for r in ver) and selfrestart.CHAT_ONLY in want_ver,
+# The number only when the person's words ask for it (Phil 12-29 15:18, task 9ef29dbb).
+want_ver = {r["line"]: selfrestart.away_answer(
+    "what version are you?" if selfrestart.asks_version(r["line"]) else "are you the latest version?", VERSION) for r in ver}
+check("the version, in their own words: checking only from the chat window, the number only when asked for",
+      ver and all(got[r["line"]][0] == want_ver[r["line"]] for r in ver)
+      and all(selfrestart.CHAT_ONLY in w for w in want_ver.values())
+      and all((VERSION in want_ver[r["line"]]) == selfrestart.asks_version(r["line"]) for r in ver)
+      and any(VERSION in w for w in want_ver.values()) and not all(VERSION in w for w in want_ver.values()),
       [(r["line"], got[r["line"]]) for r in ver])
 
 net = [r for r in cmd if r["want"].startswith("internet")]

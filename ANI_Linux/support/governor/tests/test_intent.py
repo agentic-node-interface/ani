@@ -272,7 +272,11 @@ out = console(new_gov(), ["which version are you"])
 check("'which version are you' -> the governor's version answer", "I am version 0.3.0." in out, out)
 EXTRA["are you running the newest one, you think?"] = "version()"
 out = console(new_gov(), ["are you running the newest one, you think?"])
-check("a version wording no rule has -> the same fixed answer", "I am version 0.3.0." in out, out)
+check("a version wording no rule has -> the same fixed answer, no number (not asked for)",
+      "I am version" not in out and "0.3.0" not in out and ("up to date" in out or "check" in out), out)
+EXTRA["what number version are you on?"] = "version()"
+out = console(new_gov(), ["what number version are you on?"])
+check("a version-number wording no rule has -> the number is said", "I am version 0.3.0." in out, out)
 EXTRA["you should go offline now"] = 'internet("off")'
 gov = new_gov()
 out = console(gov, ["you should go offline now"])

@@ -68,10 +68,10 @@ def test_restart_asks_first_then_yes():
     assert r.answer("yes") == (sr.YES, True) and got("request") == "restart"
 
 
-def test_a_newer_version_is_named_and_yes_asks_for_the_upgrade():
+def test_a_newer_version_is_offered_and_yes_asks_for_the_upgrade():
     r = one()
     put(IN, "offer", "version=9.9.9\nauto=off\nsigned=yes\n")
-    assert r.command("is there a new version of you?") == sr.HAVE_NONE + " " + sr.NEW % "9.9.9"
+    assert r.command("is there a new version of you?") == sr.NEW
     assert r.answer("sure") == (sr.YES, True) and got("request") == "upgrade"
 
 
@@ -113,18 +113,21 @@ def test_a_bad_offer_is_no_offer():
 
 def test_update_with_nothing_new_and_with_no_answer():
     r = one()
-    assert r.command("update yourself", say=lambda _t: put(IN, "checked", ""), wait=0.1) == sr.HAVE_NONE + " " + sr.UNKNOWN
+    assert r.command("update yourself", say=lambda _t: put(IN, "checked", ""), wait=0.1) == sr.UNKNOWN
     assert got("check") == ""
 
     class Clock:                                            # the computer's side answers while ANI waits
         monotonic = staticmethod(time.monotonic)
+        n = 0
 
-        @staticmethod
-        def sleep(_s):
-            put(IN, "checked", "123 7 newest\n")
+        @classmethod
+        def sleep(cls, _s):                                 # a new answer each look, as the computer's side gives
+            cls.n += 1
+            put(IN, "checked", "%d 7 newest\n" % cls.n)
     real, sr.time = sr.time, Clock
     try:
-        assert r.command("update yourself", say=lambda _t: None, wait=5) == sr.HAVE_NONE + " " + sr.NEWEST
+        assert r.command("update yourself", say=lambda _t: None, wait=5) == sr.NEWEST
+        assert r.command("what version are you?", say=lambda _t: None, wait=5) == sr.HAVE_NONE + " " + sr.NEWEST
     finally:
         sr.time = real
 
@@ -212,7 +215,7 @@ def terminal(auto, keys, ask="0.6"):
 
 def test_terminal_asks_when_quiet_and_reads_the_yes():
     out = terminal("off", [(2, b"yes\n")])
-    assert "9.9.9" in out and "GOT[yes]" in out and "YES" in out, out
+    assert "newer version of me is ready" in out and "9.9.9" not in out and "GOT[yes]" in out and "YES" in out, out
 
 
 def test_terminal_restarts_by_itself_when_automatic():
