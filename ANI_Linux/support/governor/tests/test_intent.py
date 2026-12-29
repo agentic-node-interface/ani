@@ -331,9 +331,9 @@ check("'go by Zia' -> no name question, nothing added, both lines answered by th
       "yes or no" not in out and "Zia" not in names() and len(MODEL) == 2, out)
 g = new_gov()
 out = console(g, ["address me as Dr. Bell"])
-check("rename(user): 'address me as Dr. Bell' -> the person's name is Dr. Bell, ANI's names untouched",
-      g.mem.name() == "Dr. Bell" and governor.NAME_SAVED % "Dr. Bell" in out and "Bell" not in " ".join(names()),
-      (g.mem.name(), out))
+check("rename(user): 'address me as Dr. Bell' -> Dr. Bell joins the person's names, ANI's names untouched",
+      g.mem.names()[-1] == "Dr. Bell" and governor.NAME_SAVED % "Dr. Bell" in out and "Bell" not in " ".join(names()),
+      (g.mem.names(), out))
 check("'my name is Dr. Bell' keeps the title too (the fixed wording)", memory.find_name("my name is Dr. Bell")[0] == "Dr. Bell"
       and memory.find_name("call me Mrs. Mary Smith ok")[0] == "Mrs. Mary Smith"
       and memory.find_name("my name is Sam. Bell is my town")[0] == "Sam")

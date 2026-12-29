@@ -92,7 +92,7 @@ for lang in langs:
         got = name_of(text)
         check("[%s] no name from %r" % (lang, text), got is None, got)
 
-# "that's not my name", in each language: the stored name is cleared; a new one in the same message replaces it. --
+# "that's not my name", in each language: a name is taken off the list; a new one in the same message joins it. ----
 WRONG = {"en": "that's not my name", "es": "ese no es mi nombre", "fr": "ce n'est pas mon nom",
          "pt": "esse não é o meu nome", "it": "non è il mio nome", "de": "das ist nicht mein Name",
          "id": "itu bukan nama saya", "ru": "это не моё имя", "ar": "هذا ليس اسمي", "fa": "این اسم من نیست",
@@ -100,37 +100,87 @@ WRONG = {"en": "that's not my name", "es": "ese no es mi nombre", "fr": "ce n'es
 check("every manifest language has a 'not my name' case", sorted(WRONG) == sorted(langs))
 for lang in langs:
     got = memory.find_facts(WRONG[lang])
-    check("[%s] %r means the name is wrong" % (lang, WRONG[lang]), got == [("name", "")], got)
-for text, want in [("that's not my name, it's Robin", "Robin"), ("my name is not Bob", ""),
+    check("[%s] %r means the name is wrong" % (lang, WRONG[lang]), got == [(memory.NOT_NAME, "")], got)
+for text, want in [("that's not my name, it's Robin", "Robin"), ("my name is not Bob", None),
                    ("no me llamo Carlos, me llamo Juan", "Juan"), ("我不叫小王，我叫小李", "小李"),
                    ("ich heiße nicht Bob, ich heiße Tom", "Tom")]:
     got = name_of(text)
     check("correction %r -> %r" % (text, want), got == want, got)
 
-# Storage: correction clears, rename replaces, no duplicate note for the name. --------------------------------------
+# the name said not to be theirs (task ca36d2f2): after the phrase, before it, or none
+for text, want in [("my name is not Bob", "Bob"), ("Bob is not my name", "Bob"), ("my name isn't Sam Smith", "Sam Smith"),
+                   ("Mr. Bell is not my name", "Mr. Bell"), ("that's not my name", ""), ("That is not my name", ""),
+                   ("no me llamo Carlos, me llamo Juan", "Carlos"), ("it is not my name", "")]:
+    got = [t for k, t in memory.find_facts(text) if k == memory.NOT_NAME]
+    check("rejected %r -> %r" % (text, want), got == [want], got)
+for text, want in [("My last name is Bell", "Bell"), ("my surname is Bell", "Bell"), ("my first name is Phil", "Phil"),
+                   ("my full name is Phillip Andrew Bell", "Phillip Andrew Bell"), ("my last name is not important", None)]:
+    got = name_of(text)
+    check("part of a name %r -> %r" % (text, want), got == want, got)
+
+# Storage: a later name joins the list, "not my name" takes one off, no duplicate note for the name. ---------------
 with open(KEY, "w") as f:
     f.write("AGE-SECRET-KEY-TEST\n")
 m = memory.Memory()
 m.save_turn("my name is Bob", "Hello Bob.")
 check("name stored", memory.Memory().name() == "Bob", memory.Memory().name())
 m.save_turn("that's not my name", "Sorry, what is it?")
-check("'that's not my name' clears the stored name", memory.Memory().name() == "", memory.Memory().name())
+check("'that's not my name' takes off the name learned last (the only one)", memory.Memory().names() == [],
+      memory.Memory().names())
 m.save_turn("call me tonight", "OK.")
 check("'call me tonight' stores no name", memory.Memory().name() == "", memory.Memory().name())
 m.save_turn("My name is Sam Smith.", "Hello Sam.")
 check("full two-word name stored", memory.Memory().name() == "Sam Smith", memory.Memory().name())
 m.save_turn("change my name to Robin", "OK Robin.")
-check("rename replaces the old name, one name line", memory.Memory().name() == "Robin"
-      and sum(1 for l in memory.Memory().facts if memory.parse(l)[1] == "name") == 1, memory.Memory().facts)
+check("a rename joins the list, the first name stays the one greeted", memory.Memory().names() == ["Sam Smith", "Robin"]
+      and memory.Memory().name() == "Sam Smith", memory.Memory().facts)
 m.save_turn("Please remember that my name is Sam.", "I will.")
 facts = memory.Memory().facts
-check("'remember that my name is Sam' is stored once, as the name", memory.Memory().name() == "Sam"
+check("'remember that my name is Sam' is stored once, as a name", memory.Memory().names()[-1] == "Sam"
       and not any("my name" in memory.parse(l)[2].lower() for l in facts), facts)
 got = memory.find_facts("remember that my name is Sam and my sister is Kate")
 check("other things in the same 'remember' are still kept", ("name", "Sam") in got
       and any(k == "note" and "sister is Kate" in t for k, t in got), got)
 check("governor code has no non-name regression: plain 'remember that' note kept",
       memory.find_facts("Remember that my sister lives in Ottawa.") == [("note", "my sister lives in Ottawa")])
+
+# Phil 2026-12-28 23:14 (task ca36d2f2): "My last name is Bell" replaced "Phil". A person's names are a list. ------
+os.remove(os.path.join(MEM, "facts.age"))
+p = memory.Memory()
+p.save_turn("my name is Phil", "Hello Phil.")
+p.save_turn("My last name is Bell", "OK.")
+check("Phil's case: a last name joins the first, never replaces it", memory.Memory().names() == ["Phil", "Bell"],
+      memory.Memory().names())
+check("Phil's case: still greeted as Phil", memory.Memory().name() == "Phil", memory.Memory().name())
+p.save_turn("my name is phil", "Yes.")
+check("the same name again (any case) is not doubled", memory.Memory().names() == ["Phil", "Bell"], memory.Memory().names())
+p.told_name("Phillip")
+p.save_turn("you can call me Mr. Bell", "OK.")
+check("each way of naming him is kept, oldest first", memory.Memory().names() == ["Phil", "Bell", "Phillip", "Mr. Bell"],
+      memory.Memory().names())
+text = memory.Memory().for_model()
+check("the model gets them on one line, all of them him", "Their names are Phil, Bell, Phillip and Mr. Bell. Each of "
+      "these is them." in text and "Their name is" not in text, text)
+p.save_turn("Bell is not my name", "Sorry.")
+check("'Bell is not my name' takes off Bell only", memory.Memory().names() == ["Phil", "Phillip", "Mr. Bell"],
+      memory.Memory().names())
+p.save_turn("that's not my name", "Sorry, what is it?")
+check("'that's not my name' naming none takes off the one learned last", memory.Memory().names() == ["Phil", "Phillip"],
+      memory.Memory().names())
+p.save_turn("my name is not Zed", "OK.")
+check("rejecting a name not on the list changes nothing", memory.Memory().names() == ["Phil", "Phillip"],
+      memory.Memory().names())
+p.save_turn("Phillip is not my name", "OK.")
+check("one name: the old single line", "- Their name is Phil." in memory.Memory().for_model()
+      and "Their names are" not in memory.Memory().for_model(), memory.Memory().for_model())
+for i in range(memory.MAX_NAMES + 3):
+    p.save_turn("call me Name%s" % chr(65 + i), "OK.")
+got = memory.Memory().names()
+check("at most MAX_NAMES names, the oldest going first", len(got) == memory.MAX_NAMES and got[-1] == "Name%s"
+      % chr(65 + memory.MAX_NAMES + 2) and "Phil" not in got, got)
+p.save_turn("remember that I keep bees", "I will.")
+check("names do not push out the notes", any("keep bees" in memory.parse(l)[2] for l in memory.Memory().facts),
+      memory.Memory().facts)
 
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

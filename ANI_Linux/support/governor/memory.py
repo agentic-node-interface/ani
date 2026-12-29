@@ -41,7 +41,14 @@ DIGEST_TAIL = 6         # the last lines said (person and ANI) given as they wer
 DIGEST_LINES = 16       # the person's own earlier lines in the window, most recent kept
 DIGEST_LINE_CHARS = 160
 DIGEST_CHARS = 1600     # all the person's lines together
-ONE_PER_KIND = ("name", "place", "age")    # a new one replaces the old one
+ONE_PER_KIND = ("place", "age")    # a new one replaces the old one
+# A person's names are a list (Phil 2026-12-28 23:14, task ca36d2f2): "My last name is Bell" after "my name is Phil"
+# ADDS Bell, it never replaces Phil. No fixed length and no first/last assumption (many given names, two surnames):
+# Phil, Phillip, Phil Bell and Mr. Bell are all him. Each name is a "name" fact line, oldest first; the same name
+# again is not doubled; at most MAX_NAMES, the oldest going first. "That's not my name" takes away the name it
+# names ("Bob is not my name", "my name is not Bob"), or, naming none, the name learned last.
+MAX_NAMES = 12
+NOT_NAME = "not-name"   # find_facts: the person said this name (or, "", the last one learned) is not theirs
 SELF_RE = re.compile(r"(?<![^\W_])(?:i|i'm|i've|i'd|i'll|im|my|mine|myself)(?![^\W_])", re.I)
 ENTRY_CHARS = 220       # each of those lines is cut to this length
 
@@ -254,7 +261,8 @@ def wants_in(text):
 # ones ("I'm", "soy", "ich bin") often do not ("I'm tired"), so after them the name must start with a capital letter
 # and must not be a common word. Languages without capital letters have no weak phrases.
 NAME_PHRASES = {
-    "en": ("my name is now|my name is|my name's|change my name to|rename me to|you can call me|call me|"
+    "en": ("my name is now|my name is|my name's|my last name is|my surname is|my family name is|my first name is|"
+           "my middle name is|my full name is|my given name is|change my name to|rename me to|you can call me|call me|"
            "i'm called|i am called|they call me|i go by", "i'm|i am"),
     "es": ("me llamo|mi nombre es|llámame|llamame|puedes llamarme|cámbiame el nombre a", "soy|yo soy"),
     "fr": ("je m'appelle|mon nom est|appelle-moi|appelez-moi|on m'appelle|moi c'est", "je suis"),
@@ -389,9 +397,27 @@ def find_name(text, start=0):
     return None
 
 
+# "my name is not Bob", "no me llamo Bob": the rejected name comes right after the phrase. "Bob is not my name": before.
+NOT_MY_NAME_THEN = re.compile(r"(?:my name is not|my name isn't|no me llamo|je ne m'appelle pas|não me chamo|"
+                              r"non mi chiamo|ich heiße nicht|ich heisse nicht|меня зовут не|我不叫)$", re.I)
+NAME_BEFORE_RE = re.compile(r"(?:^|[\s,.!;:\"'(])((?:[A-Z][\w'-]*\.?)(?:\s[A-Z][\w'-]*){0,2})\s+(?:is|isn't|is not)\s*$")
+
+
+def rejected_name(text, wrong):
+    """The name the person said is not theirs, as written, or "" when the line names none ("that's not my name")."""
+    if NOT_MY_NAME_THEN.search(text[:wrong.end()]):
+        name, used = _name_after(text[wrong.end():], "en", True)
+        if name:
+            return name
+    m = NAME_BEFORE_RE.search(text[:wrong.start()])
+    if m and m.group(1).lower().rstrip(".") not in NOT_NAMES and m.group(1).lower() not in ("that", "it", "this"):
+        return m.group(1).rstrip(".")
+    return ""
+
+
 def find_facts(text):
     """Facts in something the person typed: (kind, text) pairs. Plain patterns, no model involved.
-    ("name", "") means the person said the stored name is wrong.
+    ("not-name", NAME) means the person said NAME is not theirs; ("not-name", "") that the last name learned is not.
 
     The save rule (V1-MEMORY-IAM-PLAN review item 5). A fact is saved only from the current person's own typed turn,
     and only when the person stated it themselves, which is their consent:
@@ -412,8 +438,10 @@ def find_facts(text):
         m = IT_IS_RE.search(text, wrong.end())
         name, used = _name_after(text[m.end():], "en", True) if m else ("", 0)
         got = (name, m.start(), m.end() + used) if name else None
-    if got or wrong:
-        found.append(("name", got[0] if got else ""))
+    if wrong:
+        found.append((NOT_NAME, rejected_name(text, wrong)))
+    if got:
+        found.append(("name", got[0]))
     for kind, rule in (("place", PLACE_RE), ("age", AGE_RE)):
         for m in rule.finditer(text):
             # "i" is matched case-blind; PLACE_RE is case-sensitive so the place needs its capital letter
@@ -521,7 +549,14 @@ class Memory:
         return list(self.days[day])
 
     def name(self):
-        return self.fact("name")
+        """The name to greet the person by: the first one they gave (a surname given later, "my last name is Bell",
+        must not turn "Hi Phil" into "Hi Bell"). All of them are in names()."""
+        got = self.names()
+        return got[0] if got else ""
+
+    def names(self):
+        """Every name the person gave, oldest first (task ca36d2f2)."""
+        return [parse(l)[2] for l in self.facts if parse(l)[1] == "name"]
 
     def fact(self, kind):
         """The latest fact of one kind ("name", "place", "age"), or ""."""
@@ -648,7 +683,7 @@ class Memory:
     def told_name(self, name):
         """The person's name from a line the fixed patterns did not read ("I go by Phil"; governor intent step, task
         15bfb51d). The caller has checked that the name is written in the person's own typed line. Kept exactly as
-        "my name is NAME" would be: one name, replacing the old one. True when it is on disk."""
+        "my name is NAME" would be: one more name on their list (task ca36d2f2). True when it is on disk."""
         if not self.on or not name:
             return False
         if self._learn("my name is %s" % name, now_utc(), write=False):
@@ -697,6 +732,15 @@ class Memory:
             if kind == "asked-place":
                 self._asked(text, t)
                 continue
+            if kind == NOT_NAME:        # just that one name goes (the last one learned when none is named)
+                names = [l for l in self.facts if parse(l)[1] == "name"]
+                drop = [l for l in names if parse(l)[2].lower() == text.lower()] if text else names[-1:]
+                self.facts = [l for l in self.facts if l not in drop]
+                continue
+            if kind == "name":          # a later name joins the list, never replaces (task ca36d2f2)
+                if text and not any(parse(l)[1] == "name" and parse(l)[2].lower() == text.lower() for l in self.facts):
+                    self.facts.append("%s | %s | %s" % (stamp(t), kind, text))
+                continue
             if kind == "place" and text:    # they said where they live: the places they only asked about are dropped
                 self.facts = [l for l in self.facts if parse(l)[1] not in ASKED_KINDS]
             if kind in ONE_PER_KIND:    # a new name (place, age) replaces the old one; an empty name = "not my name"
@@ -706,9 +750,10 @@ class Memory:
             elif any(parse(l)[2].lower() == text.lower() for l in self.facts):
                 continue
             self.facts.append("%s | %s | %s" % (stamp(t), kind, text))
-        names = [l for l in self.facts if parse(l)[1] in ONE_PER_KIND]
-        notes = [l for l in self.facts if parse(l)[1] not in ONE_PER_KIND][-(MAX_FACTS - len(names)):]
-        self.facts = names + notes
+        names = [l for l in self.facts if parse(l)[1] == "name"][-MAX_NAMES:]
+        kept = names + [l for l in self.facts if parse(l)[1] in ONE_PER_KIND]
+        notes = [l for l in self.facts if parse(l)[1] not in ONE_PER_KIND + ("name",)][-(MAX_FACTS - len(kept)):]
+        self.facts = kept + notes
         if write:
             encrypt_to(self.path("facts"), "\n".join(self.facts) + "\n")
         return self.facts != before
@@ -835,8 +880,13 @@ class Memory:
                     "have memories from before but cannot open them right now. This chat will not be remembered.")
         out = []
         known = []
+        names = self.names()
+        if len(names) > 1:          # one line for all of them: they are all this person, none replaces another
+            known.append("- Their names are %s and %s. Each of these is them." % (", ".join(names[:-1]), names[-1]))
         for l in self.facts:
             ts, kind, text = parse(l)
+            if kind == "name" and len(names) > 1:
+                continue
             if kind in ASKED_KINDS:
                 # A place they only asked about is for the governor's own use ("Where do I live?", a local search),
                 # never the model's: told "that may be their home", it changed the start prompt in the middle of a

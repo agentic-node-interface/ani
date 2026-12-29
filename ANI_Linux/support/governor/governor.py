@@ -1446,7 +1446,8 @@ class Governor:
             if not self.mem.on or self.mem.state == "locked":
                 return None
             self.mem.told_name(args["name"])
-            return NAME_SAVED % (self.mem.name() or args["name"]), "fixed"
+            given = args["name"].lower()       # thanked by the name just given, not the first on their list
+            return NAME_SAVED % next((n for n in self.mem.names() if n.lower() == given), args["name"]), "fixed"
         if fn in ("quit", "stop"):
             reply = gate.quit_reply(INTENT_LINES[fn], api=away)
         elif fn == "version" and away:

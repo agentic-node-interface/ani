@@ -55,6 +55,7 @@ URL = "http://127.0.0.1:8080"
 RESTART = 42
 
 MAX_FACTS = 30          # facts kept
+MAX_NAMES = 12          # names kept for the person, oldest going first (task ca36d2f2)
 ANI_NAME_KIND = "ani-name"   # facts lines that hold the names ANI was given (intent step), one each, in order
 RECENT_ENTRIES = 12     # lines of the most recent day given to the model
 ENTRY_CHARS = 220       # each of those lines is cut to this length
@@ -193,7 +194,8 @@ NOT_NAMES = {"later", "back", "when", "if", "tomorrow", "maybe", "a", "an", "the
              "anytime", "sometime", "soon", "again", "on", "at", "in", "so", "very", "just",
              "today", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
              "morning", "evening", "afternoon"}
-NAME_RE = re.compile(r"\b(?:my name is|my name's|my name\u2019s|call me|i'm called|i\u2019m called|i am called)\s+"
+NAME_RE = re.compile(r"\b(?:my name is|my name's|my last name is|my surname is|my family name is|my first name is|"
+                     r"my middle name is|my full name is|my given name is|my name\u2019s|call me|i'm called|i\u2019m called|i am called)\s+"
                      r"((?:(?:dr|mr|mrs|ms|mx|prof|rev)\.\s+(?=[A-Z]))?[^\W\d_][\w'\u2019-]{0,30})", re.I)   # "Dr. Bell"
 LIKE_RE = re.compile(r"\bi (?:really |also |do not |don't |don\u2019t |dont )?"
                      r"(?:like|love|prefer|enjoy|hate|dislike)\b[^.!?\n]{2,80}", re.I)
@@ -268,8 +270,14 @@ class Memory:
         return list(self.days[day])
 
     def name(self):
-        names = [parse(l)[2] for l in self.facts if parse(l)[1] == "name"]
-        return names[-1] if names else ""
+        """The name to greet the person by: the first one they gave (task ca36d2f2, governor memory.Memory.name)."""
+        got = self.person_names()
+        return got[0] if got else ""
+
+    def person_names(self):
+        """Every name the person gave, oldest first: a later name joins the list, never replaces (Phil 2026-12-28
+        23:14, task ca36d2f2; governor memory.Memory.names)."""
+        return [parse(l)[2] for l in self.facts if parse(l)[1] == "name"]
 
     def names(self):
         """ANI's list of names (governor identity.names(), Phil 2026-12-28 20:55, v1): "ANI" first, then each name
@@ -361,14 +369,15 @@ class Memory:
             return False
         before = list(self.facts)
         for kind, text in new:
-            if kind == "name":
-                self.facts = [l for l in self.facts if parse(l)[1] != "name"]
+            if kind == "name":          # a later name joins the list, never replaces (task ca36d2f2)
+                if any(parse(l)[1] == "name" and parse(l)[2].lower() == text.lower() for l in self.facts):
+                    continue
             elif any(parse(l)[2].lower() == text.lower() for l in self.facts):
                 continue
             self.facts.append("%s | %s | %s" % (stamp(t), kind, text))
         ani = [l for l in self.facts if parse(l)[1] == ANI_NAME_KIND]
-        names = [l for l in self.facts if parse(l)[1] == "name"]
-        notes = [l for l in self.facts if parse(l)[1] not in ("name", ANI_NAME_KIND)][-(MAX_FACTS - 1):]
+        names = [l for l in self.facts if parse(l)[1] == "name"][-MAX_NAMES:]
+        notes = [l for l in self.facts if parse(l)[1] not in ("name", ANI_NAME_KIND)][-(MAX_FACTS - len(names)):]
         self.facts = ani + names + notes
         return self.facts != before
 
@@ -389,8 +398,13 @@ class Memory:
         about = [l for l in self.facts if parse(l)[1] != ANI_NAME_KIND]
         if about:
             out.append("What you know about the person from earlier chats:")
+            names = self.person_names()
+            if len(names) > 1:      # one line for all of them: they are all this person, none replaces another
+                out.append("- Their names are %s and %s. Each of these is them." % (", ".join(names[:-1]), names[-1]))
             for l in about:
                 ts, kind, text = parse(l)
+                if kind == "name" and len(names) > 1:
+                    continue
                 out.append("- Their name is %s." % text if kind == "name" else
                            "- They told you: %s (%s)" % (text, local(ts, "%d %b %Y")))
         shown = [(self.recent_day, self.recent[-RECENT_ENTRIES:], "Your most recent earlier chat with them")]
@@ -917,7 +931,8 @@ def intent_reply(mem, line, prev=""):
         if not mem.on or mem.state == "locked":
             return None
         mem.told_name(args["name"])
-        return NAME_SAVED % (mem.name() or args["name"]), "fixed"
+        given = args["name"].lower()           # thanked by the name just given, not the first on their list
+        return NAME_SAVED % next((n for n in mem.person_names() if n.lower() == given), args["name"]), "fixed"
     if fn in ("quit", "stop"):
         return STOP_ME, "fixed"
     if fn == "version":
