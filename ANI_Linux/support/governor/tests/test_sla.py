@@ -555,6 +555,33 @@ check("model server stuck: the unplug line", "unplug myself" in sla.stall_line(c
 check("a cause with no line of its own gets a line from the rotation",
       sla.stall_line(cause="hardware")[len(sla.STILL) + 4:] in sla.LINES)
 
+# Ctrl+C on a question (gonk's review of a3114dc, point a): stopped, not answered, so no reply time is counted.
+clear()
+status.TICKER.out = Tty()
+status.begin(status.CONSOLE)
+with status.calling("answer"):
+    time.sleep(L["reply_s"] + L["dot_s"] * 0.2)
+status.cancel()
+status.output(head=False)                       # the governor's empty print after Ctrl+C
+status.end(status.CONSOLE)
+check("Ctrl+C before the alarm: nothing in the miss log, not a reply_s miss", misses() == [], misses())
+clear()
+status.TICKER.out = Tty()
+status.begin(status.CONSOLE)
+with status.calling("answer"):
+    time.sleep(L["alarm_s"] + L["dot_s"])
+status.cancel()
+status.output(head=False)
+status.end(status.CONSOLE)
+check("Ctrl+C after the alarm: its closing line says cancelled", pair(misses(), "cancelled"), misses())
+clear()
+sla.begin(sla.CONSOLE)
+sla.call(sla.CONSOLE, "answer")
+sla.reply(sla.CONSOLE)
+sla.cancel(sla.CONSOLE)                         # too late: the words were already shown
+check("a cancel after the first words changes nothing", not sla._turns[sla.CONSOLE]["cancelled"])
+sla.end(sla.CONSOLE)
+
 # --- a bad config file never stops ANI ---------------------------------------------------------------------------------
 for bad in ("{not json", '{"reply_s": "soon", "alarm_s": -3, "visible_s": true}', "[1, 2]"):
     with open(CONF, "w") as f:

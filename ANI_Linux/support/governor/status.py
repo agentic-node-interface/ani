@@ -98,8 +98,9 @@ def late(head=True):
     got = typeahead.withdraw()
     if got is None:
         return ""
-    sla.reply(CONSOLE)              # the first words are shown now: nothing more is drawn for this question
-    TICKER.wipe()
+    if head:
+        sla.reply(CONSOLE)          # the first words are shown now: nothing more is drawn for this question
+    TICKER.wipe()                   # without head (the empty line after Ctrl+C) no words came: no reply time
     if not head:
         return ""
     text = LATE
@@ -107,6 +108,12 @@ def late(head=True):
         words = safetext.clean(_asked[0]).split()
         text = '%s(about "%s")\n' % (LATE, " ".join(words[:FEW]) + ("..." if len(words) > FEW else ""))
     return text
+
+
+def cancel():
+    """Ctrl+C on the chat window's question: it is stopped, not answered (sla.cancel)."""
+    if getattr(_local, "turn", None) == CONSOLE:
+        sla.cancel(_clock())
 
 
 def output(head=True):

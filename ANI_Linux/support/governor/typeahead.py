@@ -42,6 +42,7 @@ _typed = b""                    # bytes read while held and not yet handed out
 _open = None                    # the prompt handed back while an answer is on its way: {"prompt", "keys", "stop", "thread"}
 _pre = ""                       # letters typed at a handed-back prompt and not sent: the start of the next line
 _queue = []                     # lines sent at a handed-back prompt, waiting their turn
+EOF = object()                  # Ctrl+D on an empty handed-back prompt: queued like a line, ends the chat in turn
 _screen = threading.RLock()     # one writer at a time while a prompt is handed back
 
 
@@ -282,6 +283,10 @@ def _read(o):
             out = sys.stdout
             try:
                 for event in o["keys"].feed(data):
+                    if event[0] == "eof":               # Ctrl+D on an empty line: the chat ends once the answer
+                        _queue.append(EOF)              # is shown, as at a normal prompt (gonk's review, point b)
+                        out.flush()
+                        return
                     if event[0] == "enter":
                         if event[1].strip():            # an empty Enter sends nothing
                             _queue.append(event[1].strip())
@@ -350,9 +355,13 @@ def is_open():
 
 
 def queued():
-    """The next line sent at a handed-back prompt, or None. Each is handed out once, in the order it was sent."""
+    """The next line sent at a handed-back prompt, or None. Each is handed out once, in the order it was sent.
+    EOFError when Ctrl+D was typed there on an empty line: the same as input()."""
     with _screen:
-        return _queue.pop(0) if _queue else None
+        line = _queue.pop(0) if _queue else None
+    if line is EOF:
+        raise EOFError
+    return line
 
 
 atexit.register(restore)

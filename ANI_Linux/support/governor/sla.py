@@ -124,7 +124,7 @@ def begin(turn):
         _turns[turn] = {"t0": time.monotonic(), "visible": None, "calls": 0, "stage": None, "quiet": None,
                         "replied": False, "alarmed": False, "q": os.urandom(4).hex(), "causes": [],
                         "lines": 0, "next": None, "gave_up": False, "needs": {}, "found": {},
-                        "cause_said": False, "restart": None}
+                        "cause_said": False, "restart": None, "cancelled": False}
         if _watcher[0] is None or not _watcher[0].is_alive():
             _watcher[0] = threading.Thread(target=_watch, name="ani-sla", daemon=True)
             _watcher[0].start()
@@ -391,6 +391,15 @@ def stall_line(cause=None, pick=None):
     return STILL + "... " + text
 
 
+def cancel(turn):
+    """The person stopped this question (Ctrl+C) before its first words came: it gets no reply time, and if its
+    alarm had gone its closing miss line says "cancelled" (gonk's review of a3114dc, point a)."""
+    with _lock:
+        t = _turns.get(turn)
+        if t is not None and not t["replied"]:
+            t["cancelled"] = True
+
+
 def end(turn):
     """The question is over. In the chat window, one that reached the model and never showed its first words as they
     came (the answer was checked first and printed whole, or a fixed line replaced it) is timed to its last model
@@ -398,6 +407,12 @@ def end(turn):
     when it is done, so that is when the person first sees a word (gonk's review of 50698c5)."""
     with _lock:
         t = _turns.get(turn)
+        if t is not None and t["cancelled"]:
+            _turns.pop(turn, None)
+            if t["alarmed"]:
+                return _miss(turn, "alarm_s", time.monotonic() - t["t0"], t["stage"], t["q"], end="cancelled",
+                             causes=t["causes"])
+            return None
         at = None if t is None else t["quiet"] if turn == CONSOLE else time.monotonic()
     rec = reply(turn, at=at) if at is not None else None
     with _lock:

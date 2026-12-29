@@ -2500,6 +2500,7 @@ def _chat(gov):
             typed = carry + typeahead.release()
             carry = ""
             line = typeahead.queued()       # sent at a prompt handed back during a slow answer: asked now, in order
+                                            # (Ctrl+D sent there raises EOFError here: the chat ends, as at "> ")
             if line is not None:
                 carry = typed               # letters typed after it and not sent start the next prompt line
                 print("\n> " + line)
@@ -2685,6 +2686,7 @@ def _chat(gov):
                 if tool[0] == "tailscale":
                     show_link(situation.LAST_LINK.get("login_url"))
             except KeyboardInterrupt:
+                status.cancel()             # stopped, not answered: no reply time in the miss log
                 print()
                 continue
             except OSError:

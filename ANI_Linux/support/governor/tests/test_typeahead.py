@@ -289,5 +289,36 @@ check("9: nothing is written after the prompt is gone", after == "", after)
 check("9: the late key starts the next line with the others, and its Enter sends nothing", line == "abc", line)
 check("9: withdraw says something was typed", got == {"typed": True}, got)
 
+# 10. Ctrl+D on an empty handed-back prompt (gonk's review of a3114dc, point b): not dropped. It waits its turn
+# behind any line sent before it, and queued() then raises EOFError, the same as input() at a normal prompt.
+rd, wr = os.pipe()
+real_out, sys.stdout = sys.stdout, io.StringIO()
+typeahead._saved, typeahead._typed, typeahead._pre = (rd, None), b"", ""
+try:
+    opened = typeahead.offer("> ")
+    os.write(wr, b"next one\r\x04")
+    end = time.time() + 2
+    while len(typeahead._queue) < 2 and time.time() < end:
+        time.sleep(0.01)
+    typeahead.withdraw()
+    first = typeahead.queued()
+    try:
+        typeahead.queued()
+        ended = False
+    except EOFError:
+        ended = True
+    after = typeahead.queued()
+finally:
+    typeahead._close()
+    typeahead._saved, typeahead._typed, typeahead._pre = None, b"", ""
+    del typeahead._queue[:]
+    sys.stdout = real_out
+    os.close(rd)
+    os.close(wr)
+check("10: the prompt was handed back on a pipe", opened is True, opened)
+check("10: the line sent before Ctrl+D is asked first", first == "next one", first)
+check("10: Ctrl+D there ends the chat (EOFError), it is not dropped", ended is True, ended)
+check("10: nothing is left queued after it", after is None, after)
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
