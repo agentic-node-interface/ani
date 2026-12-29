@@ -197,9 +197,23 @@ class Ticker:
     def draw(self):
         # Past the alarm (sla.json alarm_s) with no first words yet: "Still thinking" and its dots take the place
         # of the elapsed time (task 6e92c5f1, slice 2). The clock is the governor's; nothing is asked of the model.
+        # At the third dot, and every next_line_s after, a stall line is printed as a line of its own (it is longer
+        # than a row); the status line under it then stays empty (slice 3).
         text = sla.stalled(CONSOLE) or line(get(CONSOLE))
         with self.lock:
-            if not self.on or not text or text == self.drawn:
+            if not self.on:
+                return
+            said = sla.stall_due(CONSOLE)
+            if said:
+                try:
+                    self.stream().write("\r\x1b[K" + said + "\n")
+                    self.stream().flush()
+                except (OSError, ValueError):
+                    return
+                self.drawn = ""
+            if sla.said(CONSOLE):
+                return
+            if not text or text == self.drawn:
                 return
             try:
                 self.stream().write("\r\x1b[K" + text)

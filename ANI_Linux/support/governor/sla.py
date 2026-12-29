@@ -22,12 +22,14 @@ When an alarmed question closes it gets a second alarm_s line with its real tota
 "no words" (it ended with no answer) or "abandoned" (never ended, dropped after DROP_AFTER give_up_s). Every line
 of one question carries the same "q", a random id, so the two can be joined (gonk's review of 5afa81f).
 
-Slice 3, first half: the stall lines themselves and their rotation (stall_line()). Nothing prints them yet: a line
-is longer than a terminal row, so it has to be printed as a line of its own with the prompt handed back under it,
-which is slice 4. Not yet: that hand-off to the background.
+Slice 3: the stall lines and their rotation (stall_line()), and when one is due (stall_due(), asked by the chat
+window's status line): the first at the third dot, another every next_line_s, and at give_up_s one plain line that
+the question still has no answer; nothing after that. A stall line is longer than a terminal row, so status.Ticker
+prints it as a line of its own. Not yet (slice 4): handing the prompt back under it while the model call goes on.
 
-Slice 5: cause_check_s, the time all the cause checks together may take at the alarm (causes.py, not wired in
-yet)."""
+Slice 5: at the alarm the cause checks (causes.py) run on a thread of their own, cause_check_s at most for all of
+them. The causes found go into the question's closing line in the miss log. They do not choose the stall line yet:
+the "model" line promises a restart, and that restart comes with slice 4."""
 import datetime
 import json
 import os
@@ -45,6 +47,7 @@ _lock = threading.Lock()
 _turns = {}                     # turn id -> {"t0", "visible", "calls", "stage", "quiet", "replied", "alarmed"}
 _limits = None
 LOST = 0                        # miss lines that could not be written
+cause_check = None              # the cause checks to run at the alarm; None = causes.check (the tests put their own)
 
 
 def path():
@@ -83,13 +86,13 @@ def log_path():
     return os.path.join(memory.MEM, "sla.jsonl")
 
 
-def _miss(turn, limit, waited, stage, q, end=None):
+def _miss(turn, limit, waited, stage, q, end=None, causes=None):
     """One line in the miss log. Nothing from the question: only times, the limit and the stage. q is the
     question's random id; end is set on the closing line of an alarmed question."""
     global LOST
     rec = {"t": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "q": q, "limit": limit,
            "limit_s": limits()[limit], "waited_s": round(waited, 2), "stage": stage,
-           "where": "window" if turn == CONSOLE else "api", "causes": []}
+           "where": "window" if turn == CONSOLE else "api", "causes": list(causes or [])}
     if end:
         rec["end"] = end
     try:
@@ -107,7 +110,8 @@ def begin(turn):
             del _turns[next(iter(_turns))]
         _turns.pop(turn, None)
         _turns[turn] = {"t0": time.monotonic(), "visible": None, "calls": 0, "stage": None, "quiet": None,
-                        "replied": False, "alarmed": False, "q": os.urandom(4).hex()}
+                        "replied": False, "alarmed": False, "q": os.urandom(4).hex(), "causes": [],
+                        "lines": 0, "next": None, "gave_up": False}
         if _watcher[0] is None or not _watcher[0].is_alive():
             _watcher[0] = threading.Thread(target=_watch, name="ani-sla", daemon=True)
             _watcher[0].start()
@@ -143,7 +147,26 @@ def _drop(turn):
         if waited < DROP_AFTER * limits()["give_up_s"]:
             return None
         del _turns[turn]
-    return _miss(turn, "alarm_s", waited, t["stage"], t["q"], end="abandoned") if t["alarmed"] else None
+    return (_miss(turn, "alarm_s", waited, t["stage"], t["q"], end="abandoned", causes=t["causes"])
+            if t["alarmed"] else None)
+
+
+def _causes(turn, q):
+    """At the alarm, on its own thread: why is this question slow? Only the names of the causes found are kept,
+    for the question's closing line in the miss log. Any error here means no cause found, never a broken answer."""
+    try:
+        if cause_check is not None:
+            found = cause_check()
+        else:
+            import causes
+            found = causes.check()
+        names = [str(c["cause"]) for c in found]
+    except Exception:
+        names = []
+    with _lock:
+        t = _turns.get(turn)
+        if t is not None and t["q"] == q:
+            t["causes"] = names
 
 
 def call(turn, stage):
@@ -184,9 +207,9 @@ def reply(turn, at=None):
         t["replied"] = True
         alarmed = t["alarmed"]         # past the alarm the wait runs to now: "at" may be an early call's return
         waited = (time.monotonic() if at is None or alarmed else at) - t["t0"]
-        stage, q = t["stage"], t["q"]
+        stage, q, causes = t["stage"], t["q"], t["causes"]
     if alarmed:                         # its alarm line was logged when the alarm went: this one has the real wait
-        return _miss(turn, "alarm_s", waited, stage, q, end="answered")
+        return _miss(turn, "alarm_s", waited, stage, q, end="answered", causes=causes)
     lim = limits()
     which = "alarm_s" if waited > lim["alarm_s"] else "reply_s" if waited > lim["reply_s"] else None
     return _miss(turn, which, waited, stage, q) if which else None
@@ -212,7 +235,41 @@ def stalled(turn):
         stage, q = t["stage"], t["q"]
     if first:
         _miss(turn, "alarm_s", over + lim["alarm_s"], stage, q)
+        threading.Thread(target=_causes, args=(turn, q), name="ani-causes", daemon=True).start()
     return STILL + "." * min(3, int(over / lim["dot_s"]))
+
+
+GIVE_UP = "I still have no answer after %d seconds. Your question is still running."
+
+
+def said(turn):
+    """Has a stall line been printed for this question? After the first one the status line stays empty."""
+    with _lock:
+        t = _turns.get(turn)
+        return bool(t and t["lines"])
+
+
+def stall_due(turn, pick=None):
+    """Is a line of its own due for this question now? None if not, else the text, handed out once: the first
+    stall line at the third dot, another every next_line_s, and at give_up_s the plain give-up line, after which
+    nothing more is said. Asked by the chat window's status line each time it redraws."""
+    lim = limits()
+    with _lock:
+        t = _turns.get(turn)
+        if t is None or t["replied"] or not t["calls"] or not t["alarmed"] or t["gave_up"]:
+            return None
+        now = time.monotonic()
+        waited = now - t["t0"]
+        if waited >= lim["give_up_s"]:
+            t["gave_up"] = True
+            t["lines"] += 1
+            return GIVE_UP % int(waited)
+        due = t["next"] if t["next"] is not None else t["t0"] + lim["alarm_s"] + 3 * lim["dot_s"]
+        if now < due:
+            return None
+        t["next"] = now + lim["next_line_s"]
+        t["lines"] += 1
+    return stall_line(pick=pick)
 
 
 # Phil's stall lines, word for word (2026-12-28 20:1x, DECISIONS.md). Each is shown after the cue: "Still thinking...
@@ -255,5 +312,6 @@ def end(turn):
     with _lock:
         t = _turns.pop(turn, None)
     if rec is None and t is not None and t["alarmed"] and not t["replied"]:
-        rec = _miss(turn, "alarm_s", time.monotonic() - t["t0"], t["stage"], t["q"], end="no words")
+        rec = _miss(turn, "alarm_s", time.monotonic() - t["t0"], t["stage"], t["q"], end="no words",
+                    causes=t["causes"])
     return rec

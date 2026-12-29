@@ -33,6 +33,8 @@ os.environ.pop("ANI_TICKER", None)
 sys.path.insert(0, GOV)
 import sla  # noqa: E402
 import status  # noqa: E402
+FOUND = []                                      # what the cause checks "find" (no model, network or Podman here)
+sla.cause_check = lambda: [{"cause": c, "detail": "test"} for c in FOUND]
 
 passed = failed = 0
 
@@ -162,23 +164,79 @@ with status.calling("answer"):
     status.shown()
 status.end(status.CONSOLE)
 frames = [x.replace("\x1b[K", "") for x in waiting.split("\r") if x.replace("\x1b[K", "")]
+said = [x[:-1] for x in frames if x.endswith("\n")]          # lines of their own: the stall lines
+frames = [x for x in frames if not x.endswith("\n")]
 stall = [x for x in frames if x.startswith(sla.STILL)]
+check("at the third dot one stall line is printed, on a line of its own, where the dots were",
+      len(said) == 1 and said[0] in [sla.STILL + "... " + x for x in sla.LINES]
+      and waiting.count("\n") == 1 and waiting.endswith("\n"), (said, waiting[-90:]))
 check("at alarm_s the elapsed time gives way to 'Still thinking'",
       at_alarm.replace("\x1b[K", "").split("\r")[-1].startswith(sla.STILL), at_alarm[-60:])
 check("the alarm_s miss is logged when the alarm goes, while the question still waits",
       [x["limit"] for x in logged_at_alarm] == ["alarm_s"], logged_at_alarm)
 # a busy test machine may miss one redraw, so the order and the end are checked, not every frame
 check("then dots are added, never taken away, three at most",
-      stall and stall == sorted(stall, key=len) and stall[-1] == sla.STILL + "..."
-      and set(stall) <= {sla.STILL + "." * n for n in range(4)} and len(set(stall)) >= 2, stall)
+      stall and stall == sorted(stall, key=len) and set(stall) <= {sla.STILL + "." * n for n in range(4)}
+      and len(set(stall)) >= 2 and said and said[0].startswith(sla.STILL + "... "), (stall, said))   # the third dot comes with the line
 check("the elapsed time came first and is not drawn again after the alarm",
       frames[0].startswith("Answering...") and not any(x.startswith("Answering") for x in frames[frames.index(stall[0]):]),
       frames)
-check("the line is wiped before the first words", status.TICKER.out.getvalue().endswith("\r\x1b[K"))
+check("nothing is left on the status line before the first words",
+      status.TICKER.out.getvalue().endswith(("\r\x1b[K", "\n")) and status.TICKER.drawn == "")
 m = misses()
 check("when the answer comes the question gets its closing line, with the whole wait",
       pair(m) and m[1]["waited_s"] > L["alarm_s"] + L["dot_s"] * 5, m)
+clear()
+out = question(L["alarm_s"] + L["dot_s"] * 1.5)
+check("answered between the alarm and the third dot: the dots are wiped, no stall line",
+      sla.STILL in out and "\n" not in out and out.endswith("\r\x1b[K"), out[-60:])
 check("the miss was timed at the alarm, not at the late answer", m and m[0]["waited_s"] < L["alarm_s"] + L["dot_s"] * 5, m)
+# 3 (rest). later lines every next_line_s, never the same twice in a row; the give-up line at give_up_s, then silence
+clear()
+FOUND[:] = ["hardware"]
+status.TICKER.out = Tty()
+t0 = time.monotonic()
+status.begin(status.CONSOLE)
+with status.calling("answer"):
+    first_due = t0 + L["alarm_s"] + 3 * L["dot_s"]
+    wait_for(lambda: status.TICKER.out.getvalue().count("\n") >= 2, first_due + L["next_line_s"] * 1.5)
+    two, at_two = status.TICKER.out.getvalue(), time.monotonic() - t0
+    wait_for(lambda: sla.GIVE_UP[:20] in status.TICKER.out.getvalue(), t0 + L["give_up_s"] * 1.3)
+    gave, at_gave = status.TICKER.out.getvalue(), time.monotonic() - t0
+    time.sleep(L["next_line_s"] * 1.5)
+    after = status.TICKER.out.getvalue()
+    status.shown()
+status.end(status.CONSOLE)
+lines = [x.split("\r")[-1].replace("\x1b[K", "") for x in after.split("\n")[:-1]]
+check("a second stall line comes next_line_s after the first, and differs from it",
+      two.count("\n") == 2 and lines[0] != lines[1] and at_two >= L["alarm_s"] + 3 * L["dot_s"] + L["next_line_s"]
+      and all(x in [sla.STILL + "... " + y for y in sla.LINES] for x in lines[:2]), (at_two, lines))
+check("at give_up_s the plain give-up line is printed, once",
+      at_gave >= L["give_up_s"] and after.count(sla.GIVE_UP[:20]) == 1 and lines[-1].startswith(sla.GIVE_UP[:20]),
+      (at_gave, lines))
+check("nothing more is said after the give-up line", after == gave, after[len(gave):])
+check("no two stall lines in a row are the same", all(a != b for a, b in zip(lines, lines[1:])), lines)
+check("the status line stays empty under a stall line: no elapsed time, no dots again",
+      not any(x.startswith(("Answering", sla.STILL + ".")) and not x.startswith(sla.STILL + "... ")
+              for x in after.split("\n", 1)[1].replace("\x1b[K", "").replace("\n", "\r").split("\r")), after)
+m = misses()
+check("the causes found at the alarm are named in the question's closing line, and only there",
+      pair(m) and m[0]["causes"] == [] and m[1]["causes"] == ["hardware"], m)
+FOUND[:] = []
+clear()
+sla.cause_check = lambda: 1 / 0
+question(L["alarm_s"] * 1.2)
+check("cause checks that break do not break the question: its closing line has no causes",
+      pair(misses()) and misses()[1]["causes"] == [], misses())
+sla.cause_check = lambda: [{"cause": c, "detail": "test"} for c in FOUND]
+os.environ["ANI_TICKER"] = "0"
+status.TICKER.out = Tty()
+status.begin(status.CONSOLE)
+with status.calling("answer"):
+    time.sleep(L["alarm_s"] + L["dot_s"] * 5)
+status.end(status.CONSOLE)
+check("ANI_TICKER=0: no stall line is printed", status.TICKER.out.getvalue() == "", status.TICKER.out.getvalue())
+os.environ.pop("ANI_TICKER")
 # 5 (part). the next question starts clean: its own clock, the elapsed time again
 clear()
 out = question(L["reply_s"] * 0.5)
