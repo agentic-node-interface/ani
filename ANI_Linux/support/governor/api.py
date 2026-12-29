@@ -317,6 +317,7 @@ def _ask(text, uid=None):
     if reply is not None:
         _REQ.keep = reply
         return reply, None
+    checked = False
     extra = gov.tool_result(text)
     if getattr(gov, "ask_reply", ""):           # the model's tool needs the internet: the governor's question
         _REQ.keep = gov.ask_reply
@@ -340,15 +341,25 @@ def _ask(text, uid=None):
         answer = governor.said_it_searched(gov, text, answer, lang, [], away=True)
         if getattr(gov, "late_search", False):
             block, sources = getattr(gov, "web_block", ""), list(getattr(gov, "sources", []))
+    said = answer
+    if not block:
+        # "Let me verify that.": a question about something that changes is checked, as in the chat window (task
+        # 1250eded). The memory is read-only here, so a correction is told but not kept for later.
+        answer = governor.verify_answer(gov, text, answer, lang, away=True)
+        if getattr(gov, "late_search", False):
+            block, sources = getattr(gov, "web_block", ""), list(getattr(gov, "sources", []))
+            checked = not block             # it agreed: the answer is the model's own and is kept, its source is sent
+    elif getattr(gov, "from_store", ""):
+        answer += "\n\n" + gov.from_store
     # A refusal always says why and what to do instead (governor.why_note, task 5d2d290b), as in the chat window.
-    why = gov.why_note(answer, away=True, lang=lang, line=text) if hasattr(gov, "why_note") else ""
+    why = gov.why_note(answer, away=True, lang=lang, line=text) if hasattr(gov, "why_note") and answer == said else ""
     answer = "\n\n".join(x for x in (answer, governor.currency_note(answer), why) if x)
     if note:
         answer = note + "\n" + answer
     tool = getattr(gov, "last_tool", (None, ""))
     governor.capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0], tool[1],
                          answer, False, situation.NODE, governor.LAST_PICK["messages"], governor.LAST_PICK["pick"])
-    _REQ.sources = [u for u in sources if u] if block else []
+    _REQ.sources = [u for u in sources if u] if block or checked else []
     # An answer made from website text is not saved (task 5cfc1051), as in the chat window. The question is kept.
     _REQ.keep = getattr(gov, "web_saved", governor.WEB_SAVED) if block else answer
     return answer, getattr(gov, "forced", None)

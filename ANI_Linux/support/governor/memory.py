@@ -942,7 +942,8 @@ class Memory:
         """Start fresh: the files that cannot be opened are moved into a folder of their own, never deleted."""
         aside = os.path.join(self.dir, "unopened-" + now_utc().strftime("%Y%m%dT%H%M%SZ"))
         os.makedirs(aside, exist_ok=True)
-        for f in self.files():
+        checked = [self.path("verified")] if os.path.exists(self.path("verified")) else []     # verify.py's store
+        for f in self.files() + checked:
             os.replace(f, os.path.join(aside, os.path.basename(f)))
 
     def for_model(self):

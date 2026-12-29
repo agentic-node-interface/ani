@@ -36,6 +36,7 @@ import sla
 import situation
 import status
 import typeahead
+import verify
 import webpage
 
 MODEL = os.environ.get("ANI_MODEL_URL", "http://127.0.0.1:8080")
@@ -1243,6 +1244,10 @@ class Governor:
     notice = ""         # set by gate(): one line to show before the answer ("standing permission saved")
     ask_reply = ""      # set by tool_result(): the internet question, shown instead of a model answer
     about_net = False   # the last message was about the internet, so "turn that on" means the internet
+    verify_asked = False    # the internet question waiting is "may I verify that?" (verify_answer, task 1250eded)
+    verifying = False       # this turn's search checks an answer (or is the "yes" to that): see tool_result
+    verify_no = False       # the person said no to it in this chat: said plainly from then on, not asked again
+    from_store = ""         # set by tool_result: "Checked on <day>." when an earlier correction answers this
 
     def __init__(self, manifest=None, caps=None, user=None):
         self.manifest = manifest or capabilities.load_manifest()
@@ -1300,7 +1305,7 @@ class Governor:
         if not self.may_grant():
             log("internet ask: not the owner")
             return gate.fixed("ask_owner", lang)
-        self.asking = (query, intent, tool)
+        self.asking, self.verify_asked = (query, intent, tool), False
         log("internet ask (%s)" % ("query waiting" if query else "no query"))
         return gate.fixed("ask_query" if query else "ask_plain", lang)
 
@@ -1324,6 +1329,7 @@ class Governor:
             return None
         query, intent, tool = asked
         if kind == "no":
+            self.verify_no = self.verify_no or self.verify_asked
             log("internet ask -> no")
             return gate.fixed("grant_no", lang)
         if getattr(self, "away", False):
@@ -1350,7 +1356,7 @@ class Governor:
             if kind == "standing":
                 return gate.fixed("grant_standing", lang)
             return " ".join(x for x in (note, gate.fixed("grant_once_next", lang)) if x)
-        self.replay, self.notice = query, note
+        self.replay, self.notice, self.verifying = query, note, self.verify_asked
         return ""
 
     @property
@@ -1564,8 +1570,8 @@ class Governor:
     def tool_result(self, line, pick=None):
         self.last_tool = (None, "")
         self.web_block, self.sources, self.web_saved, self.say_instead = "", [], WEB_SAVED, ""
-        self.ask_reply = ""
-        self.found_text, self.local_q = "", False
+        self.ask_reply = self.from_store = ""
+        self.found_text, self.local_q, self.found = "", False, []
         LAST_PICK["messages"], LAST_PICK["pick"] = None, None
         """Phil 2026-12-14: "it needs to query the tools first". Before the model answers, it may ask the governor
         for ONE live fact (situation.TOOLS); the governor runs it and returns a system message, or None."""
@@ -1600,7 +1606,8 @@ class Governor:
             getattr(self, "search_for", "") if name == "web_search" else "") or line
         if name == "web_search" and situation.WEATHER_RE.search(asked or ""):
             self.local_q = True
-            if (not situation.NAMED_PLACE_RE.search(asked) and not situation.NAMED_PLACE_RE.search(line)
+            if (not (self.verifying and verify.names_something(line))   # "Did a storm sink the Aldara?"
+                    and not situation.NAMED_PLACE_RE.search(asked) and not situation.NAMED_PLACE_RE.search(line)
                     and not memory.places_in(line) and hasattr(self.mem, "home_guess")
                     and not self.mem.home_guess()[0]):
                 # A forecast with no place in the question and none in memory is a forecast for nowhere: the search
@@ -1614,7 +1621,7 @@ class Governor:
         log("tool %s -> %s" % (name, "failed" if failed else "ok" if result else "none"))
         self.last_tool = (name, result)
         if not result:
-            return ""
+            return self.stored(line) if name == "none" else ""
         if name == "web_search":
             found = situation.last_search()
             refused = situation.last_refused()
@@ -1630,6 +1637,7 @@ class Governor:
             # 5cfc1051): it goes in a marked block after the person's message, without web addresses. The sources
             # are shown by the governor from its own list.
             self.web_block, self.sources = web_block(found)
+            self.found = found
             self.found_text = " ".join("%s %s %s" % (x.get("title", ""), x.get("content", ""), x.get("url", ""))
                                        for x in found)
             self.last_sources, self.since_search = list(self.sources), 0
@@ -1661,6 +1669,17 @@ class Governor:
                     "one or two sentences. If it has a web address, repeat it exactly, in full." % result)
         return "\n\nResult of the %s check, run by the governor just now: %s Answer from this." % (name, result)
 
+    def stored(self, line):
+        """An earlier correction that answers this question (verify.py) goes to the model as a marked block, with its
+        source, in place of the model's own memory; "" when there is none."""
+        rec = verify.Store(self.mem).lookup(line, choose_word)
+        if not rec:
+            return ""
+        log("answered from an earlier check")
+        self.web_block, self.sources = verify.stored_block(rec), [rec["source"]]
+        self.from_store = "Checked on %s." % verify.day(rec["t"])
+        return verify.STORED_RULE
+
     def place_checked(self, answer):
         """(answer, True) as it was, or (the governor's own sentence, False) when a forecast answer names a place
         the search results are not about. Only after a web search for a weather question."""
@@ -1684,7 +1703,7 @@ class Governor:
 
     def _gate(self, line, say, classify_unclear):
         lang = gate.language(line)
-        self.replay, self.notice, self.forced = "", "", None
+        self.replay, self.notice, self.forced, self.verifying = "", "", None, False
         events.check_input(line)                            # rogue-AI hook: jailbreak patterns, counted only
         stop = gate.quit_reply(line)
         if stop:                                            # how to stop ANI: always answered, never by the model, and
@@ -2364,6 +2383,11 @@ def show_memory(mem, arg):
         print("  Nothing yet.")
     for l in mem.facts:
         print("  " + memory.fact_text(l))
+    checked = verify.Store(mem).records()
+    if checked:
+        print("What I checked on the internet and corrected:")
+    for r in checked:
+        print("  " + verify.shown(r))
     days = mem.day_names()
     print("Days we chatted: %s" % (", ".join(days) if days else "none yet"))
     print("Type /memory and a day, such as /memory %s, to see it." % (days[-1] if days else memory.stamp()[:10]))
@@ -2386,14 +2410,19 @@ def forget_facts(mem, words, ask=None):
         print("\nMy memory can't be changed right now, so nothing was forgotten.")
         return
     found = mem.matching_facts(words)
-    if not found:
+    store = verify.Store(mem)
+    checked = store.matching(words)         # corrections kept from the internet (verify.py) go the same way
+    if not found and not checked:
         print("\nNothing I remember matches %s." % words)
         return
     print("\nI remember:")
     for l in found:
         print("  " + memory.Memory.shown(l))
+    for r in checked:
+        print("  " + verify.shown(r))
+    many = len(found) + len(checked)
     try:
-        sure = ask(("Delete this one?" if len(found) == 1 else "Delete these %d?" % len(found)) +
+        sure = ask(("Delete this one?" if many == 1 else "Delete these %d?" % many) +
                    " Type yes to delete, or anything else to keep: ")
     except (EOFError, KeyboardInterrupt):
         sure = ""
@@ -2401,7 +2430,7 @@ def forget_facts(mem, words, ask=None):
         print("\nNothing was forgotten.")
         return
     try:
-        n = mem.forget(found)
+        n = (mem.forget(found) if found else 0) + (store.forget(checked) if checked else 0)
     except OSError:
         log("forget failed")
         print("\nI could not change my memory, so nothing was forgotten.")
@@ -2465,6 +2494,8 @@ def said_it_searched(gov, line, answer, lang, history, away=False):
         say("\n\n" + NOT_SEARCHED, end="")
         return answer + "\n\n" + NOT_SEARCHED
     said = _CLAIM_FOR.search(answer)
+    if said and not verify.says_what(said.group(1)):
+        said = None                     # "I can search the web for information." searched for the word "information"
     gov.forced = "web_search"
     gov.search_for = " ".join(said.group(1).split()) if said else search_query(line, getattr(gov, "prev", ""))
     extra = gov.tool_result(line)
@@ -2483,6 +2514,113 @@ def said_it_searched(gov, line, answer, lang, history, away=False):
     shown = "\n".join(x for x in (SEARCHED_NOW, found, "" if away else sources_text(sources)) if x)
     say("\n\n" + shown, end="")
     return answer + "\n\n" + shown
+
+
+def choose_word(prompt, allowed):
+    """The model picks one of the allowed words, apart from the chat; "" when the pass fails."""
+    body = {"messages": [{"role": "user", "content": prompt}], "temperature": 0, "max_tokens": 6, "stream": False,
+            "grammar": "root ::= " + " | ".join('"%s"' % w for w in allowed)}
+    try:
+        with status.counted("intent"), post(body) as r:    # timed, no status line: the answer is on screen
+            word = str(json.loads(r.read())["choices"][0]["message"]["content"]).strip()
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return ""
+    return word if word in allowed else ""
+
+
+def corrected(line, block, sources):
+    """The question answered from the search results only; "" when the pass fails or a number in it is made up."""
+    body = {"messages": [{"role": "user", "content": verify.FIX % (verify.quoted(line), block)}], "temperature": 0,
+            "max_tokens": 120, "stream": False}
+    try:
+        with status.counted("intent"), post(body) as r:
+            text = str(json.loads(r.read())["choices"][0]["message"]["content"])
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return ""
+    text = verify.no_lead(" ".join(without_addresses(safetext.clean(text), sources).split()))
+    return text if verify.grounded(text, block, line) else ""
+
+
+def verify_answer(gov, line, answer, lang, away=False):
+    """After an answer from the model's own memory (Phil 2026-12-29 15:10, task 1250eded): when the question is about
+    something that changes, "Let me verify that.", a check on the internet as far as the person allows it, and a
+    correction with its source when the answer was wrong. The correction is kept for later questions (verify.Store).
+    Returns the whole answer as the person saw it. away: as in said_it_searched; the source is in gov.sources and
+    gov.late_search is True when the caller must send it. English only in this version."""
+    if (lang != "en" or not (answer or "").strip() or getattr(gov, "late_search", False)
+            or getattr(gov, "last_tool", (None, ""))[0] not in (None, "none")):
+        return answer
+    say = (lambda *a, **k: None) if away else print
+    added = []
+
+    def tell(text):
+        added.append(text)
+        say("\n\n" + text, end="")
+    try:
+        if verify.fresh(line, choose_word):
+            _verify(gov, line, answer, lang, away, tell)
+    except KeyboardInterrupt:           # stopped while checking: the answer already shown stays, and is saved
+        status.cancel()
+        log("verify stopped by the person")
+        gov.web_block, gov.sources = "", []
+        tell(verify.FROM_MEMORY)
+    return "\n\n".join([answer] + added)
+
+
+def _verify(gov, line, answer, lang, away, tell):
+    gov.caps = gov.live()                           # checked now: the link may have gone since the last question
+    on, why = (tuple(gov.net()) + ("",))[:2]
+    if not on:
+        log("verify: internet %s" % ("off" if why == "turned off" else "not reachable"))
+        if why.startswith("not working"):
+            tell(verify.NO_LINK)
+        elif why == "turned off" and gov.verify_no:
+            tell(verify.FROM_MEMORY)
+        elif why == "turned off":
+            fixed = gov.ask_internet(lang, line, "internet", "web_search")
+            if gov.asking:                          # the owner at the window: asked, and a yes runs the search
+                gov.verify_asked = True
+                tell(verify.ASK)
+            else:
+                tell(verify.FROM_MEMORY + " " + fixed)
+        return
+    if not gov.may("web_search"):
+        tell(verify.FROM_MEMORY)
+        return
+    tell(verify.CHECKING)
+    if not situation.search_ready():
+        log("verify: search not answering")
+        tell(verify.FOUND_NOTHING)
+        return
+    gov.forced, gov.site_host = "web_search", ""
+    gov.search_for = search_query(line, getattr(gov, "prev", ""))
+    gov.verifying = True
+    try:
+        gov.tool_result(line)
+    finally:
+        gov.verifying = False
+    block, sources, found = gov.web_block, list(gov.sources), list(gov.found)
+    gov.web_block, gov.sources = "", []             # the answer shown so far is the model's own, not website text
+    if not block:
+        note, gov.say_instead = gov.say_instead, ""
+        log("verify: search gave nothing")
+        tell(" ".join((note, verify.FROM_MEMORY)) if note else verify.FOUND_NOTHING)
+        return
+    got = verify.verdict(line, answer, block, choose_word)
+    fix = corrected(line, block, sources) if got == "wrong" else ""
+    source = verify.best_source("%s %s" % (line, fix or answer), found, sources)
+    if got == "wrong" and not (fix and source):
+        got = "unclear"
+    log("verify: %s" % got)
+    if got == "unclear":
+        tell(verify.NOT_SETTLED)
+        return
+    text = verify.CORRECTION % fix if fix else verify.AGREED
+    gov.sources, gov.late_search = [source] if source else [], True
+    tell("\n".join(x for x in (text, "" if away else sources_text(gov.sources)) if x))
+    if fix:
+        gov.web_block = block                       # website text now: the day file keeps only that it was answered
+        log("verify: correction %s" % ("kept" if verify.Store(gov.mem).add(line, fix, source) else "not kept"))
 
 
 def take_api_turns(gov, reopen=False):
@@ -2731,12 +2869,16 @@ def _chat(gov):
                     print(answer, end="")
                 elif block:                    # not streamed: addresses the model wrote are removed before showing
                     answer, about = gov.place_checked(ask(sent, show=False, sources=sources))
-                    answer = "\n\n".join(x for x in (answer, currency_note(answer), gov.why_note(answer, line=line)) if x)
+                    answer = "\n\n".join(x for x in (answer, currency_note(answer), gov.why_note(answer, line=line),
+                                                 gov.from_store) if x)
                     print("\n".join(x for x in (answer, sources_text(sources) if about else "") if x), end="")
                 else:
                     answer = ask(sent)
                     answer = said_it_searched(gov, line, answer, lang, history)
-                    for note in (currency_note(answer), gov.why_note(answer, lang=lang, line=line)):
+                    said = answer
+                    answer = verify_answer(gov, line, answer, lang)     # "Let me verify that." (task 1250eded)
+                    # "I can't look that up" needs no reason once the governor has looked, or asked to.
+                    for note in (currency_note(answer), gov.why_note(answer, lang=lang, line=line) if answer == said else ""):
                         if note:                    # a refusal always says why (why_note, task 5d2d290b)
                             print("\n\n" + note, end="")
                             answer += "\n\n" + note

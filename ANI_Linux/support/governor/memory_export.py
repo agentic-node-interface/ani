@@ -24,6 +24,7 @@ import sys
 
 import memory
 import registry
+import verify
 
 LOCKED = ("ANI's memory is here, but it cannot be opened: the key that locks it is missing or does not match. "
           "Nothing was written, and the memory was not changed.")
@@ -94,6 +95,14 @@ def transcripts(u):
     Each line is one question and answer as JSON. Raises Locked when one cannot be opened."""
     try:
         return memory.Transcript(memory.Memory(memory.folder(u))).read_all()
+    except OSError:
+        raise Locked()
+
+
+def checked(u):
+    """What ANI checked on the internet and corrected for this person (verify.py), one line each. Raises Locked."""
+    try:
+        return [verify.shown(r) for r in verify.Store(memory.Memory(memory.folder(u))).records(strict=True)]
     except OSError:
         raise Locked()
 
@@ -192,11 +201,14 @@ def export(dest, name=None, everyone=False):
             got = read(u)
             wait = waiting(u)
             kept = transcripts(u)
-            if got is None and not wait and not kept:
+            fixed = checked(u)
+            if got is None and not wait and not kept and not fixed:
                 continue
             facts, days = got or ([], {})
             files.update(files_of(facts, days, u.id if everyone else "", wait))
             files.update({os.path.join(u.id if everyone else "", name + ".jsonl"): text for name, text in kept.items()})
+            if fixed:
+                files[os.path.join(u.id if everyone else "", "checked.txt")] = "".join(l + "\n" for l in fixed)
             n_kept += len(kept)
             n_people += 1
             n_days += len(days)
