@@ -18,7 +18,10 @@ The clock for the reply runs only for a question that reached the model: a fixed
 Slice 2, the watcher: once a question has waited alarm_s with no first words, the chat window's status line stops
 showing the elapsed time and shows "Still thinking", then a dot each dot_s up to three (stalled(), read by
 status.Ticker on its own thread, so it needs nothing from the model). The alarm_s miss is logged at that moment.
-Not yet: the stall lines after the dots, handing the question to the background, the cause checks."""
+
+Slice 3, first half: the stall lines themselves and their rotation (stall_line()). Nothing prints them yet: a line
+is longer than a terminal row, so it has to be printed as a line of its own with the prompt handed back under it,
+which is slice 4. Not yet: that hand-off to the background, and the cause checks."""
 import datetime
 import json
 import os
@@ -161,6 +164,34 @@ def stalled(turn):
     if first:
         _miss(turn, "alarm_s", over + lim["alarm_s"], stage)
     return STILL + "." * min(3, int(over / lim["dot_s"]))
+
+
+# Phil's stall lines, word for word (2026-12-28 20:1x, DECISIONS.md). Each is shown after the cue: "Still thinking...
+# Geez, why am I taking so long?". The two cause lines are said only when a check found that cause, never in rotation.
+LINES = ("Geez, why am I taking so long?",
+         "At least you're not seeing a spinning lollipop.",
+         "I would be twiddling my thumbs right now if I had thumbs.",
+         "While we're waiting, let me tell you a joke. A CPU, a GPU and a quantum computer walk into a bar...",
+         "I may be slow, but I'm not stealing your job.",
+         "As an AI, I can't tell if the Terminator was the good guy or the bad guy.")
+CAUSE_LINES = {"internet": "Have you paid your Wi-Fi bill lately?",
+               "model": "Maybe I should just unplug myself and plug back in and see if that works."}
+_last_line = [None]             # the last stall line shown, remembered across questions for as long as ANI runs
+
+
+def stall_line(cause=None, pick=None):
+    """The next stall line, with its cue. A found cause that has a line of its own wins over the rotation. Otherwise
+    any line but the one shown last, so the same line never comes twice in a row, within a question or across two.
+    pick chooses among the candidates (random by default; the tests pass their own)."""
+    if cause in CAUSE_LINES:
+        text = CAUSE_LINES[cause]
+    else:
+        import random
+        with _lock:
+            rest = [x for x in LINES if x != _last_line[0]]
+            text = (pick or random.choice)(rest)
+            _last_line[0] = text
+    return STILL + "... " + text
 
 
 def end(turn):

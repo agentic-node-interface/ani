@@ -303,6 +303,24 @@ check("every model call in the governor is on the clock (status.calling or statu
       src.count("post(") - 1 == src.count("status.calling(") + src.count("status.counted("),
       (src.count("post("), src.count("status.calling("), src.count("status.counted(")))
 
+# --- 5. stall lines: Phil's words, the cue first, never the same line twice in a row --------------------------------
+check("six lines in the rotation, each used as written", len(sla.LINES) == 6 and len(set(sla.LINES)) == 6)
+seen = [sla.stall_line() for _ in range(200)]
+check("every stall line starts with the cue", all(x.startswith(sla.STILL + "... ") for x in seen))
+check("never the same line twice in a row", all(a != b for a, b in zip(seen, seen[1:])))
+check("all six come up", {x[len(sla.STILL) + 4:] for x in seen} == set(sla.LINES))
+first = lambda rest: rest[0]  # noqa: E731
+a, b, c = sla.stall_line(pick=first), sla.stall_line(pick=first), sla.stall_line(pick=first)
+check("the last line is remembered from one question to the next", a != b and b != c, (a, b, c))
+check("the cause lines are not in the rotation", not set(sla.CAUSE_LINES.values()) & set(sla.LINES))
+before = sla._last_line[0]
+got = sla.stall_line(cause="internet")
+check("internet down: the Wi-Fi bill line, and the rotation is left where it was",
+      got == sla.STILL + "... Have you paid your Wi-Fi bill lately?" and sla._last_line[0] == before, got)
+check("model server stuck: the unplug line", "unplug myself" in sla.stall_line(cause="model"))
+check("a cause with no line of its own gets a line from the rotation",
+      sla.stall_line(cause="hardware")[len(sla.STILL) + 4:] in sla.LINES)
+
 # --- a bad config file never stops ANI ---------------------------------------------------------------------------------
 for bad in ("{not json", '{"reply_s": "soon", "alarm_s": -3, "visible_s": true}', "[1, 2]"):
     with open(CONF, "w") as f:
