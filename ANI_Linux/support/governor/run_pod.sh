@@ -186,14 +186,15 @@ api_bind() {
 # answer), so a small server re-reads no fixed prompt text: about 10 s a message on one Arm core instead of 90.
 MODEL_ARGS="-c 4096"; [ "$SERVER" = 1 ] && MODEL_ARGS="-c 12288 -np 3 --swa-full"
 MODEL_ARGS=${ANI_MODEL_ARGS:-$MODEL_ARGS}
-RUN=""; WATCH=""; LOOK=""; AW=""; UNLOCK=""
+RUN=""; WATCH=""; LOOK=""; AW=""; MCW=""; UNLOCK=""
 cleanup() { trap "" HUP INT TERM   # a second signal must not cut the clean-up short
   [ -n "$LOOK" ] && { kill "$LOOK" 2>/dev/null; proven; }
   [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; [ -n "$AW" ] && kill "$AW" 2>/dev/null
+  [ -n "$MCW" ] && kill "$MCW" 2>/dev/null
   podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   podman rm -f "$POD-discovery" >/dev/null 2>&1   # one name per call: Podman 4.9 removes nothing if one is missing
   [ -n "$RUN" ] && { podman unshare rm -rf "$RUN/model" 2>/dev/null; rm -f "$RUN/key" "$RUN/searxng.yml" "$RUN/api.rc"
-    [ -d "$RUN/restart" ] && rm -rf "$RUN/restart"
+    [ -d "$RUN/restart" ] && rm -rf "$RUN/restart"; [ -d "$RUN/modelctl" ] && rm -rf "$RUN/modelctl"
     rm -f "$RUN/unlock/key" "$RUN/unlock/key.try"; rmdir "$RUN/unlock" "$RUN" 2>/dev/null; }; }
 # The version just installed can chat: the one before it is no longer needed to come back (upgrade.sh trial).
 proven() { [ -f "$RUN/restart/out/ready" ] && rm -f "$HERE.previous/unproven" "$RUN/restart/out/ready"; return 0; }
@@ -320,8 +321,18 @@ while :; do
   podman run -d --name "$POD-model" --network "$MODEL_NET" $BOX $RESTART --user "$MUID:$MUID" --pids-limit 256 \
     --memory "${ANI_MODEL_MEMORY:-6g}" --cpus "${ANI_MODEL_CPUS:-$(nproc)}" \
     -v "$VOLUME:/models:ro" -v "$RUN/model:/sock:z" --entrypoint sh "$IMAGE" \
-    -c 'umask 117; f=$1; shift; exec /app/llama serve -m "/models/$f" "$@" --host /sock/model.sock --log-disable' sh "$FILE" $MODEL_ARGS \
+    -c 'umask 117; rm -f /sock/model.sock; f=$1; shift; exec /app/llama serve -m "/models/$f" "$@" --host /sock/model.sock --log-disable' sh "$FILE" $MODEL_ARGS \
     >/dev/null || exit 1
+  # Model server restart on the governor's request (model_restart.sh, task 6e92c5f1): fresh at each start, in chat and
+  # server mode alike. The governor writes only in "out"; the answer comes back in "in", which it can only read.
+  MCMOUNT=""
+  if [ -f "$HERE/model_restart.sh" ]; then
+    rm -rf "$RUN/modelctl"; mkdir -p "$RUN/modelctl/in" "$RUN/modelctl/out" || exit 1
+    MCMOUNT="-v $RUN/modelctl/in:/modelctl/in:ro,z -v $RUN/modelctl/out:/modelctl/out:z -e ANI_MODELCTL_IN=/modelctl/in -e ANI_MODELCTL_OUT=/modelctl/out"
+    POD="$POD" MODELCTL_IN="$RUN/modelctl/in" MODELCTL_OUT="$RUN/modelctl/out" \
+      sh "$HERE/model_restart.sh" watch </dev/null >/dev/null 2>&1 &
+    MCW=$!
+  fi
   # The host's link right now (wired / Wi-Fi name), for the internet tool's record. The pod cannot choose it.
   LINK=$(nmcli -t -f TYPE,STATE,CONNECTION dev status 2>/dev/null | awk -F: '$2=="connected" && ($1=="ethernet"||$1=="wifi"){print ($1=="ethernet"?"wired":"Wi-Fi ")$3; exit}')
   if [ "${ANI_SEARCH:-1}" = 1 ]; then
@@ -400,7 +411,7 @@ while :; do
     # with the test override alone it fell back to the manifest default, internet on (task 0eae7868). A change with
     # ani-permissions stops the governor, and the loop below removes the whole pod and starts both again.
     podman run -d --pod "$POD" --name "$POD-api" $BOX $SOCK -e "TZ=$ZONE" -e "ANI_ZONE=$PLACE" -e "ANI_NODE=$(hostname -s)" -e "ANI_PERMISSIONS=$PERMS" \
-      -v "$MEMORY:/memory:ro" ${UNRES:+-v "$UNRES:/memory/unresolved:z"} $APILOG $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
+      -v "$MEMORY:/memory:ro" ${UNRES:+-v "$UNRES:/memory/unresolved:z"} $APILOG $SECRET $MOUNT $CAPMOUNT $TSMOUNT $PAIRMOUNT $DISCMOUNT $MCMOUNT --entrypoint python3 "$GOV_IMAGE" /governor/api.py >/dev/null || echo "Note: the ANI API did not start."
   fi
   if [ "${ANI_EVENT_CHECK:-1}" = 1 ] && [ -f "$HERE/event_check.sh" ]; then
     POD="$POD" MEMORY="$MEMORY" GOV_IMAGE="$GOV_IMAGE" sh "$HERE/event_check.sh" watch &
@@ -439,7 +450,7 @@ while :; do
     rc=$(head -n 1 "$RUN/api.rc" 2>/dev/null); case "$rc" in ''|*[!0-9]*) rc=1 ;; esac
   else
   exec 3<&0
-  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK -e \"TZ=\$ZONE\" -e \"ANI_ZONE=\$PLACE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \$RMOUNT \
+  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK -e \"TZ=\$ZONE\" -e \"ANI_ZONE=\$PLACE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \$RMOUNT \$MCMOUNT \
     -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\" <&3 &"
   # In the background with the terminal as its input, then `wait`: a shell acts on a signal only between commands,
   # and podman itself outlives a closed window, so with the chat in the foreground the HUP trap never ran.
@@ -448,6 +459,7 @@ while :; do
   fi
   [ -n "$WATCH" ] && { kill "$WATCH" 2>/dev/null; WATCH=""; }
   [ -n "$AW" ] && { kill "$AW" 2>/dev/null; AW=""; }
+  [ -n "$MCW" ] && { kill "$MCW" 2>/dev/null; MCW=""; }
   [ -n "$LOOK" ] && { kill "$LOOK" 2>/dev/null; LOOK=""; proven; }
   # 44: the person said yes to a restart, or automatic upgrades are on (selfrestart.py).
   if [ "$rc" = 44 ]; then
