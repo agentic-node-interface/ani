@@ -17,6 +17,8 @@ request body, so a program paired for sam cannot ask as the owner.
 """
 import json
 import os
+import re
+import urllib.parse
 import sys
 import threading
 import time
@@ -29,6 +31,7 @@ import governor  # noqa: E402
 import pairing  # noqa: E402
 import registry  # noqa: E402
 import selfrestart  # noqa: E402
+import status  # noqa: E402
 import situation  # noqa: E402
 import identity  # noqa: E402
 import memory  # noqa: E402
@@ -247,6 +250,7 @@ class _Busy:
                 pass                    # the restart then does not wait; the question itself is not affected
 
 
+TURN_ID = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")    # a question's id from the phone page (X-ANI-Turn, task 4f8f48b8)
 PREV_FOR = 1800     # seconds ANI's last answer over the API still counts as "the line before" (a "sure" to its offer)
 
 
@@ -425,6 +429,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": "no such tool"})
             if self.path == "/v1/memory":
                 return self.send(200, memory_state(self.user_id))
+            if self.path.startswith("/v1/status"):  # what ANI is doing for this client's own question (4f8f48b8)
+                url = urllib.parse.urlsplit(self.path)
+                turn = (urllib.parse.parse_qs(url.query).get("turn") or [""])[0]
+                if url.path != "/v1/status" or not TURN_ID.match(turn):
+                    return self.send(400, {"error": "GET /v1/status?turn=<the id sent with /v1/ask>"})
+                rec = status.get(turn, owner=self.user_id)
+                return self.send(200, rec if rec is not None else {"active": False, "stage": None})
             if self.path in ("/v1/nodes", "/v1/tailscale"):
                 tool = "nodes" if self.path == "/v1/nodes" else "tailscale"
                 ok, why = person_may(self.user_id, tool)
@@ -483,8 +494,15 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 return self.send(400, {"error": "missing text"})
             _REQ.sources, _REQ.keep = [], None
-            with _Busy():
-                return self.answer(text)
+            # The page's own id for this question: GET /v1/status?turn=<id> then shows "Answering... Ns" while it
+            # waits. Only this person may read it; with no id the stages are kept where no client can read them.
+            turn = str(self.headers.get("X-ANI-Turn") or "")
+            status.begin(turn if TURN_ID.match(turn) else None, owner=uid)
+            try:
+                with _Busy():
+                    return self.answer(text)
+            finally:
+                status.end()
         except (ValueError, AttributeError):
             return self.send(400, {"error": "body must be a JSON object up to %d bytes" % MAX_BODY})
         except Exception as exc:

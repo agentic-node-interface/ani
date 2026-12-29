@@ -41,8 +41,9 @@ let held = false, opening = false;
 function say(text, cls) { const d = document.createElement("div"); d.className = "m " + cls; d.textContent = text;
   $("log").appendChild(d); $("log").scrollTop = 1e9; return d; }
 function show() { const t = localStorage.getItem(KEY); $("pair").hidden = !!t; $("ask").hidden = !t; (t ? $("text") : $("code")).focus(); }
-async function call(method, path, body) {
+async function call(method, path, body, turn) {
   const h = {"Content-Type": "application/json"}, t = localStorage.getItem(KEY);
+  if (turn) h["X-ANI-Turn"] = turn;
   if (t) h.Authorization = "Bearer " + t;
   const r = await fetch(path, {method, headers: h, body: body ? JSON.stringify(body) : undefined});
   let j = {}; try { j = await r.json(); } catch (e) {}
@@ -83,8 +84,18 @@ $("ask").onsubmit = async e => { e.preventDefault();
   const text = $("text").value.trim(); if (!text) return;
   say(text, "you"); $("text").value = ""; $("send").disabled = true;
   const wait = say("…", "ani"), t0 = Date.now();
+  // While ANI works: "Answering... 12s", from GET /v1/status for this question's own id (task 4f8f48b8).
+  const turn = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join("");
+  let rec = null, seen = Date.now(), done = false;
+  const draw = () => { if (done) return; if (!rec || !rec.active) { wait.textContent = "…"; return; }
+    const n = rec.elapsed + Math.floor((Date.now() - seen) / 1000);
+    wait.textContent = rec.word + "... " + n + "s" + (rec.tokens ? " · " + rec.tokens + " tokens" : ""); };
+  const poll = async () => { if (done) return;
+    try { const [s, j] = await call("GET", "/v1/status?turn=" + turn); if (s === 200 && !done) { rec = j; seen = Date.now(); draw(); } } catch (e) {} };
+  const ticks = [setInterval(draw, 1000), setInterval(poll, 1000)];
   try {
-    const [s, j] = await call("POST", "/v1/ask", {text});
+    const [s, j] = await call("POST", "/v1/ask", {text}, turn);
+    done = true; ticks.forEach(clearInterval);
     if (s === 401) { localStorage.removeItem(KEY); wait.className = "m err"; wait.textContent = "Not paired any more. Get a new code with ani-pair."; show(); }
     else if (s === 200) { wait.textContent = j.answer + ((j.sources || []).length ? "\nSources: " + j.sources.join("  ") : "") + "  (" + Math.round((Date.now() - t0) / 1000) + " s)";
       // Said once when ANI starts holding this chat instead of saving it, and once when it is saved again.
@@ -92,7 +103,7 @@ $("ask").onsubmit = async e => { e.preventDefault();
       else if (j.remembered === true && held) { held = false; say("ANI's memory works again. This chat is saved.", "ani"); }
       if (j.memory === "locked" || j.memory === "new") memory(); }
     else { wait.className = "m err"; wait.textContent = "Error: " + (j.error || s); }
-  } catch (err) { wait.className = "m err"; wait.textContent = "Can't reach ANI: " + err; }
+  } catch (err) { done = true; ticks.forEach(clearInterval); wait.className = "m err"; wait.textContent = "Can't reach ANI: " + err; }
   $("send").disabled = false; $("text").focus(); };
 show(); memory();
 </script></body></html>

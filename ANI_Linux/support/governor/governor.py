@@ -31,6 +31,7 @@ import registry
 import safetext
 import selfrestart
 import situation
+import status
 import typeahead
 import webpage
 
@@ -372,11 +373,12 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
         if text:
             said.append(text)
             if show:
+                status.shown()             # the elapsed-time line goes before the first words (task 4f8f48b8)
                 sys.stdout.write(text)
                 sys.stdout.flush()
                 if KEEPING[0]:
                     SHOWN.append(text)
-    with post(want) as r:
+    with status.calling("answer"), post(want) as r:
         for raw in r:
             if not raw.startswith(b"data: ") or raw.strip() == b"data: [DONE]":
                 continue
@@ -385,6 +387,7 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
             except (ValueError, KeyError, IndexError):
                 continue
             if piece:
+                status.token()                  # one streamed piece is one token from llama.cpp's server
                 piece = safetext.clean(piece)   # no terminal control bytes on the console or in memory
                 raw_said.append(piece)
                 put(keep.feed(head.feed(intro.feed(piece))))
@@ -1098,7 +1101,7 @@ def pick_tool(text):
         "temperature": 0, "max_tokens": 4, "grammar": grammar, "stream": False}
     LAST_PICK["messages"], LAST_PICK["pick"] = body["messages"], "none"
     try:
-        with post(body) as r:
+        with status.calling("intent"), post(body) as r:      # "Checking your request... Ns" (task 4f8f48b8)
             word = json.loads(r.read())["choices"][0]["message"]["content"].strip().lower()
     except (OSError, ValueError, KeyError, IndexError):
         return "none"
@@ -1120,7 +1123,7 @@ def model_intent(text):
         {"role": "user", "content": text}],
         "temperature": 0, "max_tokens": 4, "grammar": grammar, "stream": False}
     try:
-        with post(body) as r:
+        with status.calling("intent"), post(body) as r:      # "Checking your request... Ns" (task 4f8f48b8)
             word = json.loads(r.read())["choices"][0]["message"]["content"].strip().lower()
     except (OSError, ValueError, KeyError, IndexError):
         return "chat"
@@ -1132,7 +1135,7 @@ def restated(line, prev=""):
     15bfb51d). Text only: the governor reads it and decides, nothing in it is run. "" when the model gives none."""
     body = {"messages": intent.messages(line, prev), "temperature": 0, "max_tokens": 24, "stream": False}
     try:
-        with post(body) as r:
+        with status.calling("deep_intent"), post(body) as r:  # "Checking more closely... Ns" (task 4f8f48b8)
             return str(json.loads(r.read())["choices"][0]["message"]["content"])
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         return ""
@@ -2389,6 +2392,7 @@ def _chat(gov):
         try:
             # Keys typed while the last answer was coming (task 966372da): not shown then, not lost; they start
             # this line, and the person finishes it and presses Enter. Nothing typed mid-answer is sent by itself.
+            status.end(status.CONSOLE)      # the last question is over: no elapsed-time line at the prompt
             typed = typeahead.release()
             line = typeahead.edit("\n> ", typed) if typed else again.read("\n> ", input)
         except (EOFError, KeyboardInterrupt):
@@ -2397,6 +2401,7 @@ def _chat(gov):
         if line is None:                    # automatic upgrades are on and nobody has typed for a while
             return selfrestart.RESTART_NOW
         line = line.strip()
+        status.begin(status.CONSOLE)        # this question's stages and elapsed time (task 4f8f48b8)
         offered, gov.offered = getattr(gov, "offered", ""), ""    # ANI's name question stands for one line only
         if not line:
             continue
