@@ -60,6 +60,18 @@ def pair(m, end="answered"):
             and "end" not in m[0] and m[1].get("end") == end and m[1]["waited_s"] >= m[0]["waited_s"])
 
 
+def wait_for(cond, until):
+    """Poll until cond() is true or the clock passes until: a slow machine's sleeps overrun (threepio's macOS adds
+    0.06 to 0.15 s to each), so a test waits for the thing itself and not for a moment just after it is due."""
+    while not cond() and time.monotonic() < until:
+        time.sleep(0.01)
+    return cond()
+
+
+def sleep_until(t):
+    time.sleep(max(0, t - time.monotonic()))
+
+
 def clear():
     if os.path.exists(MISSES):
         os.remove(MISSES)
@@ -138,9 +150,11 @@ out = question(L["alarm_s"] * 0.8)
 check("no stall text before alarm_s", sla.STILL not in out and "Answering..." in out, out)
 clear()
 status.TICKER.out = Tty()
+t0 = time.monotonic()
 status.begin(status.CONSOLE)
 with status.calling("answer"):
-    time.sleep(L["alarm_s"] + L["dot_s"] * 0.4)
+    sleep_until(t0 + L["alarm_s"])
+    wait_for(lambda: misses() and sla.STILL in status.TICKER.out.getvalue(), t0 + L["alarm_s"] + L["dot_s"] * 5)
     at_alarm, logged_at_alarm = status.TICKER.out.getvalue(), misses()
     time.sleep(L["dot_s"] * 6)
     waiting = status.TICKER.out.getvalue()
@@ -318,15 +332,16 @@ go = threading.Event()
 
 
 def request(wait):
+    t0 = time.monotonic()
     status.begin(None, owner="u1")
     with status.calling("answer"):
         go.wait()
-        time.sleep(wait)
+        sleep_until(t0 + wait)                  # to a deadline from its own start: sleep overruns do not add up
     status.end()
 
 
-GAP = L["dot_s"]                                # the slow one's clock runs through both gaps, so they come off its wait
-slow = threading.Thread(target=request, args=((L["reply_s"] + L["alarm_s"]) / 2 - 2 * GAP,))
+GAP = L["dot_s"]
+slow = threading.Thread(target=request, args=((L["reply_s"] + L["alarm_s"]) / 2,))
 fast = threading.Thread(target=request, args=(0,))
 slow.start()
 time.sleep(GAP)
@@ -337,8 +352,8 @@ slow.join()
 fast.join()
 m = misses()
 check("two requests with no turn id do not share a clock: the slow one is logged, once",
-      m and len({x["q"] for x in m}) == 1 and ([x["limit"] for x in m] == ["reply_s"] or pair(m))
-      and sla._turns == {}, (m, sla._turns))     # one question logged; a loaded machine may push it past the alarm
+      m and len({x["q"] for x in m}) == 1 and ([x["limit"] for x in m] in (["reply_s"], ["alarm_s"]) or pair(m))
+      and sla._turns == {}, (m, sla._turns))     # one question logged; a slow machine may push it past the alarm
 # a model call that must not draw the status line is still on the clock
 clear()
 status.TICKER.out = Tty()
