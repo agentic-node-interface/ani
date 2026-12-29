@@ -60,6 +60,7 @@ class _Gov:
                 if user is None:
                     raise LookupError(uid)
                 cls.govs[uid] = governor.Governor(user=user)
+                cls.govs[uid].away = True       # internet is turned on at ANI's own window only (Phil 2026-12-29)
             return cls.govs[uid]
 
     @classmethod

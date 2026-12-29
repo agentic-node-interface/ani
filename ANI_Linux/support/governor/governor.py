@@ -1292,6 +1292,11 @@ class Governor:
 
     def ask_internet(self, lang, query="", intent="internet", tool=""):
         """ANI's internet question. The next message is read as the answer (permission_answer)."""
+        if getattr(self, "away", False):
+            # The API (a phone, another program; api.py): internet is turned on only by the owner at ANI's own
+            # window (Phil 2026-12-29). No question is asked here, so no answer from here can grant anything.
+            log("internet ask: away from the window")
+            return gate.fixed("ask_at_window", lang)
         if not self.may_grant():
             log("internet ask: not the owner")
             return gate.fixed("ask_owner", lang)
@@ -1321,6 +1326,8 @@ class Governor:
         if kind == "no":
             log("internet ask -> no")
             return gate.fixed("grant_no", lang)
+        if getattr(self, "away", False):
+            return gate.fixed("ask_at_window", lang)
         if not self.may_grant():
             return gate.fixed("ask_owner", lang)
         note = ""
@@ -1708,6 +1715,8 @@ class Governor:
             # and the question asked now, so the person's next answer applies.
             if self.net()[0]:
                 return gate.fixed("net_already_on", lang), lang
+            if getattr(self, "away", False):
+                return self.ask_internet(lang), lang
             return " ".join((gate.fixed("grant_nothing_asked", lang), self.ask_internet(lang))), lang
         if TURN_IT_ON.match(line) and self.about_net:
             line = "turn on the internet"                   # "turn that on" right after an internet answer
