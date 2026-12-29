@@ -183,5 +183,11 @@ SENT.clear()
 console(new_gov(), ["hi"])
 check("old record: the name it had is its list", "This is your list of names: Sol. Any of them" in sysmsg(), sysmsg()[:400])
 
+# Phil 12-27 typed "I want your name to be Bob"; nothing was saved (12-29). These phrasings name ANI.
+import identity as _id
+for _q in ("I want your name to be Bob", "I would like your name to be Bob", "your name should be Bob"):
+    check("names ANI: %r" % _q, _id.given_word(_q) == "Bob", _id.given_word(_q))
+check("asking is not naming", _id.given_word("I want your name to be?") == "", _id.given_word("I want your name to be?"))
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

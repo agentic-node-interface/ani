@@ -49,6 +49,13 @@ HISTORY_CHARS = 5000
 # ANI's list of names (identity.py, Phil 2026-12-28 20:55, v1): the model gets the list and does all the wording.
 NAMES = "This is your list of names: %s. Any of them is acceptable."
 NAME_ADDED = "OK, %s is on your list of names."
+ANI_NAMED = "Okay, you can call me %s.%s"   # fixed, never the model (Phil 12-29 15:55): "My name is Bob. I am ANI" muddle
+
+
+def ani_named_reply(name):
+    """The governor's own answer to a rename: the new name, and the other names ANI also goes by."""
+    others = [n for n in identity.names() if n.lower() != name.lower()]
+    return ANI_NAMED % (name, (" I also go by %s." % " and ".join(others)) if others else "")
 NAME_NOT_ADDED = ("The person asked to call you %s, but it could not be added to your list of names right now, because "
                   "your memory cannot be written here. Tell them so, with that reason.")
 
@@ -168,6 +175,11 @@ _SELF_LEADS = ("I am Gemma", "I'm Gemma", "I am a large language model", "I'm a 
                "I am a language model", "I'm a language model", "I am an open", "I'm an open", "I am an AI model",
                "I am a model", "I am a Gemma", "I'm a Gemma")
 _SELF_LINE = "I am %s, a chatbot running on your computer."
+# "I am built on the Gemma model from Google." added to "what is your name" (Phil 12-29 15:50): the base model is named
+# only when the person asks which model ANI runs on (MODEL_Q); otherwise this sentence goes, asked about ANI or not.
+_SELF_BUILT = re.compile(r"I(?: am|'m) (?:\w+, )?(?:built|based|running|made) (?:on|from) (?:the )?(?:Gemma|Google)\b[^.!?\n]{0,60}[.!]")
+_BUILT_LEADS = ("I am built on", "I'm built on", "I am based on", "I'm based on", "I am running on", "I'm running on",
+                "I am made from", "I'm made from")
 
 
 class IntroFilter:
@@ -176,13 +188,13 @@ class IntroFilter:
     itself through. asked: the person asked about ANI, so the introduction stays. name: ANI's name now.
     Text is held only at the start of a sentence, and only as long as it can still be one of these sentences."""
 
-    def __init__(self, asked=False, name="ANI"):
-        self.asked, self.name = asked, name or "ANI"
+    def __init__(self, asked=False, name="ANI", model_asked=False):
+        self.asked, self.name, self.model_asked = asked, name or "ANI", model_asked
         ids = [x for x in _SELF_ID]
         if self.name != "ANI":
             ids += [x.replace("I am ANI,", "I am %s," % self.name) for x in _SELF_ID if x.startswith("I am ANI,")]
         self.ids = tuple(ids)
-        self.leads = self.ids + _SELF_LEADS
+        self.leads = self.ids + _SELF_LEADS + _BUILT_LEADS
         self.hold, self.mid, self.prev = "", False, ""
         self.swallow = self.after_id = self.shown = self.stock = False
         self.dropped = []
@@ -201,6 +213,10 @@ class IntroFilter:
 
     def _sentence(self, sentence, tail=""):
         """One whole sentence that began like an introduction: shown, dropped, or ANI's own line in its place."""
+        if _SELF_BUILT.fullmatch(sentence) and not self.model_asked:
+            self.dropped.append(sentence)
+            self.mid, self.prev = False, ""
+            return ""
         if _SELF_STOCK.fullmatch(sentence):
             self.stock = True
             if self.asked:
@@ -355,6 +371,11 @@ class HeadingFilter:
         return self.feed("", last=True)
 
 
+def _asked_model(messages):
+    said = [m.get("content") for m in messages if m.get("role") == "user"]
+    return bool(said and isinstance(said[-1], str) and MODEL_Q.search(said[-1]))
+
+
 def _asked_about_self(messages):
     said = [m.get("content") for m in messages if m.get("role") == "user"]
     return bool(said and isinstance(said[-1], str) and _SELF_ASKED.search(said[-1]))
@@ -373,7 +394,7 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
     said, raw_said, cut = [], [], False
     keep = AddressFilter(sources)      # model-written addresses and Source lines never reach the screen (779008a7)
     # an unasked "I am ANI, a chatbot..." goes (0bc642b2), Gemma's stock line about itself always (58e3ecd6)
-    intro = IntroFilter(_asked_about_self(messages), identity.names()[0])
+    intro = IntroFilter(_asked_about_self(messages), identity.names()[0], _asked_model(messages))
     head = HeadingFilter()             # the governor's search heading, copied by the model, goes (940e3c65)
 
     def put(text):
@@ -417,7 +438,7 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
                 raise
             log("model server restarted; asking again")
             raw_said = []
-            keep, intro, head = AddressFilter(sources), IntroFilter(_asked_about_self(messages), identity.names()[0]), \
+            keep, intro, head = AddressFilter(sources), IntroFilter(_asked_about_self(messages), identity.names()[0], _asked_model(messages)), \
                 HeadingFilter()
     put(keep.feed(head.feed(intro.close())))
     put(keep.feed(head.close()))
@@ -1439,8 +1460,11 @@ class Governor:
             log("intent: rename user -> answer as usual (not at the chat window)")
             return None
         if fn == "rename" and args["target"] == "agent":
-            log("intent: rename agent -> names, answer as usual")
-            self.name_given(args["name"])
+            log("intent: rename agent -> names, fixed")
+            name = self.name_given(args["name"])
+            if name:
+                self.name_note = ""
+                return ani_named_reply(name), "fixed"
             return None
         log("intent: %s%s -> fixed" % (fn, " " + args["target"] if fn == "rename" else ""))
         if fn == "rename":
@@ -2152,8 +2176,7 @@ def ability_answer(intent, caps, line, lang):
             "No. My file access is off." if why == "turned off" else "No, not right now: %s." % why)
 
 
-NAME_SAVED = ("Thanks, %s, I'll remember your name. It's saved encrypted on this computer, and you can delete it "
-              "with /forget name.")
+NAME_SAVED = "Okay, %s, I'll remember your name."   # short (Phil 12-29 15:46): where it is kept / how to delete only when asked
 
 
 # --- where the person lives (task 23e86a55) ----------------------------------------------------------------------
@@ -2241,7 +2264,7 @@ def introduced(line):
 
 def heading(first):
     # One line only (Phil 2026-12-24): name plus how to quit.
-    print("\n  ANI - Agentic Node Interface. Type a question and press Enter; /exit to quit.\n", flush=True)
+    print("\n  ANI - Agentic Node Interface.\n", flush=True)   # no "type a question / exit" hints (Phil 12-29 15:45); quitting is answered when asked
 
 
 # --- the transcript (task 66d69bc8): off unless the person typed /transcript on -----------------------------------
@@ -2626,8 +2649,18 @@ def _chat(gov):
                 return RESTART
             print("\nNothing was changed.")
             continue
-        if identity.given_word(line):           # "I'll call you Sol": on ANI's list of names, then answered as usual
-            gov.name_given(identity.given_word(line))
+        if identity.given_word(line):           # "I'll call you Sol": on ANI's list of names, fixed answer (12-29)
+            given = gov.name_given(identity.given_word(line))
+            if given:
+                gov.name_note = ""
+                answer = ani_named_reply(given)
+                print("\n" + answer)
+                history += [{"role": "user", "content": line}, {"role": "assistant", "content": answer}]
+                if mem.on and mem.state != "locked":
+                    note = save_note(mem, mem.save_turn(line, answer))
+                    if note:
+                        print("\n" + note)
+                continue
         name = introduced(line)
         if name and mem.on and mem.state != "locked":
             # "my name is Phil" (Phil 2026-12-24): say plainly that ANI keeps it, never "I can't store information".

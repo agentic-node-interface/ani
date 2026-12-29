@@ -113,7 +113,8 @@ def add_name(word):
 
 # The person gives ANI a name, in their own typed turn: "I'll call you Sol", "your name is Sol", "I name you Sol".
 GIVE = re.compile(r"^\s*(?:(?:i(?:'ll| will| am going to|'m going to)|let me|let's|can i|may i|i want to|i'd like to)\s+"
-                  r"(?:call|name)\s+you|i\s+(?:call|name)\s+you|your\s+(?:new\s+)?name\s+(?:is|will\s+be)(?:\s+now)?|"
+                  r"(?:call|name)\s+you|i\s+(?:call|name)\s+you|your\s+(?:new\s+)?name\s+(?:is|will\s+be|should\s+be)(?:\s+now)?|"
+                  r"i(?:\s+want|'d\s+like|\s+would\s+like)\s+your\s+(?:new\s+)?name\s+to\s+be|"   # Phil 12-27, unsaved (12-29)
                   r"from\s+now\s+on\s+you(?:'re|\s+are)(?:\s+called)?)\s+([^\W\d_][^\s.,!?]*)\s*[.!?]*\s*$", re.I)
 
 

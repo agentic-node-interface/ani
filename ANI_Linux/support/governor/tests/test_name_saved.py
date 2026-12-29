@@ -67,8 +67,8 @@ check("1: before a name, the model is told ANI keeps memory", "you do remember" 
 check("1: and that it does not know the name yet", "do not know their name yet" in told, told)
 check("1: and never to say it cannot store information", "never say you are unable to store" in told.lower(), told)
 out = console(gov, ["My name is Phil"])
-check("2: the name gets a plain answer, no model", "Thanks, Phil, I'll remember your name." in out
-      and "saved encrypted on this computer" in out and "/forget name" in out, out)
+check("2: the name gets a short plain answer, no model (Phil 12-29 15:46)", "Okay, Phil, I'll remember your name." in out
+      and "encrypted" not in out and "/forget" not in out, out)
 check("2: and is saved as a fact", gov.mem.name() == "Phil", gov.mem.facts)
 again = governor.Governor(manifest={"version": "test"}, caps={})
 check("3: a new start knows the name", again.mem.name() == "Phil", again.mem.facts)
