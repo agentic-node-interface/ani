@@ -1847,7 +1847,15 @@ PRICE_Q = re.compile(r"\bhow much\b.{0,60}\b(?:cost|costs|charge|charges)\b|\b(?
                      r"|\bwhat (?:do|does|did|would|will)\b.{0,40}\bcost\b", re.I)
 _VAGUE = re.compile(r"\b(?:it|they|them|those|these|that|this|one|ones)\b", re.I)
 CLAIMS_SEARCH = re.compile(r"\bI(?: am|'m| have|'ve|'ll| will| did| just)? search(?:ing|ed)?\b|\b(?:let me|I'll|I will) "
-                           r"(?:search|look (?:that|this|it) up)\b|\baccording to (?:my|a) search\b", re.I)
+                           r"(?:search|look (?:that|this|it) up)\b|\baccording to (?:my|a|the) (?:quick |recent )?"
+                           # "According to a web search, Bitcoin is currently up" with no search run (task 22c5f738)
+                           r"(?:web |internet |online )?search\b|\btop results for\b|"
+                           r"\b(?:a|my|the) (?:web |internet |online )?search (?:shows|showed|says|said|found|finds|returned)\b", re.I)
+# ANI offering a search: not a claim that one ran (acceptance row 27), but with the internet off it is an offer ANI
+# cannot keep, so the governor's own internet line follows it (task 22c5f738).
+OFFERS_SEARCH = re.compile(r"\bI (?:can|could) (?:also |try to )?(?:search|look (?:it|that|this) up|check|browse)\b"
+                           r"[^.!?\n]{0,40}\b(?:web|internet|online)\b|\bI (?:can|could) (?:also )?search for\b|"
+                           r"\b(?:would|do) you (?:like|want) me to (?:search|look (?:it|that|this) up)\b|\bshall I search\b", re.I)
 _CLAIM_FOR = re.compile(r"\bsearch(?:ing|ed)?(?: the (?:web|internet)| online)? for ([^.\n!?:]{3,120})", re.I)
 SEARCH_REFUSED = ("I searched the web for that just now, but the search engines I use refused the search. That can "
                   "happen after many searches in a short time. My internet is on; please ask again later.")
@@ -2357,7 +2365,14 @@ def said_it_searched(gov, line, answer, lang, history, away=False):
     gov.late_search says whether the search ran here."""
     gov.late_search = False
     say = (lambda *a, **k: None) if away else print
-    if getattr(gov, "last_tool", (None, ""))[0] not in (None, "none") or not CLAIMS_SEARCH.search(answer or ""):
+    if getattr(gov, "last_tool", (None, ""))[0] not in (None, "none"):
+        return answer
+    if not CLAIMS_SEARCH.search(answer or ""):
+        if lang == "en" and OFFERS_SEARCH.search(answer or "") and not gov.net()[0]:
+            note = gov.own_why("internet")
+            log("search offered with the internet off -> the governor's internet line")
+            say("\n\n" + note, end="")
+            return answer + "\n\n" + note
         return answer
     if not (gov.net()[0] and gov.may("web_search") and situation.search_ready()):
         log("search claimed, none run -> correction")

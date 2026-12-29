@@ -124,6 +124,7 @@ situation.run_tool = fake_run_tool
 situation.search_ready = lambda url=None: True
 g.registry.user = lambda uid: g.registry.User(uid, tools=["*"])
 g.registry.allowed = lambda *a, **k: (True, "")
+REAL_CLASSIFY = g.gate.classify
 g.gate.classify = lambda line: "internet" if "weather.com" in line else "chat"
 ASKED = []
 g.search_query = lambda line, prev: (ASKED.append((line, prev)) or "YNAB Mint price")
@@ -282,5 +283,50 @@ gov.last_tool = ("none", "")
 got, shown = said(gov, CLAIM)
 check("the heading shows once in a late search, when the model copied it into what it found",
       got.count("searched the web just now") == 1 and shown.count(g.SEARCHED_NOW) == 1, got)
+# --- 6. internet off: a live fact, an invented search, an offer ANI cannot keep (task 22c5f738) ------------------------
+classify = REAL_CLASSIFY
+for line in ("Is bitcoin up or down today?", "Is bitcoin up or down?", "What is the price of gold today?",
+             "How is the stock market doing today?", "What's the exchange rate right now?", "What was the score last night?",
+             "Who won the game last night?", "Are gas prices up this week?", "What are mortgage rates currently?",
+             "How's traffic on the 403 right now?", "What is ethereum worth at the moment?", "Did the Dow go up today?",
+             "How much is bitcoin?", "What's the bitcoin price?", "Can you tell me the bitcoin price today?", "What is bitcoin worth?"):
+    check("a live fact asked for now goes to the internet gate: %s" % line, classify(line) == "internet", classify(line))
+for line in ("What is bitcoin?", "How do stocks work?", "What is the airspeed velocity of a swallow?",
+             "What should I cook tonight?", "What is an exchange rate?", "How is a credit score calculated?",
+             "What game should I play tonight?", "I feel tired today.", "What day is it today?", "Explain interest rates simply.",
+             "Is the elevator up or down?", "Tell me a joke right now.", "How did the Romans set prices?",
+             "My heart rate was high yesterday.",
+             # statements about the person's own day (trailblazer review 12-29)
+             "I got a great score on my exam today!", "My credit score dropped yesterday.", "Traffic was terrible today.",
+             "Prices are so high this week.", "I sold my stocks yesterday, was that dumb?", "He shares his lunch with me today.",
+             "Today I learned how interest rates work.", "I bought bitcoin yesterday.",
+             "The market was busy this morning, I got fresh bread.", "My test scores so far are 80 and 90, what is the average?",
+             "Is bitcoin worth it?", "Are stocks worth buying for a beginner?"):
+    check("not a live fact: %s" % line, classify(line) != "internet", classify(line))
+for a in ("According to a web search, Bitcoin is currently up.", "Top results for \"bitcoin price today\":",
+          "A web search shows the price is up.", "According to the search, it rained."):
+    check("an invented search is a claim: %s" % a, g.CLAIMS_SEARCH.search(a))
+for a in ("I can search the web for current information.", "I can also search the web for it.",
+          "Would you like me to search for that?", "I could look it up online for you."):
+    check("an offer to search: %s" % a, g.OFFERS_SEARCH.search(a) and not g.CLAIMS_SEARCH.search(a))
+for a in ("I can research that topic.", "You can search the web for it.", "Search engines index pages.",
+          "I can check your spelling."):
+    check("not ANI offering a search: %s" % a, not g.OFFERS_SEARCH.search(a))
+gov = governor(net=False)
+gov.caps = {"internet": (False, "turned off")}
+gov.net = lambda: (False, "turned off")
+gov.last_tool = ("none", "")
+OFFER = "I do not have real-time prices. However, I can search the web for current information."
+got, shown = said(gov, OFFER)
+check("internet off, an offer to search: the governor's internet line follows it",
+      got == OFFER + "\n\n" + g.NET_WHY["off"] and g.NET_WHY["off"] in shown, got)
+got, shown = said(gov, "According to a web search, Bitcoin is currently up. The latest price is around $42,500.")
+check("internet off, an invented search result: 'I did not search' follows it", got.endswith(g.NOT_SEARCHED), got)
+gov2 = governor(net=True)
+gov2.net = lambda: (True, "checked")
+gov2.last_tool = ("none", "")
+got, shown = said(gov2, "Paris is lovely. I can search the web for hotels if you like.")
+check("internet on, an offer to search: left alone (the person's yes runs it)", got.endswith("if you like.") and shown == "", got)
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
