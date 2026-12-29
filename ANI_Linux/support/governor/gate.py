@@ -355,11 +355,11 @@ for _k, _v in {
     "grant_standing_note": "You have given me standing permission for the internet. To turn it off, say: turn the "
                            "internet off.",
     "grant_not_saved": "I could not save a standing permission from here, so this is for one question only.",
-    "grant_no_link": "I have your permission, but I can't reach the internet right now.",
+    "grant_no_link": "I have your permission, but I can't reach the internet right now: my connection check just failed. Try again in a minute.",
     "net_already_on": "My internet is already on.",
     "net_already_off": "My internet is already off.",
     "net_now_off": "OK. My internet is off.",
-    "net_allowed_no_link": "My internet is allowed, but I can't reach it right now.",
+    "net_allowed_no_link": "My internet is allowed, but I can't reach it right now: my connection check just failed. Try again in a minute.",
     "perm_internet_allow": "My internet is off. Do you want to give me permission for one query, or standing "
                            "permission for internet access?",
     "perm_internet_revoke": "I can't change my own permissions. To stop me using the internet, run this in a "
@@ -667,6 +667,35 @@ def fixed(key, lang):
     return FIXED[key].get(lang, FIXED[key]["en"])
 
 
+# Every refusal says why and what to do instead (Phil 2026-12-28 20:31, task 5d2d290b): an "off" reply carries the
+# capability check's own reason. English only so far, like the rest of the fixed lines added since 12-14.
+OFF_WHY = {
+    "turned off": {"internet": "it is turned off. To turn it on, say: turn on the internet.",
+                   "files": "my file access is turned off. To let me read a folder, run this in a terminal: "
+                            "ani-permissions allow files FOLDER",
+                   "computer": "this version of ANI can't do that, even with your permission."},
+    "not in this version": "this version of ANI does not have that.",
+    "no verify tool": "I have no way to check it on this computer.",
+    "no folder shared": "no folder is shared with me. To share one, run this in a terminal: ani-permissions allow "
+                        "files FOLDER",
+}
+
+
+def off_reply(intent, why, lang):
+    """The fixed "off" line with its reason, from the check that found it off (capabilities.live)."""
+    line = fixed(intent + "_off", lang)
+    if lang != "en" or not line.endswith("."):
+        return line
+    reason = OFF_WHY.get(why)
+    if isinstance(reason, dict):
+        reason = reason.get(intent)
+    if not reason:
+        reason = ("I could not reach it just now. Try again in a minute." if why.startswith(("network", "not working"))
+                  else "this version of ANI can't do that, even with your permission." if intent == "computer"
+                  else "%s." % why if why else "I could not check it.")
+    return line[:-1] + ": " + reason
+
+
 def decide(intent, caps, lang, formats=("typed",), text="", owner=True):
     """None = the model may answer. Otherwise the fixed reply to give instead. caps is {name: (on, reason)}.
     owner: the person speaking is this computer's owner (registry.OWNER); anyone else gets memory_owner_other."""
@@ -680,12 +709,12 @@ def decide(intent, caps, lang, formats=("typed",), text="", owner=True):
         return fixed("forget", lang)
     if intent == "memory_owner":
         return fixed("memory_owner" if owner else "memory_owner_other", memory_owner_lang(text, lang))
-    on = caps.get(intent, (False, ""))[0]
+    on, why = (tuple(caps.get(intent, (False, ""))) + ("",))[:2]
     if not on:
-        return fixed(intent + "_off", lang)
+        return off_reply(intent, why, lang)
     if not TOOLS.get(intent):
         # Allowed and working, but this version has no tool that does it.
         if intent in ("internet", "files"):
             return fixed(intent + "_upgrade", lang)
-        return fixed(intent + "_off", lang)
+        return off_reply(intent, "not in this version", lang)
     return None

@@ -159,7 +159,7 @@ check("6: the next question is searched", r is None and g.forced == "web_search"
 g.gate("thanks", **QUIET)
 check("6: then off again", not net(g))
 r, _ = new().gate("Can you see my phone?", **QUIET)
-check("6: 'Can you see my phone?' is a plain no from the governor", r == "No. I can't see your phone.", r)
+check("6: 'Can you see my phone?' is a plain no from the governor", r == "No. I can't see your phone: I have no connection to it.", r)
 check("6: 'my phone is broken' is ordinary chat", new().gate("my phone screen is cracked", **QUIET)[0] is None)
 r, _ = new().gate("what permissions do you have", **QUIET)
 check("6: 'what permissions do you have' is answered in words", r.startswith("Right now my internet is off") and
@@ -207,7 +207,7 @@ r, _ = g.gate("turn on the internet", **QUIET)
 check("9: allowed, no link: not asked again", r == gate.fixed("net_allowed_no_link", "en"), r)
 r, _ = g.gate("Can you use the internet?", **QUIET)
 check("9: ability question: allowed but can't reach it", r == "No, not right now. My internet is allowed, but I can't "
-      "reach it.", r)
+      "reach it: my connection check just failed. Try again in a minute.", r)
 LINK[0] = True
 clear()
 

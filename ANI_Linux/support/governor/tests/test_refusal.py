@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Every refusal says why, and what to do instead (Phil 2026-12-28 20:31, task 5d2d290b; found when "Sorry, I forgot
+your name?" got "... I am not able to change my name to Bob. I am ANI." with no reason). Enforced in the governor:
+refusal.bare finds a refusal with no reason, Governor.why_note adds the governor's own reason and way forward (from
+its own state for ANI's name, internet, files and computer; the model's reason, checked, for anything else), and
+every fixed line the governor itself says obeys the same rule. Also: a name question never gets the base model's
+name. No model, no Podman.
+    python3 ANI_Linux/support/governor/tests/test_refusal.py
+"""
+import ast
+import contextlib
+import glob
+import io
+import json
+import os
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+GOV = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(GOV)))
+T = tempfile.mkdtemp()
+MEM, KEY = os.path.join(T, "memory"), os.path.join(T, "key")
+os.makedirs(MEM)
+with open(KEY, "w") as f:
+    f.write("AGE-SECRET-KEY-TEST\n")
+FAKE_AGE = os.path.join(ROOT, ".github", "tests", "fake_age.sh")
+os.chmod(FAKE_AGE, 0o755)
+os.environ.update(ANI_MEMORY_DIR=MEM, ANI_KEY_FILE=KEY, ANI_AGE=FAKE_AGE, ANI_LOG=os.path.join(T, "gov.log"),
+                  ANI_PAIRING_DIR=os.path.join(T, "pairing"), ANI_DISCOVERY_FILE=os.path.join(T, "nodes.json"),
+                  ANI_USERS=os.path.join(MEM, "users.json"), ANI_REGISTRY=os.path.join(T, "registry.json"),
+                  ANI_EVENTS_FILE=os.path.join(T, "events.jsonl"), ANI_PERMISSIONS="internet=off")
+os.environ.pop("ANI_TICKER", None)
+sys.path.insert(0, GOV)
+import refusal  # noqa: E402
+import governor  # noqa: E402
+import registry  # noqa: E402
+
+failed = 0
+
+
+def check(name, ok, got=""):
+    global failed
+    if ok:
+        print("ok   %s" % name)
+    else:
+        failed += 1
+        print("FAIL %s   got: %r" % (name, got))
+
+
+# 1. What counts as a refusal with no reason.
+PHIL = "I am ANI, a chatbot running on your computer. I am not able to change my name to Bob. I am ANI."
+check("Phil's 12-28 answer: the Bob sentence is a bare refusal",
+      refusal.bare(PHIL) == "I am not able to change my name to Bob.", refusal.bare(PHIL))
+check("... and goes to the model for its reason (no scripted name comment, Phil 20:54)",
+      refusal.topic(refusal.bare(PHIL)) == "")
+for s in ("I can't do that.", "I cannot help with that.", "Sorry, I'm unable to open that.", "I won't do that.",
+          "I'm not allowed to change that.", "I'm afraid I can't open your files.", "I am sorry, but I am not able to "
+          "help with that request."):
+    check("bare: %r" % s, refusal.bare(s) == s.strip(), refusal.bare(s))
+for s in ("I can't change my name right now: I could not open my own record.",
+          "I am a language model, so I cannot taste food.",
+          "I can't search the web because my internet is turned off.",
+          "I can't open that page. My internet is turned off.",
+          "I can't wait to hear more!", "I can't believe it is already December.", "I can't stress this enough: "
+          "drink water.", "I can't guarantee the price is current.", "Paris is the capital of France.", ""):
+    check("not bare: %r" % s, refusal.bare(s) == "", refusal.bare(s))
+check("topic internet", refusal.topic("I can't look that up on the internet.") == "internet")
+check("topic files", refusal.topic("I am not able to open your files.") == "files")
+check("topic computer", refusal.topic("I can't install that on your computer.") == "computer")
+check("topic other", refusal.topic("I can't write that poem.") == "")
+check("a reason from the model is taken",
+      refusal.gives_reason("That is because it asks for someone's home address, which is private. You can ask them."))
+check("a reply that does not open with the reason is not taken", not refusal.gives_reason("I am ANI, a chatbot."))
+check("a reply that names the base model is not taken",
+      not refusal.gives_reason("That is because I am Gemma from Google. Ask again."))
+check("another bare refusal is not a reason", not refusal.gives_reason("I can't do that."))
+check("an empty reply is not a reason", not refusal.gives_reason(""))
+
+# 2. The governor's reason, from its own state.
+gov = governor.Governor()
+gov.user_id = registry.OWNER
+name = gov.ani_name()
+gov.caps = dict(gov.caps, internet=(False, "turned off"))
+got = gov.why_note("I can't look that up on the internet.")
+check("internet off: how to turn it on", got == governor.NET_WHY["off"], got)
+gov.caps = dict(gov.caps, internet=(False, "not working: no link"))
+got = gov.why_note("I can't look that up on the internet.")
+check("internet broken: the real reason", got == governor.NET_WHY["other"] % "not working: no link", got)
+gov.caps = dict(gov.caps, internet=(True, "checked"))
+check("internet on: says it is on", gov.why_note("I can't look that up online.") == governor.NET_WHY["on"])
+gov.caps = dict(gov.caps, files=(False, "turned off"))
+check("files off: the terminal line", gov.why_note("I am not able to open your files.") == governor.FILES_WHY["off"])
+check("computer", gov.why_note("I can't install that on your computer.") == governor.COMPUTER_WHY)
+check("a refusal with its reason gets no note",
+      gov.why_note("I can't search the web because my internet is turned off.") == "")
+check("an ordinary answer gets no note", gov.why_note("Paris is the capital of France.") == "")
+check("another language: left alone", gov.why_note(PHIL, lang="fr") == "")
+
+# Anything else: the model is asked once for its reason; a bare or empty reply gets the governor's fallback.
+sent = []
+
+
+class _Reply(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def fake_post(text):
+    def post(body):
+        sent.append(body)
+        return _Reply(json.dumps({"choices": [{"message": {"content": text}}]}).encode())
+    return post
+
+
+real_post = governor.post
+try:
+    governor.post = fake_post("That is because it would put a real person's private address in a letter. You can "
+                              "write it with their address left blank.")
+    got = gov.why_note("I can't write that letter.", line="Write a letter to my neighbour at her home address")
+    check("other: the model's own reason is shown", got.startswith("That is because it would put"), got)
+    ask = sent[0]["messages"]
+    check("... asked once, apart from the chat (no system message), with the person's line and the refusal",
+          len(sent) == 1 and len(ask) == 1 and "I can't write that letter." in ask[0]["content"]
+          and "my neighbour at her home address" in ask[0]["content"] and sent[0]["stream"] is False, sent)
+    governor.post = fake_post("I can't do that.")
+    check("other: a bare reply gets the fallback", gov.why_note("I can't write that letter.") == refusal.FALLBACK)
+
+    def broken(body):
+        raise OSError("model down")
+    governor.post = broken
+    check("other: model down gets the fallback", gov.why_note("I can't write that letter.") == refusal.FALLBACK)
+    governor.post = fake_post("That is because I answer to every name I have been given. You can call me ANI or Bob.")
+    got = gov.why_note(PHIL, line="Sorry, I forgot your name?")
+    check("Phil's 12-28 answer: the model's reason follows it", got.startswith("That is because"), got)
+finally:
+    governor.post = real_post
+check("the fallback itself gives a reason", not refusal.bare(refusal.FALLBACK))
+
+# 3. The governor's own fixed lines obey the rule: every string constant in its modules that refuses gives a reason.
+skip = {"events.py"}                 # its patterns describe what a rogue answer looks like; they are never said
+# Not refusals: the person's own "no", confirmed, and a statement that nothing was deleted.
+NOT_REFUSALS = ("Okay. I won't take %s as your home.", "The memories I can't open are kept", "I won't touch them")
+# gate's "_off" lines are only ever said through gate.off_reply, which adds the reason (checked below, every reason).
+OFF_LINES = tuple(governor.gate.FIXED[k]["en"] for k in ("internet_off", "files_off", "computer_off"))
+for path in sorted(glob.glob(os.path.join(GOV, "*.py"))):
+    if os.path.basename(path) in skip:
+        continue
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    docs = {id(n.body[0].value) for n in ast.walk(tree)
+            if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.body
+            and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs and "\\b" not in n.value:
+            if n.value in OFF_LINES:
+                continue
+            text = n.value
+            for x in NOT_REFUSALS:
+                text = text.replace(x, "")
+            b = refusal.bare(text)
+            check("%s:%d says why: %r" % (os.path.basename(path), n.lineno, n.value[:70]), not b, b)
+
+for intent in ("internet", "files", "computer"):
+    for why in ("turned off", "not in this version", "no verify tool", "no folder shared", "network: timed out",
+                "not working: no link", "something new", ""):
+        got = governor.gate.off_reply(intent, why, "en")
+        check("off_reply(%s, %r) says why" % (intent, why), not refusal.bare(got) and ": " in got, got)
+check("off_reply in French: the translated line, unchanged",
+      governor.gate.off_reply("internet", "turned off", "fr") == governor.gate.FIXED["internet_off"]["fr"])
+check("gate.decide with the internet turned off: the reason and the way forward",
+      governor.gate.decide("internet", {"internet": (False, "turned off")}, "en")
+      == "Right now I can't use the internet: it is turned off. To turn it on, say: turn on the internet.")
+
+# 4. A name question gets ANI's name, not the base model's (Phil 12-28 20:29).
+
+
+def run(text, asked, model_asked, step=3):
+    f = governor.IntroFilter(asked, "ANI", model_asked=model_asked)
+    return ("".join(f.feed(text[i:i + step]) for i in range(0, len(text), step)) + f.close()).strip()
+
+
+ANS = "I am ANI, a chatbot running on your computer. I am Gemma 3n E2B from Google. I am not able to change my name."
+got = run(ANS, asked=True, model_asked=False)
+check("name question: no Gemma line", "Gemma" not in got and got.startswith("I am ANI, a chatbot"), got)
+got = run(ANS, asked=True, model_asked=True)
+check("model question: the Gemma line stays", "I am Gemma 3n E2B from Google." in got, got)
+got = run("I am Gemma 3n E2B from Google.", asked=True, model_asked=False)
+check("only the model line, to a name question: ANI's own line instead", got == governor._SELF_LINE % "ANI", got)
+got = run("I am ANI, built on the Gemma model from Google.", asked=True, model_asked=False)
+check("'built on Gemma' to a name question: ANI's own line", got == governor._SELF_LINE % "ANI", got)
+for q, want in (("Sorry, I forgot your name?", False), ("what is your name", False), ("who are you?", False),
+                ("what model are you built on?", True), ("Did Google make you?", True), ("are you Gemma?", True)):
+    check("model asked? %r" % q, bool(governor._MODEL_ASKED.search(q)) == want)
+
+print("\n%s" % ("all passed" if not failed else "%d FAILED" % failed))
+sys.exit(1 if failed else 0)

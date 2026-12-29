@@ -336,7 +336,9 @@ def _ask(text, uid=None):
         answer = governor.said_it_searched(gov, text, answer, lang, [], away=True)
         if getattr(gov, "late_search", False):
             block, sources = getattr(gov, "web_block", ""), list(getattr(gov, "sources", []))
-    answer = "\n\n".join(x for x in (answer, governor.currency_note(answer)) if x)
+    # A refusal always says why and what to do instead (governor.why_note, task 5d2d290b), as in the chat window.
+    why = gov.why_note(answer, away=True, lang=lang, line=text) if hasattr(gov, "why_note") else ""
+    answer = "\n\n".join(x for x in (answer, governor.currency_note(answer), why) if x)
     if note:
         answer = note + "\n" + answer
     tool = getattr(gov, "last_tool", (None, ""))

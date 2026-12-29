@@ -126,12 +126,13 @@ on, off = caps_with(UP), caps_with(UP, "internet=off")
 check("chat goes to the model", gate.decide("chat", on, "en") is None)
 check("speech: fixed upgrade reply", gate.decide("speech", on, "en") ==
       "To speak, I need to upgrade to the newer version of ANI.")
-check("internet off: 'Right now I can't use the internet.'", gate.decide("internet", off, "en") ==
-      "Right now I can't use the internet.")
+check("internet off: the line, its reason and the way forward (task 5d2d290b)", gate.decide("internet", off, "en") ==
+      "Right now I can't use the internet: it is turned off. To turn it on, say: turn on the internet.")
 check("internet on but no web tool in this version: item 11 upgrade reply", gate.decide("internet", on, "en") ==
       "To use the internet, I need to upgrade to the newer version of ANI.")
-check("files off: 'Right now I can't see your files.'", gate.decide("files", on, "en") ==
-      "Right now I can't see your files.")
+check("files off: the line, its reason and the way forward (task 5d2d290b)", gate.decide("files", on, "en") ==
+      "Right now I can't see your files: my file access is turned off. To let me read a folder, run this in a "
+      "terminal: ani-permissions allow files FOLDER")
 check("fixed reply in the asker's language (es)", gate.decide("speech", on, "es").startswith("Para hablar"))
 check("fixed reply falls back to English where no translation exists yet (ja)",
       gate.decide("speech", on, "ja").startswith("To speak"))

@@ -62,7 +62,7 @@ HISTORY_CHARS = 5000    # this session's chat given to the model, newest kept
 
 INTRO = ("I am ANI, a chatbot running on your computer. Right now I can't see any of your files or reach the "
          "internet. I can only chat with you here. You can give me permission to do more later.")
-LOCKED = "I have memories from before, but I can't open them right now. I can still chat, and I won't touch them."
+LOCKED = "I have memories from before, but I can't open them right now: the key that opens them is not here or does not fit. I can still chat, and I won't touch them."
 
 SYS = (
     'Your name is ANI. You are a chatbot running on this computer. You cannot see any files on this computer and '

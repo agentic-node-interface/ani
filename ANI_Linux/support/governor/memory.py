@@ -76,7 +76,7 @@ def owner_of(who):
             return who[len(lead):]
     return None
 
-LOCKED = "I have memories from before, but I can't open them right now. I can still chat, and I won't touch them."
+LOCKED = "I have memories from before, but I can't open them right now: the key that opens them is not here or does not fit. I can still chat, and I won't touch them."
 
 
 def now_utc():

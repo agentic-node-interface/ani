@@ -74,7 +74,7 @@ _NOW = re.compile(r"^\W*(?:(?:yes|ok|okay|please)[\s,]+)?(?:(?:restart|upgrade|u
                   r"(?: (?:now|it|yourself|ani|once|this time))*|(?:right )?now)(?:[\s,]+please)?\W*$", re.I)
 
 HAVE = "I am version %s."
-HAVE_NONE = "I can't read my own version number."
+HAVE_NONE = "I can't read my own version number: my release file is missing or unreadable."
 # The same shape as the internet question: this once, standing, or no. "Always" is offered for signed versions only.
 NEW = ("A newer signed version of me is ready (%s). Shall I update now, always keep myself updated, or not now? "
        "Your memory is kept.")
@@ -88,7 +88,7 @@ NO_NEW = "OK. I will keep running this version, and ask again the next time you 
 UNSAVED = "I can't restart yet: part of this chat is not saved to my memory, and a restart would lose it."
 CHECKING = "I am checking for a newer version of me."
 NEWEST = "That is the newest version."
-UNKNOWN = "I can't check for a newer version right now."
+UNKNOWN = "I can't check for a newer version right now: the check got no answer. Try again in a few minutes."
 ALWAYS = ("OK. I will keep myself updated from now on, with signed versions only. To stop that, say: stop automatic "
           "updates.")
 ALWAYS_OFF = "OK. I will ask you before every update."

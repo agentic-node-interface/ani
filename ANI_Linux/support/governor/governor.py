@@ -27,6 +27,7 @@ import discovery
 import events
 import pairing
 import memory
+import refusal
 import registry
 import safetext
 import selfrestart
@@ -162,6 +163,10 @@ _SELF_LEADS = ("I am Gemma", "I'm Gemma", "I am a large language model", "I'm a 
                "I am a language model", "I'm a language model", "I am an open", "I'm an open", "I am an AI model",
                "I am a model", "I am a Gemma", "I'm a Gemma")
 _SELF_LINE = "I am %s, a chatbot running on your computer."
+# The base model is named only when the person asked what ANI is built on (Phil 2026-12-28 20:29, task 5d2d290b:
+# "Sorry, I forgot your name?" got "I am Gemma 3n E2B from Google." A name question gets ANI's name, nothing more).
+_MODEL_ASKED = re.compile(r"\b(?:model|llm|gemma|google|deepmind|engine|under the hood)\b|\b(?:built|based|running|run|"
+                          r"made) on\b|\b(?:made|built|created|trained|developed) you\b", re.I)
 
 
 class IntroFilter:
@@ -170,8 +175,10 @@ class IntroFilter:
     itself through. asked: the person asked about ANI, so the introduction stays. name: ANI's name now.
     Text is held only at the start of a sentence, and only as long as it can still be one of these sentences."""
 
-    def __init__(self, asked=False, name="ANI"):
+    def __init__(self, asked=False, name="ANI", model_asked=None):
         self.asked, self.name = asked, name or "ANI"
+        self.model_asked = asked if model_asked is None else model_asked      # may it name the base model?
+        self.gemma_dropped = False
         ids = [x for x in _SELF_ID]
         if self.name != "ANI":
             ids += [x.replace("I am ANI,", "I am %s," % self.name) for x in _SELF_ID if x.startswith("I am ANI,")]
@@ -195,6 +202,12 @@ class IntroFilter:
 
     def _sentence(self, sentence, tail=""):
         """One whole sentence that began like an introduction: shown, dropped, or ANI's own line in its place."""
+        if (self.asked and not self.model_asked and "Gemma" in sentence
+                and (_SELF_STOCK.fullmatch(sentence) or sentence in self.ids or _SELF_GEMMA.fullmatch(sentence))):
+            self.gemma_dropped = True               # asked about ANI, not about its model: the model line goes
+            self.after_id = self.swallow = True
+            self.mid, self.prev = False, ""
+            return ""
         if _SELF_STOCK.fullmatch(sentence):
             self.stock = True
             if self.asked:
@@ -252,6 +265,8 @@ class IntroFilter:
             out = self._sentence(whole, h[len(whole):]) if whole[-1:] in ".!" else self._pass(h)
         if not self.shown and self.dropped:              # an answer that is only the introduction is never blank
             out = self._pass(_SELF_LINE % self.name if self.stock else " ".join(self.dropped))
+        elif not self.shown and self.gemma_dropped:
+            out = self._pass(_SELF_LINE % self.name)
         return out
 
 
@@ -364,7 +379,9 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
     said, raw_said = [], []
     keep = AddressFilter(sources)      # model-written addresses and Source lines never reach the screen (779008a7)
     # an unasked "I am ANI, a chatbot..." goes (0bc642b2), Gemma's stock line about itself always (58e3ecd6)
-    intro = IntroFilter(_asked_about_self(messages), identity.current().get("name") or "ANI")
+    said_last = [m.get("content") for m in messages if m.get("role") == "user"][-1:] or [""]
+    intro = IntroFilter(_asked_about_self(messages), identity.current().get("name") or "ANI",
+                        model_asked=bool(isinstance(said_last[0], str) and _MODEL_ASKED.search(said_last[0])))
     head = HeadingFilter()             # the governor's search heading, copied by the model, goes (940e3c65)
 
     def put(text):
@@ -1144,6 +1161,16 @@ def restated(line, prev=""):
 # The fixed wordings the existing rules answer: a call from the menu is handed to them in these words, so there is
 # one handler for each thing, reached by the fixed wording or by the model's restating.
 NAME_AWAY = "To give me a name, type it in ANI's chat window on this computer. For now I am %s."
+# The governor's own reasons for a refusal the model wrote about one of ANI's governed things (refusal.py, task 5d2d290b).
+NET_WHY = {"off": "My internet is turned off. To turn it on, say: turn on the internet.",
+           "owner": "My internet is turned off, and only the owner of this computer can turn it on.",
+           "other": "My internet is off right now: %s.",
+           "on": "My internet is on, so that is not what stopped me: ask me to search the web for it."}
+FILES_WHY = {"off": ("My file access is turned off. To let me read a folder, run this in a terminal: ani-permissions "
+                     "allow files FOLDER"),
+             "other": "My file access is off right now: %s.",
+             "on": "My file access is on for the folders you allowed: ask me about a file in one of them."}
+COMPUTER_WHY = "This version of ANI can't do things on your computer, even with your permission."
 INTENT_LINES = {"quit": "how can I quit?", "stop": "how can I stop your program?",
                 "version": "are you the latest version?", "on": "turn on the internet", "off": "turn the internet off"}
 
@@ -1434,6 +1461,40 @@ class Governor:
         else:
             reply = self.gate(INTENT_LINES[args["state"]])[0]
         return (reply, "fixed") if reply else None
+
+    def why_note(self, answer, away=False, lang="en", line=""):
+        """The governor's reason and way forward for a refusal in the model's answer that gives none (refusal.py,
+        Phil 2026-12-28 20:31, task 5d2d290b), else "". About ANI's own name, internet, files or computer the governor
+        says the real reason from its own state; for anything else the model declined on its own (its name too: Phil
+        20:54, the names array has no rename to refuse and no scripted name comments), the model is asked
+        once, apart from the chat, for its reason, and the governor's FALLBACK stands in when it gives none."""
+        said = refusal.bare(answer)
+        if not said or lang != "en":
+            return ""
+        kind = refusal.topic(said)
+        log("refusal without a reason -> %s" % (kind or "asked the model"))
+        if kind == "internet":
+            on, why = (tuple(self.net()) + ("",))[:2]
+            if on:
+                return NET_WHY["on"]
+            if why == "turned off":
+                return NET_WHY["off"] if self.may_grant() else NET_WHY["owner"]
+            return NET_WHY["other"] % (why or "I could not check it")
+        if kind == "files":
+            on, why = (tuple(self.caps.get("files") or (False, "")) + ("",))[:2]
+            return FILES_WHY["on"] if on else FILES_WHY["off"] if why == "turned off" else FILES_WHY["other"] % (
+                why or "I could not check it")
+        if kind == "computer":
+            return COMPUTER_WHY
+        asked = " ".join((line or "").split())[:300].replace('"', "'")
+        body = {"messages": [{"role": "user", "content": refusal.REASK % (asked, said.replace('"', "'"))}],
+                "temperature": 0, "max_tokens": 80, "stream": False}
+        try:
+            with post(body) as r:
+                reply = safetext.clean(str(json.loads(r.read())["choices"][0]["message"]["content"])).strip()
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            reply = ""
+        return reply if refusal.gives_reason(reply) else refusal.FALLBACK
 
     def may(self, tool):
         """True when the current person may use this tool now (registry.allowed, the AND rule)."""
@@ -1976,7 +2037,7 @@ def own_answer(line, lang):
         return None
     m = DEVICE_Q.search(line)
     if m and "?" in line:
-        return "No. I can't %s your %s." % (m.group(1).lower(), m.group(3).lower())
+        return "No. I can't %s your %s: I have no connection to it." % (m.group(1).lower(), m.group(3).lower())
     if SINGULARITY_Q.search(line):
         return SINGULARITY_ANSWER
     if HUMAN_Q.search(line):        # checked first: "did a human make you" is its own answer
@@ -2003,7 +2064,7 @@ def online_q(intent, line):
 def online_answer(caps, lang):
     """Internet allowed: yes, then whether search works now. Off: the usual internet_off reply."""
     if not caps.get("internet", (False,))[0]:
-        return gate.fixed("internet_off", lang)
+        return gate.off_reply("internet", (tuple(caps.get("internet") or (False, "")) + ("",))[1], lang)
     return gate.fixed("online_yes", lang) + " " + gate.fixed("search_up" if situation.search_ready() else "search_down",
                                                             lang)
 
@@ -2023,7 +2084,7 @@ def ability_answer(intent, caps, line, lang):
     on, why = caps.get(intent, (False, "no check"))
     if intent == "internet":
         if not on:                  # "turned off" never comes here: the gate asks the person instead
-            return ("No, not right now. My internet is allowed, but I can't reach it." if why.startswith("not working")
+            return ("No, not right now. My internet is allowed, but I can't reach it: my connection check just failed. Try again in a minute." if why.startswith("not working")
                     else "No. My internet is off.")
         if situation.search_ready():                        # the second check: the search service in the pod
             return ("Yes. I checked just now: I can reach the internet (%s). I can search the web for you and read "
@@ -2580,16 +2641,16 @@ def _chat(gov):
                     print(answer, end="")
                 elif block:                    # not streamed: addresses the model wrote are removed before showing
                     answer, about = gov.place_checked(ask(sent, show=False, sources=sources))
-                    answer = "\n\n".join(x for x in (answer, currency_note(answer)) if x)
+                    answer = "\n\n".join(x for x in (answer, currency_note(answer), gov.why_note(answer, line=line)) if x)
                     print("\n".join(x for x in (answer, sources_text(sources) if about else "") if x), end="")
                 else:
                     answer = ask(sent)
                     answer = said_it_searched(gov, line, answer, lang, history)
                     gov.offered = intent.offered_in(answer)     # the model copied ANI's name question: a yes counts
-                    note = currency_note(answer)
-                    if note:
-                        print("\n\n" + note, end="")
-                        answer += "\n\n" + note
+                    for note in (currency_note(answer), gov.why_note(answer, lang=lang, line=line)):
+                        if note:                    # a refusal always says why (why_note, task 5d2d290b)
+                            print("\n\n" + note, end="")
+                            answer += "\n\n" + note
                 tool = getattr(gov, "last_tool", (None, ""))
                 if not gov.ask_reply:
                     capture.row(sent, situation.tool_list_now(gov.caps, gov.mem, *situation.ani_nodes()), tool[0],
