@@ -181,10 +181,22 @@ import memory  # noqa: E402
 import ani_chat  # noqa: E402
 
 real_fsync, real_replace = os.fsync, os.replace
+
+
+def fd_path(fd):
+    """The file behind fd: /proc on Linux, F_GETPATH on macOS, else the bare number."""
+    if os.path.exists("/proc/self/fd/%d" % fd):
+        return os.readlink("/proc/self/fd/%d" % fd)
+    try:
+        import fcntl
+        return fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0").decode()
+    except (ImportError, AttributeError, OSError):
+        return fd
+
+
 for name, mod in (("governor", memory), ("Mac/Windows chat", ani_chat)):
     calls = []
-    os.fsync = lambda fd: (calls.append(("fsync", os.readlink("/proc/self/fd/%d" % fd)
-                                         if os.path.exists("/proc/self/fd/%d" % fd) else fd)), real_fsync(fd))[1]
+    os.fsync = lambda fd: (calls.append(("fsync", fd_path(fd))), real_fsync(fd))[1]
     os.replace = lambda a, b: (calls.append(("replace", b)), real_replace(a, b))[1]
     try:
         m = mod.Memory()
