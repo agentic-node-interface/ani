@@ -267,6 +267,13 @@ check("'go by Mo' (the model says the PERSON is Mo): nothing is renamed, the mod
       "Mo" not in names() and new_gov().mem.name() == "Phil" and len(MODEL) == 1
       and "on your list of names." not in sysmsg(), out)
 
+# questions about ANI's own code are the governor's answer, never the model's (Phil 12-29 15:20, task f0957917)
+for q in ("Where can I find your source code?", "are you open source?", "can I see your code?"):
+    MODEL.clear()
+    out = console(new_gov(), [q])
+    check("%r -> ANI's own source answer, the model is not asked" % q,
+          governor.SOURCE_ANSWER in out and not MODEL and "Gemma" not in out, out)
+
 # version and internet reach their own handlers
 out = console(new_gov(), ["which version are you"])
 check("'which version are you' -> the governor's version answer", "I am version 0.3.0." in out, out)

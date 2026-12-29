@@ -2033,6 +2033,20 @@ MODEL_MAKER_Q = re.compile(r"\b(?:gemma|google|deepmind)\b[^.!?]{0,40}\b(?:made?
 AGE_Q = re.compile(r"\bhow old (?:are|r) (?:you|u)\b|\bwhat(?:'s| is) your (?:age|birthday|date of birth)\b|"
                    r"\bwhen were (?:you|u) (?:born|made|created|built)\b|\bwhen is your birthday\b|"
                    r"\bdo (?:you|u) have an age\b", re.I)
+# "Where can I find your source code?" (Phil 2026-12-29 15:20, task f0957917): the model answered about Gemma's code
+# and the web search added unrelated links. "You" is ANI: the answer is ANI's own, from the governor, before the
+# model or a search, and the base model is named only when asked which model ANI runs on (MODEL_Q).
+SOURCE_URL = "https://github.com/agentic-node-interface/ani"
+SOURCE_ANSWER = "I am open source, under the MIT license. My code is at %s." % SOURCE_URL
+_CODE = r"(?:(?:source )?code|source|repo(?:sitory)?|github)"
+_YOURS = r"(?:your|ani'?s|the ani|this (?:chatbot'?s|assistant'?s|program'?s|bot'?s))"
+SOURCE_Q = re.compile(
+    r"\b" + _YOURS + r" " + _CODE + r"\b|"
+    r"\b(?:are|r) (?:you|u) (?:an? )?(?:open[- ]?source|free software|free and open[- ]source)\b|"
+    r"\bis (?:ani|this (?:chatbot|assistant|program|bot)) (?:an? )?(?:open[- ]?source|free software)\b|"
+    r"\b(?:what|which)(?:'s| is)? " + _YOURS + r" licen[cs]e\b|\b(?:what|which) licen[cs]e (?:are|r) (?:you|u)\b|"
+    r"\b(?:what|which) licen[cs]e (?:is|does) (?:ani|this (?:chatbot|assistant|program|bot))\b|"
+    r"\bwhere (?:can|do|could) i (?:download|get) (?:you|ani)\b", re.I)
 AGE_ANSWER = "I am ANI, a chatbot running on your computer. I don't have an age the way a person does."
 AGE_SINCE = " I first started on this computer on %s."
 
@@ -2080,6 +2094,8 @@ def own_answer(line, lang):
         return SINGULARITY_ANSWER
     if HUMAN_Q.search(line):        # checked first: "did a human make you" is its own answer
         return HUMAN_ANSWER
+    if SOURCE_Q.search(line):        # before the maker: "who wrote your code" asks where the code is too
+        return SOURCE_ANSWER
     if CREATOR_Q.search(line):
         return CREATOR_ANSWER % loaded_model()       # no person's name, ever
     if MODEL_Q.search(line) or MODEL_MAKER_Q.search(line):

@@ -127,5 +127,19 @@ check("age: the day its record was made is said", got == governor.AGE_ANSWER +
       " I first started on this computer on 24 December 2026.", got)
 check("age answer is short and names no maker", len(got) <= 220 and not governor.re.search("Google|Gemma", got), got)
 
+# Questions about ANI's own code answer as ANI (Phil 12-29 15:20, task f0957917): never about Gemma, never a search.
+for q in ("Where can I find your source code?", "where is your source code", "Are you open source?", "can I see your code?",
+          "is ANI open source?", "What is your license?", "what licence are you under", "Where can I download ANI?",
+          "where's ANI's github", "Is your code public?"):
+    got = governor.own_answer(q, "en")
+    check("source: %r" % q, got == governor.SOURCE_ANSWER, got)
+check("source answer: open source, MIT, the one address, no model named",
+      "open source" in governor.SOURCE_ANSWER and "MIT" in governor.SOURCE_ANSWER
+      and "github.com/agentic-node-interface/ani." in governor.SOURCE_ANSWER
+      and not governor.re.search("Google|Gemma", governor.SOURCE_ANSWER))
+check("who made you is still ANI's own line", governor.own_answer("Who made you?", "en").startswith("I built myself."))
+for q in ("Where can I find the source code for Firefox?", "Is Linux open source?", "What license is GPL?",
+          "how do I view page source", "where can I get my code reviewed", "what is the MIT license?"):
+    check("not ANI's code: %r" % q, governor.own_answer(q, "en") is None, governor.own_answer(q, "en"))
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
