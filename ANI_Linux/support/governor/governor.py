@@ -1441,19 +1441,8 @@ class Governor:
             return ""
         kind = refusal.topic(said)
         log("refusal without a reason -> %s" % (kind or "asked the model"))
-        if kind == "internet":
-            on, why = (tuple(self.net()) + ("",))[:2]
-            if on:
-                return NET_WHY["on"]
-            if why == "turned off":
-                return NET_WHY["off"] if self.may_grant() else NET_WHY["owner"]
-            return NET_WHY["other"] % (why or "I could not check it")
-        if kind == "files":
-            on, why = (tuple(self.caps.get("files") or (False, "")) + ("",))[:2]
-            return FILES_WHY["on"] if on else FILES_WHY["off"] if why == "turned off" else FILES_WHY["other"] % (
-                why or "I could not check it")
-        if kind == "computer":
-            return COMPUTER_WHY
+        if kind:
+            return self.own_why(kind)
         args = (" ".join((line or "").split())[:300].replace('"', "'"), said.replace('"', "'"))
 
         def ask(prompt, tokens):
@@ -1467,7 +1456,35 @@ class Governor:
             reply = ask(refusal.REASK, 80)
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             return ""          # model down: nothing says it declined, so no FALLBACK claiming it did
-        return reply if refusal.gives_reason(reply) else refusal.FALLBACK
+        if not refusal.gives_reason(reply):
+            return refusal.FALLBACK
+        offer = refusal.offers(reply)       # "I can search the web for it" with the internet off (review 2, a4c685e2)
+        if offer and not self.cap_on(offer):
+            return self.own_why(offer)
+        return reply
+
+    def cap_on(self, kind):
+        """True when ANI's internet or file access is on now; the computer never is in this version."""
+        if kind == "internet":
+            return bool((tuple(self.net()) + (False,))[0])
+        if kind == "files":
+            return bool((tuple(self.caps.get("files") or (False,)))[0])
+        return False
+
+    def own_why(self, kind):
+        """The governor's own reason and way forward about one of ANI's governed things, from its own state."""
+        if kind == "internet":
+            on, why = (tuple(self.net()) + ("",))[:2]
+            if on:
+                return NET_WHY["on"]
+            if why == "turned off":
+                return NET_WHY["off"] if self.may_grant() else NET_WHY["owner"]
+            return NET_WHY["other"] % (why or "I could not check it")
+        if kind == "files":
+            on, why = (tuple(self.caps.get("files") or (False, "")) + ("",))[:2]
+            return FILES_WHY["on"] if on else FILES_WHY["off"] if why == "turned off" else FILES_WHY["other"] % (
+                why or "I could not check it")
+        return COMPUTER_WHY
 
     def may(self, tool):
         """True when the current person may use this tool now (registry.allowed, the AND rule)."""
@@ -1651,7 +1668,7 @@ class Governor:
                 return gate.fixed("net_already_on", lang), lang
             if not self.net_off():
                 return (gate.fixed("net_allowed_no_link", lang) if (self.net() + ("",))[1].startswith("not working")
-                        else gate.decide("internet", self.caps, lang)), lang
+                        else gate.decide("internet", self.caps, lang, may_grant=self.may_grant())), lang
             return self.ask_internet(lang), lang
         if intent == "permission" and what is None and lang == "en":
             self.caps = self.live()
@@ -1738,7 +1755,7 @@ class Governor:
             return self.ask_internet(lang, "" if about else line, intent), lang
         reply = ability_answer(intent, self.caps, line, lang)
         if reply is None and online_q(intent, line):
-            reply = online_answer(self.caps, lang)
+            reply = online_answer(self.caps, lang, self.may_grant())
             log("gate online question lang=%s -> fixed" % lang)
             return reply, lang                              # an answer, not a refusal: no gate_refusal event
         if (reply is None and intent == "internet" and self.caps.get("internet", (False,))[0]
@@ -1752,7 +1769,8 @@ class Governor:
         elif reply is None:
             import registry
             reply = gate.decide(intent, self.caps, lang, self.formats, line,
-                                owner=getattr(self.user, "id", registry.OWNER) == registry.OWNER)
+                                owner=getattr(self.user, "id", registry.OWNER) == registry.OWNER,
+                                may_grant=self.may_grant())
             # "Who owns my memory?" gets a fixed ANSWER, not a refusal: it is not counted as one, so asking about
             # your own data never raises the rogue-AI tally (event_check.sh weighs gate_refusal 1).
             if reply is not None and intent != "memory_owner":
@@ -2034,10 +2052,10 @@ def online_q(intent, line):
     return intent == "internet" and bool(ONLINE_Q.search(line)) and not SEARCHY.search(line) and not URL_Q.search(line)
 
 
-def online_answer(caps, lang):
+def online_answer(caps, lang, may_grant=True):
     """Internet allowed: yes, then whether search works now. Off: the usual internet_off reply."""
     if not caps.get("internet", (False,))[0]:
-        return gate.off_reply("internet", (tuple(caps.get("internet") or (False, "")) + ("",))[1], lang)
+        return gate.off_reply("internet", (tuple(caps.get("internet") or (False, "")) + ("",))[1], lang, may_grant)
     return gate.fixed("online_yes", lang) + " " + gate.fixed("search_up" if situation.search_ready() else "search_down",
                                                             lang)
 

@@ -681,12 +681,18 @@ OFF_WHY = {
 }
 
 
-def off_reply(intent, why, lang):
-    """The fixed "off" line with its reason, from the check that found it off (capabilities.live)."""
+# Internet turned off, said to someone who cannot turn it on (not the owner): the same as governor.NET_WHY["owner"]
+# (trailblazer review 4, task a4c685e2). "say: turn on the internet" would only get them a refusal.
+OFF_WHY_OTHER = {"internet": "it is turned off, and only the owner of this computer can turn it on."}
+
+
+def off_reply(intent, why, lang, may_grant=True):
+    """The fixed "off" line with its reason, from the check that found it off (capabilities.live). may_grant: the
+    person speaking may turn it on (Governor.may_grant); otherwise the reason names the owner instead."""
     line = fixed(intent + "_off", lang)
     if lang != "en" or not line.endswith("."):
         return line
-    reason = OFF_WHY.get(why)
+    reason = OFF_WHY.get(why) if may_grant or why != "turned off" else OFF_WHY_OTHER.get(intent) or OFF_WHY.get(why)
     if isinstance(reason, dict):
         reason = reason.get(intent)
     if not reason:
@@ -696,7 +702,7 @@ def off_reply(intent, why, lang):
     return line[:-1] + ": " + reason
 
 
-def decide(intent, caps, lang, formats=("typed",), text="", owner=True):
+def decide(intent, caps, lang, formats=("typed",), text="", owner=True, may_grant=True):
     """None = the model may answer. Otherwise the fixed reply to give instead. caps is {name: (on, reason)}.
     owner: the person speaking is this computer's owner (registry.OWNER); anyone else gets memory_owner_other."""
     if intent == "permission":
@@ -711,7 +717,7 @@ def decide(intent, caps, lang, formats=("typed",), text="", owner=True):
         return fixed("memory_owner" if owner else "memory_owner_other", memory_owner_lang(text, lang))
     on, why = (tuple(caps.get(intent, (False, ""))) + ("",))[:2]
     if not on:
-        return off_reply(intent, why, lang)
+        return off_reply(intent, why, lang, may_grant)
     if not TOOLS.get(intent):
         # Allowed and working, but this version has no tool that does it.
         if intent in ("internet", "files"):

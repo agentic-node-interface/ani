@@ -187,5 +187,40 @@ check("a first-person statement is saved under the stated rule", digest(facts) !
 check("the rule is written down in find_facts", "The save rule" in memory.find_facts.__doc__)
 
 srv.shutdown()
+# Review follow-up 3 (task a4c685e2): the window and the API thread both call add_name; two renames at once keep both.
+import contextlib  # noqa: E402
+import time  # noqa: E402
+real_load = identity.load
+
+
+def slow_load():
+    rec = real_load()
+    time.sleep(0.2)          # both writers read before either saves, unless the lock keeps them apart
+    return rec
+
+
+def race(a, b):
+    ts = [threading.Thread(target=identity.add_name, args=(w,)) for w in (a, b)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    return identity.names()
+
+
+identity.load = slow_load
+try:
+    real_locked = identity._locked
+    identity._locked = contextlib.nullcontext          # the race is real without the lock (proves the test can fail)
+    got = race("Raceone", "Racetwo")
+    check("without the lock one of two renames at once is lost (the test can see the race)",
+          not ("Raceone" in got and "Racetwo" in got), got)
+    identity._locked = real_locked
+    got = race("Racethree", "Racefour")
+    check("with the lock two renames at once both land", "Racethree" in got and "Racefour" in got, got)
+finally:
+    identity.load = real_load
+    identity._locked = real_locked
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

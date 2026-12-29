@@ -28,8 +28,9 @@ DECLINE = re.compile(
     r"be (?:sure|certain)|say (?:for )?(?:sure|certain)|know for (?:sure|certain)|predict|recommend enough|agree more|"
     # what a chatbot has no body for is a fact about it, not a refusal: "No, I can't taste food." (trailblazer review)
     r"taste|smell|eat|drink|touch|breathe|sleep|dream|"
-    # "I can't think of a better way.", "I cannot find any error in your code.", "I can't see why not." (review 2)
-    r"find|see why|think of|overstate|say (?:I|that)|complain|fault)\b)",
+    # "I can't think of a better way.", "I can't see why not." (review 2). Not "find": "I cannot find files on your
+    # computer." is a refusal about a governed thing, and DECLINED screens "I cannot find any error in your code."
+    r"see why|think of|overstate|say (?:I|that)|complain|fault)\b)",
     re.I)
 
 # A reason: a cause ("because", "since", "so", "due to", a colon), a state ("is off", "not allowed", "not working"),
@@ -105,9 +106,22 @@ def topic(sentence):
     return ""
 
 
+# A web address in the model's REASK reply: it is shown without the chat's AddressFilter, so none may pass
+# (trailblazer review 2, task a4c685e2). "www.x", "http://", or a dotted name ending in a common top-level domain.
+WEB = re.compile(r"https?://|\bwww\.|\b[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|edu|gov|io|ai|ca|uk|de|info|co)\b", re.I)
+
+
 def gives_reason(reply):
     """True when the model's answer to REASK is a reason: it opens with "That is because", is short, and names no
-    base model."""
+    base model and no web address."""
     reply = (reply or "").strip()
     return (reply.lower().startswith("that is because") and 4 <= len(reply.split()) <= 70
-            and len(sentences(reply)) <= 3 and not re.search(r"\b(?:gemma|google)\b", reply, re.I))
+            and len(sentences(reply)) <= 3 and not re.search(r"\b(?:gemma|google)\b", reply, re.I)
+            and not WEB.search(reply))
+
+
+def offers(reply):
+    """Which governed thing the REASK reply's "what to do instead" part (every sentence after the first) offers:
+    "internet", "files", "computer" or "". The governor answers with its own line when that one is off: the model
+    must not suggest "I can search the web for it" with the internet off (trailblazer review 2)."""
+    return topic(" ".join(sentences(reply)[1:]))

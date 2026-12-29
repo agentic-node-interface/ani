@@ -10,11 +10,19 @@ exists (plan item 6). A record from before the list (given_name / name / pending
 A name is one word: 1-20 letters (any script), with at most one inner hyphen or apostrophe; never a common word.
 Encrypted with ANI's key, like the person's memory. Standard library only.
 """
+import contextlib
 import json
 import os
 import re
+import threading
 
 import memory
+
+try:
+    import fcntl
+except ImportError:                 # not on Windows; ANI's pod is Linux
+    fcntl = None
+_THREADS = threading.Lock()         # one process's threads (the window and the API thread)
 
 DEFAULT = {"type": "machine", "names": [["ANI", 0]], "born": "", "version": "", "pod_key_fingerprint": ""}
 NAME_RE = re.compile(r"[^\W\d_]{1,20}(?:['-][^\W\d_]{1,20})?")
@@ -43,6 +51,22 @@ def load():
             old = [got.get("name") or "ANI", valid_name(got.get("given_name"))]
             rec["names"] = [[n, 0] for n in dict.fromkeys(n for n in old if n)]
     return rec
+
+
+@contextlib.contextmanager
+def _locked():
+    """One writer at a time for the load-modify-save in add_name: a rename from the phone (API thread) and one from
+    the window at the same moment must both land (trailblazer review 3, task a4c685e2). flock covers the console
+    and API containers that share /memory; the thread lock covers one process."""
+    os.makedirs(memory.MEM, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(memory.MEM, ".self.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if fcntl:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        with _THREADS:
+            yield
+    finally:
+        os.close(fd)
 
 
 def save(rec):
@@ -78,11 +102,12 @@ def add_name(word):
     name = valid_name(word)
     if not name:
         return ""
-    rec = load()
-    have = [str(n[0]) for n in rec["names"] if str(n[0]).lower() == name.lower()]
-    if not have:
-        rec["names"] = rec["names"] + [[name, 0]]
-        save(rec)
+    with _locked():
+        rec = load()
+        have = [str(n[0]) for n in rec["names"] if str(n[0]).lower() == name.lower()]
+        if not have:
+            rec["names"] = rec["names"] + [[name, 0]]
+            save(rec)
     return have[0] if have else name
 
 
