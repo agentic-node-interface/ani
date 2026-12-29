@@ -129,7 +129,9 @@ for said, want in (("my name is Maria de la Cruz", "Maria de la Cruz"), ("my nam
                    ("call me Phil Thanks", "Phil"), ("my name is Phil and I like tea", "Phil"),
                    ("my name is phil bell", "Phil"), ("my name is Phil Monday", "Phil"),
                    ("my name is Jos\u00e9 \u00c1lvarez", "Jos\u00e9 \u00c1lvarez"),
-                   ("my name is Phil Hello there", "Phil"), ("call me Ana Hi", "Ana")):
+                   ("my name is Phil Hello there", "Phil"), ("call me Ana Hi", "Ana"),
+                   ("my surname is de \u00c1lvarez", "De \u00c1lvarez"), ("call me do you know", "Do"),
+                   ("my surname is van der Berg", "Van der Berg"), ("my name is de la cruz", "De")):
     check("whole name (task 96221766): %r -> %r" % (said, want), dict(ani.find_facts(said)).get("name") == want)
 check("questions are not taken as facts", ani.find_facts("do you think I like jazz?") == [])
 check("'call me later' is not a name", ani.find_facts("call me later") == [])

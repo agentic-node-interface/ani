@@ -199,7 +199,7 @@ _PARTICLES = "van|von|der|den|de|del|della|degli|di|da|das|dos|do|du|la|le|les|t
 NAME_RE = re.compile(r"\b(?:my name is|my name's|my last name is|my surname is|my family name is|my first name is|"
                      r"my middle name is|my full name is|my given name is|my name\u2019s|call me|i'm called|i\u2019m called|i am called)\s+"
                      r"((?:(?:dr|mr|mrs|ms|mx|prof|rev)\.\s+(?=[A-Z]))?"                      # "Dr. Bell"
-                     r"(?:(?:%s)\s+(?=(?:(?:%s)\s+)*(?-i:[A-Z]))){0,3}"
+                     r"(?:(?:%s)\s+(?=(?:(?:%s)\s+)*[^\W\d_])){0,3}"     # a capital after: checked below
                      r"[^\W\d_][\w'\u2019-]{0,30})" % (_PARTICLES, _PARTICLES), re.I)   # "van der Berg"
 # "That's not my name" (governor memory.NOT_MY_NAME, English part): the name meant goes, never some other one.
 NOT_MY_NAME_RE = re.compile(r"\b(?:that's not my name|that is not my name|not my name|isn't my name|"
@@ -260,7 +260,12 @@ def find_facts(text):
     # A name given in the same line ("that's not my name, my name is Rob") is read outside the rejection itself.
     m = (NAME_RE.search(text, wrong.end()) or NAME_RE.search(text[:wrong.start()])) if wrong else NAME_RE.search(text)
     if m and m.group(1).lower() not in NOT_NAMES:
-        name = whole_name(m.group(1).strip("'-"), m.string[m.end():])
+        got, rest = m.group(1), m.string[m.end():]
+        words = got.split()
+        at = [i for i, w in enumerate(words) if w.lower() in _PARTICLES.split("|")]
+        if at and len(words) > at[0] + 1 and not words[-1][0].isupper():
+            got, rest = " ".join(words[:at[0] + 1]), ""   # "call me do you": particles join only a capital, any script
+        name = whole_name(got.strip("'-"), rest)
         found.append(("name", name[:1].upper() + name[1:]))
     m = KEEP_RE.search(text)
     if m:
