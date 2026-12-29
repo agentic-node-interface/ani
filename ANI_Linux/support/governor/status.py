@@ -13,6 +13,8 @@ import sys
 import threading
 import time
 
+import sla
+
 STAGES = ("intent", "deep_intent", "answer")
 WORDS = {"intent": "Checking your request", "deep_intent": "Checking more closely", "answer": "Answering"}
 CONSOLE = "console"             # the chat window's turn id; the API uses the phone's own id for each question
@@ -34,6 +36,7 @@ def begin(turn=CONSOLE, owner=None):
     with _lock:
         _prune()
         _turns[turn] = {"owner": owner, "stage": None, "since": None, "tokens": 0, "calls": 0, "ended": None}
+    sla.begin(turn)                 # the question's clock for the time limits (task 6e92c5f1)
 
 
 def end(turn=None):
@@ -43,6 +46,7 @@ def end(turn=None):
         t = _turns.get(turn)
         if t is not None:
             t.update(stage=None, calls=0, ended=_now())
+    sla.end(turn)
     if turn == CONSOLE:
         TICKER.wipe()
     _local.turn = None
@@ -74,6 +78,7 @@ class calling:
                 if t["stage"] != self.stage or t["since"] is None:
                     t.update(stage=self.stage, since=_now(), tokens=0)
                 t["calls"] += 1
+        sla.call(turn, self.stage)
         if turn == CONSOLE:
             TICKER.show()
         return self
@@ -89,6 +94,7 @@ def quiet():
         t = _turns.get(turn)
         if t is not None and t["calls"] > 0:
             t["calls"] -= 1
+    sla.quiet(turn)
     if turn == CONSOLE:
         TICKER.wipe()
 
@@ -96,6 +102,7 @@ def quiet():
 def shown():
     """The first words of the answer are about to be printed: the chat window's line goes (the call goes on)."""
     if getattr(_local, "turn", None) == CONSOLE:
+        sla.reply(CONSOLE)          # the reply has started: the 5 s and 10 s limits are read here (task 6e92c5f1)
         TICKER.wipe()
 
 
@@ -105,6 +112,11 @@ def token(n=1):
         t = _turns.get(turn)
         if t is not None and t["stage"] == "answer":
             t["tokens"] += n
+            first = t["tokens"] == n and turn != CONSOLE
+        else:
+            first = False
+    if first:
+        sla.reply(turn)             # a phone's question: the answer's first piece has come
 
 
 def get(turn, owner=None, now=None):
@@ -174,6 +186,7 @@ class Ticker:
             except (OSError, ValueError):
                 return
             self.drawn = text
+        sla.visible(CONSOLE)
 
     def wipe(self):
         with self.lock:

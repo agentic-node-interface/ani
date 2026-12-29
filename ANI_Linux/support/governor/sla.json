@@ -1,0 +1,8 @@
+{
+  "visible_s": 1,
+  "reply_s": 5,
+  "alarm_s": 10,
+  "dot_s": 1,
+  "next_line_s": 15,
+  "give_up_s": 60
+}

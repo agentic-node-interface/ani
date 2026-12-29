@@ -133,6 +133,9 @@ jobs:
       - name: Live elapsed time while ANI works, chat window and phone (test_status.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_status.py
+      - name: Time limits come from sla.json and every miss is logged without the question (test_sla.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_sla.py
       - name: Every refusal says why and what to do instead, enforced in the governor (test_refusal.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_refusal.py
