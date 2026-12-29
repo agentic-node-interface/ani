@@ -192,7 +192,10 @@ out, off = run(["I want your name to be Max"], off)
 check("2: a list that cannot be kept: not added, and the model is told why",
       off.names() == ["ANI"] and sent("I want your name to be Max").endswith(c.NAME_NOT_ADDED % "Max"), off.facts)
 
-for q in ("What are you built on?", "which model are you", "Are you Gemma?", "Did Google make you?"):
+for q in ("Which model of car should I buy?", "What model is the best iPhone?", "What LLM should I use for coding?"):
+    check("2: %r is not about ANI: no built-on answer (trailblazer, merging 8c36070)" % q, not c.model_question(q))
+for q in ("What are you built on?", "which model are you", "Are you Gemma?", "Did Google make you?",
+          "What model do you run on?", "What model is this?"):
     out, _ = run([q])
     check("2: %r gets the governor's built-on answer, not the model" % q, c.MODEL_ANSWER in out and not MODEL, out)
 

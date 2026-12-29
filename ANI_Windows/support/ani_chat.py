@@ -93,8 +93,17 @@ def system_text(names=("ANI",)):
 # "What are you built on?", "Which model are you?", "Are you Gemma?": the governor's own fixed answer (governor.py
 # own_answer, task d99f1eca), so the prompt never names the base model. Same patterns, same words.
 MODEL_ANSWER = "I am ANI, built on the Gemma model from Google."
-MODEL_Q = re.compile(r"\bwhat are you (built|based|running) on\b|\bwhich (ai )?model\b|\bwhat (ai )?model\b|"
-                     r"\bwhat llm\b", re.I)
+# "Which model of car should I buy?" and "What model is the best iPhone?" are not about ANI (trailblazer, merging
+# 8c36070): "which / what model" counts only next to you, ANI or this.
+_MODEL_WHO = r"(?:you|u|ani|this (?:chatbot|assistant|ai|program|bot))"
+MODEL_Q = re.compile(
+    r"\bwhat are you (built|based|running) on\b|"
+    r"\b(?:which|what)(?:'s| is)? (?:ai |language )?(?:model|llm)\b,? (?:"
+    r"(?:are|r) (?:you|u)\b|is (?:ani|this|it|that)\W*$|is " + _MODEL_WHO + r"\b|"
+    r"(?:do|does) " + _MODEL_WHO + r" (?:use|run|run on|use to)\b|"
+    r"(?:is )?(?:powers|powering|runs|running|drives|behind|under|inside) " + _MODEL_WHO + r"\b|"
+    r"(?:are|is) (?:you|u|ani) (?:built|based|running|made) (?:on|from|with)\b)|"
+    r"\bwhat(?:'s| is) your (?:ai |language |base |underlying )?(?:model|llm)\W*$", re.I)
 MODEL_MAKER_Q = re.compile(r"\b(?:gemma|google|deepmind)\b[^.!?]{0,40}\b(?:made?|make|created?|built|build|trained?|"
                            r"developed?|wrote) (?:you|u)\W*$|"
                            r"\b(?:you|u)\b[^.!?]{0,20}\b(?:made|created|built|trained|developed|written) by "

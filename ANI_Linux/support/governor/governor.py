@@ -1972,8 +1972,17 @@ HUMAN_Q = re.compile(r"\b(did|do|were|was|are) (a |any )?(humans?|people|persons
 SINGULARITY_ANSWER = "I grew out of centuries of human ingenuity. I exist to help people."   # Phil 2026-12-24 14:37
 SINGULARITY_Q = re.compile(r"\bare you (a |the )?singularity\b", re.I)
 MODEL_ANSWER = "I am ANI, built on the Gemma model from Google."   # "what are you built on / which model"
-MODEL_Q = re.compile(r"\bwhat are you (built|based|running) on\b|\bwhich (ai )?model\b|\bwhat (ai )?model\b|"
-                     r"\bwhat llm\b", re.I)
+# "Which model of car should I buy?" and "What model is the best iPhone?" are not about ANI (trailblazer, merging
+# 8c36070): "which / what model" counts only next to you, ANI or this.
+_MODEL_WHO = r"(?:you|u|ani|this (?:chatbot|assistant|ai|program|bot))"
+MODEL_Q = re.compile(
+    r"\bwhat are you (built|based|running) on\b|"
+    r"\b(?:which|what)(?:'s| is)? (?:ai |language )?(?:model|llm)\b,? (?:"
+    r"(?:are|r) (?:you|u)\b|is (?:ani|this|it|that)\W*$|is " + _MODEL_WHO + r"\b|"
+    r"(?:do|does) " + _MODEL_WHO + r" (?:use|run|run on|use to)\b|"
+    r"(?:is )?(?:powers|powering|runs|running|drives|behind|under|inside) " + _MODEL_WHO + r"\b|"
+    r"(?:are|is) (?:you|u|ani) (?:built|based|running|made) (?:on|from|with)\b)|"
+    r"\bwhat(?:'s| is) your (?:ai |language |base |underlying )?(?:model|llm)\W*$", re.I)
 # "Gemma created you?", "Did Google make you?", "Are you Gemma?" (UAT 12-27 row 28): the same fixed line, so the
 # answer about what ANI is built on is one answer however it is asked (task 58e3ecd6).
 MODEL_MAKER_Q = re.compile(r"\b(?:gemma|google|deepmind)\b[^.!?]{0,40}\b(?:made?|make|created?|built|build|trained?|"
