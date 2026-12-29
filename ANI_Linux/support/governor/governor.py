@@ -2472,6 +2472,7 @@ def _chat(gov):
     elif mem.state == "known":
         name = mem.name()
         print("\nHi %s, good to see you again." % name if name else "\nHi, good to see you again.")
+        mem.last_ani = "Hi %s" % name if name else ""     # "that's not my name" next means THIS name
     try:                    # Tailscale on but not signed in yet: show its login link and QR once per start
         url = situation.login_url()
         if url:
@@ -2574,6 +2575,7 @@ def _chat(gov):
                 mem, history = gov.mem, []
                 if mem.state == "known" and mem.name():
                     print("Hi %s, good to see you again." % mem.name())
+                    mem.last_ani = "Hi %s" % mem.name()
                 elif mem.state == "locked":
                     print(memory.LOCKED)
             continue

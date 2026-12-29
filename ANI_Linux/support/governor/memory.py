@@ -279,7 +279,7 @@ NAME_PHRASES = {
     "ko": ("제 이름은|내 이름은", ""),
 }
 # "That's not my name": the stored name is dropped (and a new one taken if the same message gives it).
-NOT_MY_NAME = ("that's not my name|that is not my name|not my name|my name isn't|my name is not|wrong name|"
+NOT_MY_NAME = ("that's not my name|that is not my name|not my name|isn't my name|my name isn't|my name is not|wrong name|"
                "ese no es mi nombre|no es mi nombre|no me llamo|ce n'est pas mon nom|je ne m'appelle pas|"
                "não é o meu nome|não é meu nome|não me chamo|non è il mio nome|non mi chiamo|nicht mein name|"
                "ich heiße nicht|ich heisse nicht|bukan nama saya|bukan namaku|не моё имя|не мое имя|меня зовут не|"
@@ -400,19 +400,32 @@ def find_name(text, start=0):
 # "my name is not Bob", "no me llamo Bob": the rejected name comes right after the phrase. "Bob is not my name": before.
 NOT_MY_NAME_THEN = re.compile(r"(?:my name is not|my name isn't|no me llamo|je ne m'appelle pas|não me chamo|"
                               r"non mi chiamo|ich heiße nicht|ich heisse nicht|меня зовут не|我不叫)$", re.I)
-NAME_BEFORE_RE = re.compile(r"(?:^|[\s,.!;:\"'(])((?:[A-Z][\w'-]*\.?)(?:\s[A-Z][\w'-]*){0,2})\s+(?:is|isn't|is not)\s*$")
+SUBJECT_RE = re.compile(r"((?:\S+\s+){0,2}\S+)\s+is(?:\s+not)?\s*$", re.I)     # "Bob is" (not my name)
+NOT_THESE = ("that", "it", "this", "that's", "it's")
 
 
 def rejected_name(text, wrong):
-    """The name the person said is not theirs, as written, or "" when the line names none ("that's not my name")."""
+    """What the person said is not their name, as written, or "" when the line names none ("that's not my name").
+    Loose on purpose: it may carry a word too many ("Actually Bob") or be no name at all ("my name is not
+    important"). Memory._learn takes off only a name ON THE LIST that is written in it, so a loose or lower-case
+    answer ("bob is not my name") never takes off some other name (review of task ca36d2f2, trailblazer)."""
     if NOT_MY_NAME_THEN.search(text[:wrong.end()]):
         name, used = _name_after(text[wrong.end():], "en", True)
         if name:
             return name
-    m = NAME_BEFORE_RE.search(text[:wrong.start()])
-    if m and m.group(1).lower().rstrip(".") not in NOT_NAMES and m.group(1).lower() not in ("that", "it", "this"):
-        return m.group(1).rstrip(".")
-    return ""
+        m = re.match(r"\s*((?:[^\s,.!?;:]+\s*){1,3})", text[wrong.end():])
+        return m.group(1).strip() if m else ""
+    before = text[:wrong.start()] + (" is" if wrong.group().lower().startswith("isn't") else "")
+    m = SUBJECT_RE.search(before)
+    if not m:
+        return ""
+    said = re.split(r"[,!?;:]\s*", m.group(1))[-1].strip(" .\"'(")
+    return "" if not said or any(w.lower() in NOT_THESE for w in said.split()) else said
+
+
+def written_in(name, text):
+    """Is this name written in the text as whole words, any case?"""
+    return bool(name and re.search(r"(?<!\w)%s(?!\w)" % re.escape(name), text, re.I))
 
 
 def find_facts(text):
@@ -442,6 +455,13 @@ def find_facts(text):
         found.append((NOT_NAME, rejected_name(text, wrong)))
     if got:
         found.append(("name", got[0]))
+        more = got
+        for _ in range(3):      # "my name is Phil. My last name is Bell.": each name in the line joins the list
+            more = find_name(text, more[2])
+            if not more:
+                break
+            if more[0].lower() not in [t.lower() for k, t in found if k == "name"]:
+                found.append(("name", more[0]))
     for kind, rule in (("place", PLACE_RE), ("age", AGE_RE)):
         for m in rule.finditer(text):
             # "i" is matched case-blind; PLACE_RE is case-sensitive so the place needs its capital letter
@@ -503,6 +523,7 @@ class Memory:
         self.recent = []           # its lines, as they were at start
         self.asked = []            # (day, lines) of older days the person asked to see
         self.could_save_at_start = self.can_save   # False: the chat window said at the start it cannot remember
+        self.last_ani = ""         # what ANI said last in THIS chat (the governor puts its greeting here too)
         self.held = []             # (you, ani, time) said but not on disk yet; written as soon as memory works
         self.facts_unwritten = False   # facts learned from a held turn, known for this chat, not on disk yet
         self.window = []           # the lines of the last DIGEST_HOURS before this chat started, frozen at start
@@ -676,8 +697,9 @@ class Memory:
             return False
         t = now_utc()
         self.held.append((you, ani, t))
-        if learn and self._learn(you, t, write=False):
+        if learn and self._learn(you, t, write=False, prev=self.last_ani):
             self.facts_unwritten = True
+        self.last_ani = ani or ""
         return self.flush()
 
     def told_name(self, name):
@@ -714,7 +736,7 @@ class Memory:
         self.can_save = True
         return True
 
-    def _learn(self, you, t, write=True):
+    def _learn(self, you, t, write=True, prev=""):
         """New facts in what the person said (find_facts) join the facts, and facts.age unless write is False.
         Shared by save_turn and attach. Returns True when the facts changed."""
         new = find_facts(you)
@@ -732,9 +754,24 @@ class Memory:
             if kind == "asked-place":
                 self._asked(text, t)
                 continue
-            if kind == NOT_NAME:        # just that one name goes (the last one learned when none is named)
+            if kind == NOT_NAME:
+                # Only the name they mean goes. They named one ("Bob is not my name"): the names on the list written
+                # in it, none when it is not on the list. They named none ("that's not my name"): a listed name
+                # written anywhere in their line ("Carlos no es mi nombre"), else the name ANI just called them
+                # (prev: "Hi Phil, good to see you again" -> Phil, not the surname learned last), else the one
+                # learned last.
                 names = [l for l in self.facts if parse(l)[1] == "name"]
-                drop = [l for l in names if parse(l)[2].lower() == text.lower()] if text else names[-1:]
+                if text:
+                    drop = ([l for l in names if parse(l)[2].lower() == text.lower()]
+                            or [l for l in names if written_in(parse(l)[2], text)])
+                else:
+                    line = you.replace("\u2019", "'")
+                    for k, given in new:
+                        if k == "name" and given:
+                            line = re.sub(re.escape(given), " ", line, flags=re.I)
+                    drop = [l for l in names if written_in(parse(l)[2], line)]
+                    if not drop:
+                        drop = ([l for l in names if written_in(parse(l)[2], prev)] or names)[-1:]
                 self.facts = [l for l in self.facts if l not in drop]
                 continue
             if kind == "name":          # a later name joins the list, never replaces (task ca36d2f2)

@@ -173,6 +173,41 @@ check("rejecting a name not on the list changes nothing", memory.Memory().names(
 p.save_turn("Phillip is not my name", "OK.")
 check("one name: the old single line", "- Their name is Phil." in memory.Memory().for_model()
       and "Their names are" not in memory.Memory().for_model(), memory.Memory().for_model())
+# Review of task ca36d2f2 (trailblazer): only the name they mean goes, never some other name. -------------------
+os.remove(os.path.join(MEM, "facts.age"))
+r = memory.Memory()
+r.save_turn("my name is Phil. My last name is Bell.", "Hello Phil.")
+check("two names given in one line both join the list", memory.Memory().names() == ["Phil", "Bell"], memory.Memory().names())
+for line in ("bob is not my name", "Zed isn't my name", "my name is not important", "What is not my name?"):
+    r.save_turn(line, "OK.")
+    check("%r takes off no name (none of the list is named)" % line, memory.Memory().names() == ["Phil", "Bell"],
+          memory.Memory().names())
+r.save_turn("call me Bob", "Thanks, Bob.")
+r.save_turn("call me Carlos", "OK.")
+r.save_turn("Actually bob isn't my name", "Sorry.")
+check("'Actually bob isn't my name' takes off Bob (extra word, lower case)", memory.Memory().names() == ["Phil", "Bell", "Carlos"],
+      memory.Memory().names())
+r.save_turn("Bell, by the way: Carlos no es mi nombre", "Vale.")
+check("a listed name written in a line that names none the patterns read goes; the others stay",
+      "Carlos" not in memory.Memory().names() and "Phil" in memory.Memory().names(), memory.Memory().names())
+os.remove(os.path.join(MEM, "facts.age"))
+r = memory.Memory()
+r.save_turn("my name is Phil", "Hello.")
+r.save_turn("my last name is Bell", "Noted.")
+r.last_ani = "Hi Phil"                       # the governor's greeting at the start of a chat
+r.save_turn("that's not my name", "Sorry, what is it?")
+check("'that's not my name' after 'Hi Phil' takes off Phil, the name ANI just said, not the one learned last",
+      memory.Memory().names() == ["Bell"], memory.Memory().names())
+r.save_turn("that's not my name, it's Robin", "Thanks, Robin.")
+check("naming none, ANI said none: the one learned last goes, the new one joins", memory.Memory().names() == ["Robin"],
+      memory.Memory().names())
+r.save_turn("my surname is Bbell", "Thanks, Bbell.")
+r.save_turn("wrong name, it's Robin", "OK.")
+check("the name affirmed in the same line is never the one taken off", memory.Memory().names() == ["Robin"],
+      memory.Memory().names())
+os.remove(os.path.join(MEM, "facts.age"))
+p = memory.Memory()
+p.save_turn("my name is Phil", "Hello Phil.")
 for i in range(memory.MAX_NAMES + 3):
     p.save_turn("call me Name%s" % chr(65 + i), "OK.")
 got = memory.Memory().names()
