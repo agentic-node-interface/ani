@@ -64,8 +64,16 @@ for s in ("I can't change my name right now: I could not open my own record.",
           "I can't search the web because my internet is turned off.",
           "I can't open that page. My internet is turned off.",
           "I can't wait to hear more!", "I can't believe it is already December.", "I can't stress this enough: "
-          "drink water.", "I can't guarantee the price is current.", "Paris is the capital of France.", ""):
+          "drink water.", "I can't guarantee the price is current.", "Paris is the capital of France.", "",
+          # trailblazer's review 12-29: ordinary prose that only looked like a refusal
+          "A penguin is a bird, but it cannot fly.", "\"I can't go on,\" she said, and sat down on the step.",
+          "It can't be done in one step; use two.", "No, I can't taste food.",
+          # a refusal past the first two sentences is part of an answer, not ANI declining
+          "Rome was founded long ago. It grew fast. Its people said I can't leave.",
+          "\u201cI can't,\u201d he said."):
     check("not bare: %r" % s, refusal.bare(s) == "", refusal.bare(s))
+check("a refusal in the second sentence still counts", refusal.bare("Sure. I can't open that file.") == "I can't open that file.")
+check("ANI declining in its own name still counts", refusal.bare("ANI cannot do that.") == "ANI cannot do that.")
 check("topic internet", refusal.topic("I can't look that up on the internet.") == "internet")
 check("topic files", refusal.topic("I am not able to open your files.") == "files")
 check("topic computer", refusal.topic("I can't install that on your computer.") == "computer")

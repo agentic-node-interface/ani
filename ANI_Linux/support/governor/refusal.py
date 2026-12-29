@@ -16,14 +16,17 @@ and fails on a refusal with no reason.
 """
 import re
 
-# A sentence that declines or says ANI is blocked. "I can't wait" / "I can't believe" are not refusals.
+# A sentence that declines or says ANI is blocked. "I can't wait" / "I can't believe" are not refusals, and neither
+# is "it can't": "A penguin is a bird, but it cannot fly." (trailblazer review 12-29).
 DECLINE = re.compile(
     r"\b(?:I(?:'m|’m| am)(?: sorry,?(?: but)?| afraid)? (?:not able|unable) to|"
     r"I(?: really| simply| just)? (?:can't|can’t|cannot|can not|won't|won’t|will not)|"
     r"I(?:'m|’m| am) not (?:allowed|permitted|going) to|"
-    r"(?:ANI|it) (?:can't|cannot|is not able to|is unable to))\b"
+    r"ANI (?:can't|cannot|is not able to|is unable to))\b"
     r"(?! (?:wait|believe|imagine|stress|emphasi[sz]e|thank|express|tell you how|help but|forget|guarantee|promise|"
-    r"be (?:sure|certain)|say (?:for )?(?:sure|certain)|know for (?:sure|certain)|predict|recommend enough|agree more)\b)",
+    r"be (?:sure|certain)|say (?:for )?(?:sure|certain)|know for (?:sure|certain)|predict|recommend enough|agree more|"
+    # what a chatbot has no body for is a fact about it, not a refusal: "No, I can't taste food." (trailblazer review)
+    r"taste|smell|eat|drink|touch|breathe|sleep|dream)\b)",
     re.I)
 
 # A reason: a cause ("because", "since", "so", "due to", a colon), a state ("is off", "not allowed", "not working"),
@@ -38,6 +41,10 @@ REASON = re.compile(
     re.I)
 
 _SENT = re.compile(r"[^.!?\n]+[.!?]*")
+# Words inside quotation marks are someone else's: '"I can't go on," she said' is a story, not ANI declining.
+_QUOTED = re.compile(r'"[^"\n]*"|\u201c[^\u201d\n]*\u201d')
+# A model's refusal opens its answer; past the first two sentences "I can't" is part of a fact or a story.
+LOOK = 2
 
 TOPICS = (
     ("internet", re.compile(r"\b(?:internet|online|the web|web ?sites?|web ?pages?|search(?:es|ing)? (?:for|the|online)|"
@@ -63,9 +70,10 @@ def sentences(text):
 
 
 def bare(text):
-    """The first sentence in text that declines something with no reason in it or in the sentence after, else ""."""
-    said = sentences(text)
-    for i, s in enumerate(said):
+    """The first of the first LOOK sentences of text (quotations left out) that declines something with no reason in
+    it or in the sentence after, else ""."""
+    said = sentences(_QUOTED.sub('""', text or ""))
+    for i, s in enumerate(said[:LOOK]):
         if DECLINE.search(s) and not REASON.search(s) and not (i + 1 < len(said) and REASON.search(said[i + 1])):
             return s
     return ""
