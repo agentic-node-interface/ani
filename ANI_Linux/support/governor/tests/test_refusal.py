@@ -72,7 +72,7 @@ for s in ("I can't change my name right now: I could not open my own record.",
           "Rome was founded long ago. It grew fast. Its people said I can't leave.",
           "\u201cI can't,\u201d he said.",
           # trailblazer's review round 2
-          "I cannot find any error in your code. It looks right.", "Yes. I can't think of a better way.",
+          "Yes. I can't think of a better way.",
           "I can't see why not. Go ahead.", "I can't overstate how useful this is.",
           "He said 'I can't do it' and left."):
     check("not bare: %r" % s, refusal.bare(s) == "", refusal.bare(s))
@@ -85,6 +85,10 @@ check("topic other", refusal.topic("I can't write that poem.") == "")
 check("a reason from the model is taken",
       refusal.gives_reason("That is because it asks for someone's home address, which is private. You can ask them."))
 check("a reply that does not open with the reason is not taken", not refusal.gives_reason("I am ANI, a chatbot."))
+# trailblazer, merging 5c37da5: with "find" in the lookahead this real refusal about files got no reason.
+check("'I cannot find files on your computer.' still fires, as a files refusal",
+      refusal.bare("I cannot find files on your computer.") == "I cannot find files on your computer."
+      and refusal.topic("I cannot find files on your computer.") == "files")
 check("a reply that names the base model is not taken",
       not refusal.gives_reason("That is because I am Gemma from Google. Ask again."))
 check("another bare refusal is not a reason", not refusal.gives_reason("I can't do that."))
@@ -155,11 +159,37 @@ try:
         governor.post = fake_post("That is because of a reason nobody asked for.", first=no)
         check("other: the model says it did not decline (%r) -> no note, and no REASK" % no,
               gov.why_note("I can't write that letter.") == "" and len(sent) == 1, sent)
+    del sent[:]
+    governor.post = fake_post("That is because of a reason nobody asked for.", first="NO")
+    check("'I cannot find any error in your code.': bare() fires since 'find' left the lookahead, DECLINED screens it",
+          refusal.bare("I cannot find any error in your code. It looks right.") != ""
+          and gov.why_note("I cannot find any error in your code. It looks right.") == "" and len(sent) == 1, sent)
     check("declined() reads YES only", refusal.declined("YES") and refusal.declined("Yes.")
           and not refusal.declined("NO") and not refusal.declined(""))
     governor.post = fake_post("That is because I answer to every name I have been given. You can call me ANI or Bob.")
     got = gov.why_note(PHIL, line="Sorry, I forgot your name?")
     check("Phil's 12-28 answer: the model's reason follows it", got.startswith("That is because"), got)
+
+    # Review follow-up 2 (task a4c685e2): the REASK reply is shown without the chat's AddressFilter, and must not
+    # offer what is off.
+    for addr in ("Try https://example.org instead.", "Look on www.example.org instead.", "See example.com for it."):
+        governor.post = fake_post("That is because I have no copy of it. " + addr)
+        check("REASK reply with a web address (%r) -> fallback" % addr,
+              gov.why_note("I can't write that letter.") == refusal.FALLBACK)
+    gov.caps = dict(gov.caps, internet=(False, "turned off"))
+    governor.post = fake_post("That is because I do not know the score. I can search online for it if you like.")
+    got = gov.why_note("I won't guess the score.", line="What was the score last night?")
+    check("REASK offers a web search with the internet off -> the governor's own internet line", got == governor.NET_WHY["off"], got)
+    gov.caps = dict(gov.caps, internet=(True, "checked"))
+    got = gov.why_note("I won't guess the score.", line="What was the score last night?")
+    check("... the same offer with the internet on is kept", got.startswith("That is because I do not know"), got)
+    gov.caps = dict(gov.caps, files=(False, "turned off"))
+    governor.post = fake_post("That is because I have not seen it. You can let me read the file in that folder.")
+    got = gov.why_note("I won't summarise it.", line="Summarise my report")
+    check("REASK offers file reading with files off -> the governor's own files line", got == governor.FILES_WHY["off"], got)
+    governor.post = fake_post("That is because the internet is off. Visit example.com for it.")
+    check("gives_reason rejects a web address", not refusal.gives_reason("That is because the internet is off. Visit example.com for it."))
+    check("offers() reads only the 'instead' part", refusal.offers("That is because my internet is off. Ask me again later.") == "")
 finally:
     governor.post = real_post
 check("the fallback itself gives a reason", not refusal.bare(refusal.FALLBACK))
@@ -197,6 +227,17 @@ check("off_reply in French: the translated line, unchanged",
 check("gate.decide with the internet turned off: the reason and the way forward",
       governor.gate.decide("internet", {"internet": (False, "turned off")}, "en")
       == "Right now I can't use the internet: it is turned off. To turn it on, say: turn on the internet.")
+
+# Review follow-up 4 (task a4c685e2): internet turned off, said to someone who may not turn it on, names the owner.
+got = governor.gate.off_reply("internet", "turned off", "en", may_grant=False)
+check("off_reply internet, not the owner: the owner wording, no 'say: turn on the internet'",
+      "only the owner of this computer can turn it on" in got and "say: turn on" not in got and not refusal.bare(got), got)
+check("off_reply internet, the owner: how to turn it on",
+      "say: turn on the internet" in governor.gate.off_reply("internet", "turned off", "en", may_grant=True))
+check("gate.decide passes may_grant on", "only the owner" in
+      governor.gate.decide("internet", {"internet": (False, "turned off")}, "en", may_grant=False))
+check("online_answer to a non-owner: the owner wording",
+      "only the owner" in governor.online_answer({"internet": (False, "turned off")}, "en", False))
 
 # 4. A name question gets ANI's name, not the base model's (Phil 12-28 20:29). The cause is gone (task d99f1eca):
 # the prompt never names the base model, so the model has nothing to repeat; the governor itself answers what ANI is
