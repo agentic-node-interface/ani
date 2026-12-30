@@ -88,6 +88,10 @@ _ASKS_TO_NAME = re.compile(
     r"\b(?:can|could|may|should|shall) i (?:re)?(?:name|call) you"
     r"(?: (?:something|anything)(?: else)?| (?:by )?(?:a |another |a different |a new )?name)?\s*\?\s*$|"
     r"\bwhat (?:should|can|could|may|shall) i (?:re)?(?:name|call) you\b", re.I)
+# ANI's answer ends by asking the PERSON's name back ("I'm ANI. What's your name?", "And you?"): the next short line
+# is the person's name, never ANI's, even when the person's own line was "What should I call you?" (which mostly
+# asks ANI's name, not to rename it; trailblazer review of f3b72d7, 12-30).
+_ASKS_BACK = re.compile(r"\b(?:your (?:own )?name|call you|and you|about you|and yours|who are you|who you are)\b[^?]*\?\s*$", re.I)
 # Lines the governor adds after the model's answer (verify.py's "Let me verify that." question, the internet-off
 # reason): the model's own last line is the one that asked for a name, not these (replay 12-30 row 6, task 898da257).
 # Only the paragraphs the governor appends, from the end: a model answer that itself says "My internet is off right
@@ -110,8 +114,10 @@ WANTED = os.environ.get("ANI_WANTED_FILE", os.path.join(memory.MEM, "wanted-func
 def asked_name(prev, asked=""):
     """True when ANI's last answer ended by asking for a name ("What name would you like me to use?") or by saying
     how to give it one, or when the person's own previous line (asked) asked to name ANI."""
-    return bool(_NAME_ASKED.search(_own(prev)[-200:])
-                or _ASKS_TO_NAME.search(" ".join((asked or "").split())))
+    own = _own(prev)[-200:]
+    if _ASKS_BACK.search(own):
+        return False
+    return bool(_NAME_ASKED.search(own) or _ASKS_TO_NAME.search(" ".join((asked or "").split())))
 
 
 def worth_asking(line, prev="", asked=""):

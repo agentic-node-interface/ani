@@ -408,5 +408,17 @@ with open(os.environ["ANI_LOG"], encoding="utf-8") as f:
 check("log: intent lines name the function only", "intent: rename agent -> names" in logged and "Bob" not in logged
       and "mother" not in logged, [l for l in logged.splitlines() if "intent" in l][:5])
 
+# ANI asks the person's name back: a bare name never renames ANI, whichever target the model wrote (trailblazer
+# review of f3b72d7, 12-30: "What should I call you?" -> "I'm ANI. What's your name?" -> "Phil" renamed ANI).
+for back in ("I'm ANI. What's your name?", "You can call me ANI. And you?", "I am ANI. What should I call you?",
+             "I am ANI, a private assistant. What is your name?"):
+    for tgt in ("user", "agent"):
+        check("ask-back %r + 'Phil' as %s renames nothing" % (back, tgt),
+              intent.accept("rename", {"target": tgt, "name": "Phil"}, "Phil", back, "What should I call you?") is None
+              and not intent.asked_name(back, "what should I call you?"))
+check("ask-back does not stop 'my name is Phil'", intent.accept("rename", {"target": "user", "name": "Phil"}, "my name is Phil",
+      "I'm ANI. What's your name?", "What should I call you?") == ("rename", {"target": "user", "name": "Phil"}))
+check("ANI asking for its own name still counts", intent.asked_name("Sure. What would you like to call me?", "can I name you something else?")
+      and intent.asked_name("What name would you like me to use?"))
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
