@@ -113,14 +113,30 @@ think said say says going ever""".split())
 _ANIS_NAME = re.compile(
     r"\b(?:(?:can|could|may|should|shall|will|would) (?:i|we) (?:\w+ ){0,2}?(?:name|call|rename) you\b|"
     r"what (?:should|shall|do|can|could|may) (?:i|we) call you\b|"
-    r"\byour (?:own |real |new )?name\b|"
+    # "your name" is ANI's name unless a place or listing follows it ("Is your name on the list for the Raptors
+    # game?", "I saw your name in the Toronto Star"; gonk + trailblazer on 0.3.10). A proper noun before it is
+    # checked in candidate() ("Did Apple copy your name?"). People type lowercase: no capital-letter test here.
+    r"\byour (?:own |real |new )?name\b(?!\s+(?:on|in|at|is listed|was listed|listed|appears?|appeared|shows? up|showed up|came up|comes up)\b)|"
     r"(?:who|what) are you(?: (?:exactly|really|anyway|called))?\s*(?:[.?!]|\Z))", re.I)
+
+
+# A capitalized word inside a sentence, other than "I": a person or thing named in the line ("Did Apple copy your name").
+_PROPER_INSIDE = re.compile(r"(?<=[^.!?\s] )(?!I\b|I'|ANI\b|Ani\b)[A-Z]\w*")
+
+
+def about_anis_name(line):
+    m = _ANIS_NAME.search(line)
+    if not m:
+        return False
+    if "your" in m.group(0).lower() and "name" in m.group(0).lower() and _PROPER_INSIDE.search(line[:m.start()]):
+        return False
+    return True
 
 
 def candidate(line):
     line = (line or "").strip()
     return (len(line.split()) >= 3 and not line.startswith("/") and not _WRITING.match(line)
-            and not _ANIS_NAME.search(line))
+            and not about_anis_name(line))
 
 
 _NAME = re.compile(r"(?<=[^.!?\s] )(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b)[A-Z][a-z]")

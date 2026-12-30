@@ -1264,10 +1264,15 @@ _NOT_REMARK = re.compile(
     r"summari[sz]e|repeat|list|tell|show|explain|remind)\b|\b(?:earlier|before|first|whole|again|everything)\b", re.I)
 
 
+_PERSONAL = re.compile(r"\b(?:i|i'm|me|my|we|us|our|you|your|you're)\b", re.I)
+
+
 def remark(line):
     """A short line that asks nothing: the model answers it from the last turns, not from older requests."""
     line = (line or "").strip()
-    return bool(line) and "?" not in line and len(line.split()) <= REMARK_WORDS and not _NOT_REMARK.search(line)
+    return (bool(line) and "?" not in line and len(line.split()) <= REMARK_WORDS and not _NOT_REMARK.search(line)
+            # a typed fact query ("bitcoin price today", no I/you in it) is not a remark: gonk on 0.3.10
+            and not (verify.candidate(line) and not _PERSONAL.search(line)))
 
 
 def trimmed(history):
@@ -1904,6 +1909,15 @@ class Governor:
                 self.search_for = search_query(line, prev)
             log("gate %s lang=en -> search" % ("price" if PRICE_Q.search(line) else "offer accepted"))
             return None, lang
+        if lang == "en" and YES_Q.match(line) and OFFER_Q.search(prev) and not self.net()[0]:
+            # "sure" to a search ANI offered, with no internet: the model would answer "Okay, I will search..." and
+            # list things from memory as if found (UAT 0.3.10 row 16). The governor answers instead: turned off ->
+            # its internet question with the search waiting; no link -> it cannot search now, and why.
+            if self.net_off():
+                log("gate offer accepted, internet turned off -> ask")
+                return self.ask_internet(lang, search_query(line, prev), "internet"), lang
+            log("gate offer accepted, no internet -> fixed")
+            return OFFER_NO_NET + " " + self.own_why("internet"), lang
         if intent in capabilities.VERIFY:
             # Query the tool first: a question about what ANI can reach is answered from a check run now.
             self.caps = self.live()
@@ -2026,6 +2040,7 @@ SEARCH_REFUSED = ("I searched the web for that just now, but the search engines 
                   "happen after many searches in a short time. My internet is on; please ask again later.")
 NOT_SEARCHED = "I did not search the web for this. What I said is from what I already know, and may be out of date."
 SEARCHED_NOW = "I searched the web just now. This is what I found:"
+OFFER_NO_NET = "I offered to search the web, but searching needs the internet."
 CURRENCY_NOTE = "The $ prices above do not say which currency they are in. Most often that means US dollars."
 _BARE_PRICE = re.compile(r"\$\s?\d")
 _NAMED_MONEY = re.compile(r"(?:US|CA|C|A|AU|NZ)\$|\b(?:USD|CAD|AUD)\b")

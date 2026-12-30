@@ -183,6 +183,28 @@ gov.prev = "Would you like me to search for budgeting apps?"
 reply, _ = gov.gate("How much does YNAB cost?", classify_unclear=lambda t: "chat")
 check("internet off: a price question starts no search", getattr(gov, "forced", None) != "web_search", gov.forced)
 
+# UAT 0.3.10 row 16: "sure" to ANI's offer with no internet got "Okay, I will search for budgeting apps" and a list
+# from memory. The governor answers it, the model is not asked.
+gov = governor(net=False)
+gov.caps = {"internet": (False, "network: no answer within 2 seconds")}
+gov.prev = "Would you like me to search for something specific, like budgeting apps?"
+reply, _ = gov.gate("sure", classify_unclear=lambda t: "chat")
+check("sure to an offer, no link: the governor says it cannot search now, and why",
+      reply == g.OFFER_NO_NET + " My internet is off right now: network: no answer within 2 seconds."
+      and getattr(gov, "forced", None) != "web_search", reply)
+gov = governor(net=False)
+gov.caps = {"internet": (False, "turned off")}
+gov.prev = "Would you like me to search for budgeting apps?"
+n = len(ASKED)
+reply, _ = gov.gate("sure", classify_unclear=lambda t: "chat")
+check("sure to an offer, internet turned off: ANI asks to turn it on, the search waiting",
+      reply == g.gate.fixed("ask_query", "en") and gov.asking[0] == "YNAB Mint price" and len(ASKED) == n + 1,
+      (reply, getattr(gov, "asking", None)))
+gov = governor(net=False)
+gov.prev = "Okay, Bob is ready. Is there anything else I can help you with today?"
+reply, _ = gov.gate("sure", classify_unclear=lambda t: "chat")
+check("sure after no offer, no internet: not the offer line", reply is None or g.OFFER_NO_NET not in reply, reply)
+
 
 # --- 3. an answer that says it searched ----------------------------------------------------------------------------
 def said(gov, answer, line="sure"):
