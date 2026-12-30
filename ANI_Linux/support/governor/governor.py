@@ -2853,11 +2853,14 @@ def _chat(gov):
         if p in ("exit", "quit") and len(line.split()) == 1:
             return 0
         if not (line.startswith("/") and p.split()[:1] in LOCAL_SLASH):   # an unknown /word goes on to the model
-            with status.calling("answer"):  # the clock and "Still thinking" run while it waits (gonk's review of 5b5db31)
+            with status.waiting("answer"):  # the clock and "Still thinking" run while it waits (gonk's review of 5b5db31)
                 up = model_up()
-            if not up:
+            if not up and MODEL_UP["ok"] is False:
                 print("\n" + NO_ENGINE)
                 return 1
+            if not up:                      # still loading past the limit (a cold first load): the chat stays open
+                print("\n" + STILL_STARTING)
+                continue
         if (p == "pair" or p.startswith("pair ")) and line.startswith("/"):
             uid, why = gov.pair_person(line[5:])
             if uid is None:
@@ -3053,6 +3056,7 @@ def _chat(gov):
 
 
 NO_ENGINE = "ANI could not reach its chat engine. Close this window and start ANI again."
+STILL_STARTING = "Still starting up, ask again in a moment."
 
 
 def main():

@@ -160,6 +160,12 @@ class calling:
         quiet()
 
 
+class waiting(calling):
+    """`with status.waiting("answer"):` around a wait for the model to come up, not a model call: the clock and
+    "Still thinking" run as for one, but the audit of model calls (test_sla) does not count it (gonk's re-check of
+    d731d5b)."""
+
+
 class counted:
     """`with status.counted("intent"):` around a model call that must not draw the status line (the line it would
     wipe may hold the end of an answer already printed): the time-limit clock still knows the model was called
