@@ -54,6 +54,18 @@ governor.wait_for_model = slow_model(False, 0.1)
 governor.start_model_wait()
 check("a model that never comes up is reported, not waited on forever", governor.model_up() is False)
 
+# 2b. The wait is capped: a model still loading after the limit gets the chat-engine line, not a longer wait.
+governor.wait_for_model = slow_model(True, 1.0)
+governor.start_model_wait()
+t0 = time.time()
+check("a held line waits no longer than the limit", governor.model_up(limit=0.2) is False and time.time() - t0 < 0.5)
+governor.model_up()
+
+# 2c. Only the slash commands the chat answers itself skip the wait; a mistyped /word waits like any line.
+check("known slash commands are local", all([w] in governor.LOCAL_SLASH for w in
+                                            ("pair", "paired", "unpair", "nodes", "user", "transcript", "memory")))
+check("an unknown /word is not local", governor.plain("/foo bar").split()[:1] not in governor.LOCAL_SLASH)
+
 # 3. main(): no model wait before the prompt; the banner is skipped when the launcher drew it.
 seen = {}
 

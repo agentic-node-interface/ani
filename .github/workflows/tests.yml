@@ -46,6 +46,9 @@ jobs:
       - name: How to quit or stop ANI is always answered in fixed words (test_quit.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_quit.py
+      - name: ANI Chat shows the banner and prompt at once; a line typed early waits for the model (test_prompt_first.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_prompt_first.py
       - name: Crisis lines match the person's country (test_help_lines.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_help_lines.py

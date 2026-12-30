@@ -159,11 +159,18 @@ def start_model_wait():
     MODEL_UP["thread"].start()
 
 
-def model_up():
-    """True once the model answers (waiting for it if it is still loading); False if it never came up."""
+# The slash commands _chat answers itself, with no model: these never wait for it.
+LOCAL_SLASH = [["pair"], ["paired"], ["unpair"], ["nodes"], ["user"], ["transcript"], ["memory"]]
+MODEL_WAIT_S = 300      # a held line waits at most this long for the model to come up, then the chat-engine line
+
+
+def model_up(limit=MODEL_WAIT_S):
+    """True once the model answers (waiting up to limit seconds if it is still loading); False if it did not."""
     t = MODEL_UP["thread"]
     if t is not None:
-        t.join()
+        t.join(limit)
+        if t.is_alive():
+            return False
     return MODEL_UP["ok"] is not False
 
 
@@ -2845,9 +2852,12 @@ def _chat(gov):
         # With or without the slash (Phil 2026-12-27: people do not remember commands, even from a few turns ago).
         if p in ("exit", "quit") and len(line.split()) == 1:
             return 0
-        if not line.startswith("/") and not model_up():
-            print("\n" + NO_ENGINE)
-            return 1
+        if not (line.startswith("/") and p.split()[:1] in LOCAL_SLASH):   # an unknown /word goes on to the model
+            with status.calling("answer"):  # the clock and "Still thinking" run while it waits (gonk's review of 5b5db31)
+                up = model_up()
+            if not up:
+                print("\n" + NO_ENGINE)
+                return 1
         if (p == "pair" or p.startswith("pair ")) and line.startswith("/"):
             uid, why = gov.pair_person(line[5:])
             if uid is None:
