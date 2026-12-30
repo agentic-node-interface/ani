@@ -142,7 +142,8 @@ _MINE = re.compile(r"\b(?:my|our) ((?:[\w'-]+ ){0,2})(refunds?|orders?|bookings?
                    r"calendar|schedule|shifts?|roster|credit(?: score| rating| report)?|chequing|checking|savings|"
                    r"mortgage|loans?|pension|benefits|lab ?work|bloodwork|blood work|tests?|scans?|x-?rays?|records?|"
                    r"files?|documents?|photos?|contacts?|notes|reminders?|to-?do list|deposits?|transfers?|"
-                   r"transactions?|charges?|medical records?|health records?)\b", re.I)
+                   r"transactions?|charges?|medical records?|health records?|grades?|marks|transcripts?|report cards?|"
+                   r"seats?)\b", re.I)
 _TO_ME = re.compile(r"\b(?:e-?mail(?:ed)?|text(?:ed)?|messag(?:e|ed)|call(?:ed)?|phoned?|wr(?:ite|ote|itten) to|"
                     r"wr(?:ite|ote)|sen[dt]|repl(?:y|ied) to|pa(?:y|id)|owe[sd]?|invoiced?|billed|charged?|refund(?:ed)?) "
                     r"(?:me|us)\b(?! (?:an? (?:taxi|cab|ride|uber|lyft)|(?:this|that|the|an?) (?:link|video|article|page))\b)|"

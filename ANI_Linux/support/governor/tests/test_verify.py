@@ -414,6 +414,13 @@ for said in ("What is my team's score tonight?", "When does my kids' school sche
              "What are my bank's holiday hours?", "When does my bus schedule change this week?"):
     check("not an account, the model's word decides: %s" % said,
           verify.fresh(said, lambda prompt, words: "WEB") and not verify.fresh(said, lambda prompt, words: "PRIVATE"), said)
+# --- gonk re-check 145d093f of 0.3.6: school marks and a seat are the person's own too (0.3.7)
+for said in ("Is my school's results page showing my grades?", "Is my flight closed for booking my seat?",
+             "Did my transcript arrive?", "What marks did I get on my report card?"):
+    check("grades, marks, transcript, report card, seat are the person's own: %s" % said,
+          not verify.fresh(said, lambda prompt, words: "WEB"), said)
+for said in ("What is a good seat on a 737?", "How are grades calculated in Ontario?"):
+    check("no 'my' on it, the model's word decides: %s" % said, verify.fresh(said, lambda prompt, words: "WEB"), said)
 
 # --- gonk re-check 0bb123a3: every door is tied to the "my" noun, none to a word somewhere in the line
 for said in ("What is the tax rate on my last paycheque?", "Did my refund get held up by the postal strike?",
