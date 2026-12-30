@@ -197,6 +197,41 @@ def decrypt(path):
 LIKE_RE = re.compile(r"\bi (?:really |also |do not |don't |don\u2019t |dont )?"
                      r"(?:like|love|prefer|enjoy|hate|dislike)\b[^.!?\n]{2,80}", re.I)
 KEEP_RE = re.compile(r"\bremember(?: that|:)\s+([^\n]{3,120})", re.I)
+# A liking is saved only when the person states it outright (task 9da6060f). "I don't think I like cold weather" was
+# saved as "I like cold weather", and so were "it's not that I like ...", "nobody thinks I like ..." and "my wife says
+# I like ...". The rule (gonk's review): the liking must open its clause. After the last "but" or ";" of the sentence
+# only short openers may stand before it ("honestly", "well", "no,"). Words before an "and" or a comma are let through
+# when they carry none of the turning or reporting words below ("my sister is Ann and I like jazz").
+LIKE_OPENERS = frozenset("no yes yeah yep nope well oh ok okay and also honestly actually so now personally really "
+                         "frankly still plus anyway look listen hey hi hello lol".split())
+LIKE_CLAUSE_RE = re.compile(r";|\bbut\b", re.I)
+LIKE_JOIN_RE = re.compile(r",|\band\b", re.I)
+LIKE_LEAD_NO_RE = re.compile(r"n't\b|\b(?:not|never|nobody|no one|none|hardly|barely|dont|cant|wouldnt|isnt|think|"
+                             r"thinks|thought|say|says|said|saying|tell|tells|told|believe|believes|guess|suppose|"
+                             r"doubt|wonder|claim|claims|assume|assumes|pretend|wish|false|untrue|if|whether|unless|"
+                             r"used to|ask|asks|asked)\b", re.I)
+# "I hate it": what "it" was is not in the line, so the saved fact would mean nothing later.
+LIKE_BARE_RE = re.compile(r"(?:it|that|this|them|those|these|him|her|you)\W*", re.I)
+LIKE_VERB_RE = re.compile(r"\b(?:like|love|prefer|enjoy|hate|dislike)\b\s*", re.I)
+
+
+def find_like(text):
+    """The first liking or dislike the person states outright in `text`, or "". Skipped: one asked as a question,
+    one that does not open its clause (turned round or reported by the words before it), and one about a bare "it"."""
+    text = text.replace("\u2019", "'")
+    for m in LIKE_RE.finditer(text):
+        if text[m.end():m.end() + 1] == "?":
+            continue
+        clause = LIKE_CLAUSE_RE.split(re.split(r"[.!?\n]", text[:m.start()])[-1])[-1]
+        parts = LIKE_JOIN_RE.split(clause)
+        before, opener = " ".join(parts[:-1]), parts[-1]
+        if LIKE_LEAD_NO_RE.search(before) or not set(re.findall(r"[^\W\d_]+", opener.lower())) <= LIKE_OPENERS:
+            continue
+        said = m.group(0)
+        if LIKE_BARE_RE.fullmatch(said[LIKE_VERB_RE.search(said).end():].strip()):
+            continue
+        return said
+    return ""
 # Where the person lives and how old they are (task 38aa2e8f: "Did you know I live in Thorold, ON ?" was lost at the
 # next start). Only the person's own first-person statement, even inside a question ("did you know I live in X?"),
 # never a question about it ("where do I live?", "do I live in X?"). A place starts with a capital letter, so
@@ -524,9 +559,8 @@ def find_facts(text):
         if re.search(r"[^\W\d_]{2}", note):
             found.append(("note", one_line(note).rstrip(".!")))
     elif not text.strip().endswith("?"):
-        m = LIKE_RE.search(text)
-        if m:
-            said = one_line(m.group(0))
+        said = one_line(find_like(text))
+        if said:
             found.append(("note", said[:1].upper() + said[1:]))
     return found
 
