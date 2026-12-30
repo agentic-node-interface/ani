@@ -28,11 +28,12 @@ if ask_adult_on "${HOME:-}/.config/ani/ask-adult" && [ ! -f "$AF" ] && [ "${ANI_
     *) echo "ANI is for adults only (18 or older)."; exit 3 ;;
   esac
 fi
-# A line to show ANI is on its way (task be09ca24): starting the Podman VM and the chat can take a minute. Said once,
-# in a terminal only (never into a file or a pipe), after the 18+ answer and before the slow steps.
-if [ -t 1 ] && [ -z "${ANI_STARTING_SHOWN:-}" ]; then
-  echo "Starting ANI... this can take a minute."
-  ANI_STARTING_SHOWN=1; export ANI_STARTING_SHOWN
+# The banner at once (task e4ad8a7c, Phil 2026-12-28 20:28: no starting line; only the banner and the prompt):
+# starting the Podman VM and the pod take a while, so the launcher draws the governor's banner itself and the first governor skips its own
+# (run_pod.sh passes ANI_BANNER_SHOWN on). Only in a terminal, and once (the launcher runs itself again after an upgrade).
+if [ -t 1 ] && [ -z "${ANI_BANNER_SHOWN:-}" ]; then
+  printf '\n  ANI - Agentic Node Interface.\n\n'
+  ANI_BANNER_SHOWN=1; export ANI_BANNER_SHOWN
 fi
 # The Mac's Podman VM starts only after the 18+ answer: a "no" (or no keyboard) starts nothing.
 [ "$(uname -s)" = "Darwin" ] && podman machine start >/dev/null 2>&1

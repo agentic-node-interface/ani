@@ -450,7 +450,10 @@ while :; do
     rc=$(head -n 1 "$RUN/api.rc" 2>/dev/null); case "$rc" in ''|*[!0-9]*) rc=1 ;; esac
   else
   exec 3<&0
-  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK -e \"TZ=\$ZONE\" -e \"ANI_ZONE=\$PLACE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \$RMOUNT \$MCMOUNT \
+  # The launcher drew the banner before the pod started (task e4ad8a7c): the first governor of this run skips it.
+  # A start again (new permissions, a restart) draws it as before.
+  BANNER=""; [ -n "${ANI_BANNER_SHOWN:-}" ] && BANNER="-e ANI_BANNER_SHOWN=1"; ANI_BANNER_SHOWN=""
+  eval "podman run \$TTY --rm --pod \"\$POD\" --name \"\$POD-governor\" \$BOX \$SOCK \$BANNER -e \"TZ=\$ZONE\" -e \"ANI_ZONE=\$PLACE\" -e \"ANI_PERMISSIONS=\$PERMS\" -e \"ANI_NODE=\$(hostname -s)\" -e \"ANI_LINK=\$LINK\" \$CAPMOUNT \$TSMOUNT \$DISCMOUNT \$PAIRMOUNT \$RMOUNT \$MCMOUNT \
     -v \"\$MEMORY:/memory\" \$SECRET \$MOUNT $FMOUNT \"\$GOV_IMAGE\" \"\$@\" <&3 &"
   # In the background with the terminal as its input, then `wait`: a shell acts on a signal only between commands,
   # and podman itself outlives a closed window, so with the chat in the foreground the HUP trap never ran.

@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.request
 
@@ -143,6 +144,27 @@ def wait_for_model(tries=1200):
             pass
         time.sleep(0.5)
     return False
+
+
+# Prompt first (task e4ad8a7c, Phil 2026-12-28 20:28): the banner and the prompt show at once and the model loads
+# behind them. A line typed early is held until the model answers its health check, then answered as usual; exit,
+# quit and slash commands work at once. ANI_PROMPT_FIRST=0 waits for the model before the prompt, as before.
+MODEL_UP = {"thread": None, "ok": None}
+
+
+def start_model_wait():
+    def run():
+        MODEL_UP["ok"] = wait_for_model()
+    MODEL_UP["thread"] = threading.Thread(target=run, name="model-wait", daemon=True)
+    MODEL_UP["thread"].start()
+
+
+def model_up():
+    """True once the model answers (waiting for it if it is still loading); False if it never came up."""
+    t = MODEL_UP["thread"]
+    if t is not None:
+        t.join()
+    return MODEL_UP["ok"] is not False
 
 
 def post(body):
@@ -2823,6 +2845,9 @@ def _chat(gov):
         # With or without the slash (Phil 2026-12-27: people do not remember commands, even from a few turns ago).
         if p in ("exit", "quit") and len(line.split()) == 1:
             return 0
+        if not line.startswith("/") and not model_up():
+            print("\n" + NO_ENGINE)
+            return 1
         if (p == "pair" or p.startswith("pair ")) and line.startswith("/"):
             uid, why = gov.pair_person(line[5:])
             if uid is None:
@@ -3017,12 +3042,19 @@ def _chat(gov):
                 waiting.remove(other)
 
 
+NO_ENGINE = "ANI could not reach its chat engine. Close this window and start ANI again."
+
+
 def main():
     gov = Governor()
-    heading(gov.mem.state == "first")
-    if not wait_for_model():
-        print("\nANI could not reach its chat engine. Close this window and start ANI again.")
-        return 1
+    if not os.environ.get("ANI_BANNER_SHOWN"):  # the launcher drew it already, before the pod started (task e4ad8a7c)
+        heading(gov.mem.state == "first")
+    if os.environ.get("ANI_PROMPT_FIRST", "1") == "0":
+        if not wait_for_model():
+            print("\n" + NO_ENGINE)
+            return 1
+    else:
+        start_model_wait()
     return chat(gov)
 
 

@@ -686,24 +686,24 @@ ad_launch() {  # an install from before the question: the launcher asks once, be
       yes) grep -q "Are you 18 or older?" "$S/tty" && grep -qx how=asked "$H5/.config/ani/adult-confirmed" && has "pod create" || return 1 ;;
     esac; done; }
 check "18+: an install from before the question is asked once by the launcher; no or no keyboard opens nothing" ad_launch
-starting_line() {  # task be09ca24: said once, in a terminal only, after the 18+ answer and before the slow steps
-  n=$(grep -n 'echo "Starting ANI\.\.\. this can take a minute\."' "$HERE/launch.sh" | cut -d: -f1)
+starting_line() {  # task e4ad8a7c (was be09ca24): the banner, once, in a terminal only, after the 18+ answer and before the slow steps
+  n=$(grep -nF "printf '\\n  ANI - Agentic Node Interface.\\n\\n'" "$HERE/launch.sh" | cut -d: -f1)
   a=$(grep -n 'Are you 18 or older?' "$HERE/launch.sh" | tail -1 | cut -d: -f1)
   u=$(grep -n 'upgrade.sh" check' "$HERE/launch.sh" | head -1 | cut -d: -f1)
   m=$(grep -n 'podman machine start' "$HERE/launch.sh" | head -1 | cut -d: -f1)
   [ -n "$n" ] && [ "$n" -gt "$a" ] && [ "$n" -lt "$u" ] && [ "$n" -lt "$m" ] &&
-  grep -q '\[ -t 1 \] && \[ -z "${ANI_STARTING_SHOWN:-}" \]' "$HERE/launch.sh" &&
-  ! grep -q "Starting ANI" "$S/out"; }   # $S/out: the launcher runs just above, with its output in a file
-check "Launcher says \"Starting ANI...\" once in a terminal, before the upgrade check and the pod; never into a file" starting_line
-mac_starting_line() {  # the same line in the Mac launcher (task 65eee17d): after the 18+ answer, before the Podman VM
+  grep -q '\[ -t 1 \] && \[ -z "${ANI_BANNER_SHOWN:-}" \]' "$HERE/launch.sh" &&
+  ! grep -q "Starting ANI\|Agentic Node Interface" "$S/out"; }   # $S/out: the launcher runs just above, with its output in a file
+check "Launcher draws the banner once in a terminal, before the upgrade check and the pod; never into a file; no \"Starting ANI...\"" starting_line
+mac_starting_line() {  # the same banner in the Mac launcher (tasks 65eee17d, e4ad8a7c): after the 18+ answer, before the Podman VM
   L="$ROOT/ANI_Mac/support/launch.sh"
-  n=$(grep -n 'echo "Starting ANI\.\.\. this can take a minute\."' "$L" | cut -d: -f1)
+  n=$(grep -nF "printf '\\n  ANI - Agentic Node Interface.\\n\\n'" "$L" | cut -d: -f1)
   a=$(grep -n 'Are you 18 or older?' "$L" | tail -1 | cut -d: -f1)
   m=$(grep -n 'podman machine start' "$L" | head -1 | cut -d: -f1)
   [ -n "$n" ] && [ -n "$a" ] && [ -n "$m" ] && [ "$n" -gt "$a" ] && [ "$n" -lt "$m" ] &&
-  [ "$(grep -c 'Starting ANI\.\.\.' "$L")" = 1 ] &&
-  grep -q '\[ -t 1 \] && \[ -z "${ANI_STARTING_SHOWN:-}" \]' "$L"; }
-check "Mac launcher says \"Starting ANI...\" once in a terminal, after the 18+ answer and before the Podman VM starts" mac_starting_line
+  [ "$(grep -c 'Starting ANI\.\.\.' "$L")" = 0 ] &&
+  grep -q '\[ -t 1 \] && \[ -z "${ANI_BANNER_SHOWN:-}" \]' "$L"; }
+check "Mac launcher draws the banner once in a terminal, after the 18+ answer and before the Podman VM starts" mac_starting_line
 # The flag (Phil 2026-12-26 23:58, task ee91bb9e): off by default; ANI_ASK_ADULT or the file ~/.config/ani/ask-adult turns it on.
 ad_off() { ASK=""; adult_install no; rc=$?; ASK=1  # "no" would be typed, but nothing asks
   [ "$rc" = 0 ] && grep -q "Ready. ANI is installed." "$S/out" && ! grep -q "18 or older" "$S/tty" "$S/out" && [ ! -e "$AF3" ]; }
