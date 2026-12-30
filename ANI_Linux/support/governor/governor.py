@@ -445,6 +445,12 @@ def ask(messages, show=True, limit=350, one_line_only=False, sources=()):
             # No word shown yet: wait until it is healthy (loading included; the question's clock and its stall
             # lines go on) and ask again, once. Words already on screen: the answer ends with one plain line.
             turn = status._clock()
+            if attempt == 1 and not said and not sla.restart_asked(turn) and modelrestart.available():
+                # Failed outright before the alarm (its box stopped or crashed): ask for the restart now rather than
+                # end the chat. Not while it is loading (503): that is waited through below like any restart.
+                health = modelrestart.down()
+                if health and sla.restart_now(turn):
+                    log("model server not answering (%s); restart asked" % health)
             if attempt == 2 or not sla.restart_asked(turn):
                 raise
             if said or not sla.restarting(turn):

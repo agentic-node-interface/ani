@@ -48,7 +48,9 @@ watch() {
           answer "$id" "too-soon"
         else
           last=$t
-          podman restart -t 5 "$POD-model" >/dev/null 2>&1
+          # A paused box cannot be restarted (Podman: "container state improper", live run 12-30): unpause it first.
+          podman restart -t 5 "$POD-model" >/dev/null 2>&1 ||
+            { podman unpause "$POD-model" >/dev/null 2>&1; podman restart -t 5 "$POD-model" >/dev/null 2>&1; }
           answer "$id" "rc=$?"
         fi
       fi
