@@ -126,10 +126,15 @@ clear_chat_grants() {
   podman unshare rm -f "$g" 2>/dev/null || log "could not remove the internet permission given in the chat ($g)"
 }
 
+# The first line says what holds now. A standing permission given in the chat turns the internet on even where this
+# computer's own setting is off, so "internet=off" above "standing permission" read as off (Phil 2026-12-29 15:00:
+# "It says the internet was off, but I thought we had already given it permission.", task fbc976ad).
 show() {
-  line
   if [ "$INTERNET" = off ] && chat_standing; then
-    echo "internet: someone gave ANI standing permission in the chat (take it back: ani-permissions revoke internet)"
+    echo "[permissions: internet=on files=$(files) computer=off]"
+    echo "internet: on, by standing permission in the chat (take it back: ani-permissions revoke internet)"
+  else
+    line
   fi
   echo "voice (hear and speak): $VOICE"
   echo "upgrades without asking (signed versions only): $UPGRADES"
