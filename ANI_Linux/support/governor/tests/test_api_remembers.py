@@ -131,6 +131,16 @@ check("split: the stable part is the same on turn 1 and turn 2; only the earlier
       s1 == s2 and "Hello Samira" in e1 and e2 == "" and "Hello Samira" not in s1 and "I like figs" in s1, (s1, e1, e2))
 check("split joined holds the same lines as the one text", sorted(x for x in (s1 + e1).splitlines() if x) ==
       sorted(x for x in view.for_model(False, "hi").splitlines() if x))
+# trailblazer review of bbc31e67: with no facts, "Use what you remember" rides with the earlier-chat lines
+import copy  # noqa: E402
+bare = copy.copy(view)
+bare.facts, _tail = [], view.digest()[1]
+bare.digest = lambda: ([], _tail)
+bs1, be1 = bare.for_model(False, "hi", split=True)
+bs2, be2 = bare.for_model(True, "You crashed", split=True)
+check("split, no facts: the stable part does not change between turns and has no 'Use what you remember'",
+      bs1 == bs2 and "Use what you remember" not in bs1 and "Use what you remember" in be1 and be2 == "",
+      (bs1, be1, be2))
 check("first turn: the end of the earlier chat is given as before", "Hello Samira" in view.for_model(False, "You crashed"))
 check("overlay writes nothing: no file made or changed, the store unchanged",
       tree(MEM) == before and not os.path.exists(os.path.join(MEM, "users", "sam")) and P.lines() == [q, a, u1])

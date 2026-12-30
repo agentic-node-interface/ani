@@ -1075,8 +1075,12 @@ class Memory:
         use = ("\nUse what you remember only when it helps the answer. "
                "Do not recite it. If you know the person's name, you may use it.") if out or prior else ""
         if split:
-            return (("\n\n" + "\n".join(out) if out else "") + "\n\n" + how + use,
-                    "\n\n" + "\n".join(prior) if prior else "")
+            # The "Use what you remember" sentence stays in the stable part only when facts keep it there all chat;
+            # with no facts it rides with the earlier-chat lines, so it does not toggle early (trailblazer review).
+            earlier = "\n\n" + "\n".join(prior) if prior else ""
+            if out:
+                return "\n\n" + "\n".join(out) + "\n\n" + how + use, earlier
+            return "\n\n" + how, earlier + use
         return ("\n\n" + "\n".join(out + prior) if out or prior else "") + "\n\n" + how + use
 
 
