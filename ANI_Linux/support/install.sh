@@ -281,7 +281,15 @@ fi
 # (3 by default) are kept. To go back: move governor away, rename the copy to governor, and `podman untag
 # localhost/ani-governor:latest`; the next start then pulls (signed, by the copy's governor.ref) or builds the
 # governor that matches the copy (run_pod.sh). Memory and key are never in it; they live in Podman volumes and are not
-# touched by an install. Uninstall removes the copies.
+# touched by an install. Uninstall removes the copies. Only folders in that exact name form are ever pruned or removed.
+# ours PATH: the folder is a copy this installer made (governor-backup-<version>-<YYYYmmddTHHMMSS>[.<n>], version digits
+# and dots or "unknown"). Copies made by hand under any other name are never pruned or removed (trailblazer review of
+# 24c21c7, task 64f07594).
+ours() { _b=${1##*/}; _b=${_b#governor-backup-}; _t=${_b##*-}; _v=${_b%-*}; _s=${_t#*.}; [ "$_s" = "$_t" ] && _s=1; _t=${_t%%.*}
+  [ "$_b" != "$_t" ] || return 1
+  case "$_t" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) return 1 ;; esac
+  case "$_s" in ""|*[!0-9]*) return 1 ;; esac
+  case "$_v" in unknown) ;; ""|*[!0-9.]*) return 1 ;; esac; }
 KEEP_BACKUPS=${ANI_KEEP_BACKUPS:-3}
 case "$KEEP_BACKUPS" in ""|*[!0-9]*) KEEP_BACKUPS=3 ;; esac
 if [ -f "$GOVDIR/run_pod.sh" ]; then
@@ -290,9 +298,16 @@ if [ -f "$GOVDIR/run_pod.sh" ]; then
   if [ -e "$B" ]; then n=2; while [ -e "$B.$n" ]; do n=$((n+1)); done; B="$B.$n"; fi   # two installs in one second
   cp -R "$GOVDIR" "$B" >> "$LOG" 2>&1 || { rm -rf "$B"; fail "ANI could not keep a copy of the version already installed, so nothing was replaced. Is the disk full?"; }
   note "kept a copy of the governor already installed (version $OLDV) in $B"
-  # Newest first by the time in the name (fixed width, so a plain sort orders them, whatever the version); the rest go.
-  ls -d "$BDIR"/governor-backup-* 2>/dev/null | while read -r d; do echo "${d##*-} $d"; done | sort -r |
-    awk -v k="$KEEP_BACKUPS" 'NR > k { sub(/^[^ ]* /, ""); print }' | while read -r d; do
+  # Newest first by the time in the name (fixed width, so a plain byte-order sort orders them, whatever the version;
+  # LC_ALL=C because a language sort skips the space and the dot, and then puts the first of two copies made in the
+  # same second, NAME, ahead of the second, NAME.2, so the wrong one was removed); the rest go,
+  # except the newest copy of a version other than the one being installed, which always stays: an install that keeps
+  # failing after its files are in place, tried again 3 times, would otherwise leave copies of the new version only
+  # and remove the one copy that can be gone back to (gonk review of 24c21c7).
+  NEWV=$(version_of "$HERE/governor/manifest.json" 2>/dev/null)
+  for d in "$BDIR"/governor-backup-*; do [ -d "$d" ] && ours "$d" && echo "${d##*-} $d"; done | LC_ALL=C sort -r |
+    awk -v k="$KEEP_BACKUPS" -v nv="$NEWV" '{ sub(/^[^ ]* /, ""); v = $0; sub(/.*\/governor-backup-/, "", v); sub(/-[^-]*$/, "", v) }
+      v != nv && !other { other = 1; next } NR > k { print }' | while read -r d; do
       rm -rf "$d" && note "removed an older governor copy, $d (keeping the newest $KEEP_BACKUPS)"; done || true
 fi
 note "governor files into $GOVDIR"

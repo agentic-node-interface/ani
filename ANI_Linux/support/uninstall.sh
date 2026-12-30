@@ -116,7 +116,15 @@ rm -f "$GOVDIR/skip"
 # The version before the last upgrade, kept so it could come back (upgrade.sh), and what a cut-off upgrade left.
 for d in previous previous.new failed back; do rm -rf "$HOME/.local/share/ani/governor.$d"; done
 # The copies install.sh keeps of the governor it replaced (governor-backup-<version>-<time>, task 30da149b).
-rm -rf "$HOME/.local/share/ani"/governor-backup-*
+# ours PATH: the folder is a copy this installer made (governor-backup-<version>-<YYYYmmddTHHMMSS>[.<n>], version digits
+# and dots or "unknown"). Copies made by hand under any other name are never pruned or removed (trailblazer review of
+# 24c21c7, task 64f07594; same test as install.sh).
+ours() { _b=${1##*/}; _b=${_b#governor-backup-}; _t=${_b##*-}; _v=${_b%-*}; _s=${_t#*.}; [ "$_s" = "$_t" ] && _s=1; _t=${_t%%.*}
+  [ "$_b" != "$_t" ] || return 1
+  case "$_t" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) return 1 ;; esac
+  case "$_s" in ""|*[!0-9]*) return 1 ;; esac
+  case "$_v" in unknown) ;; ""|*[!0-9.]*) return 1 ;; esac; }
+for d in "$HOME/.local/share/ani"/governor-backup-*; do [ -d "$d" ] && ours "$d" && rm -rf "$d"; done
 rmdir "$GOVDIR/tools" "$GOVDIR/searxng" "$GOVDIR" "$HOME/.local/share/ani" 2>/dev/null
 # The permissions the person set with ani-permissions.
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions"

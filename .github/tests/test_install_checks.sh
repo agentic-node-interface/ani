@@ -612,7 +612,8 @@ si_uninstall() { sdownload; sinstall || return 1
 check "Uninstall after a signed install: the governor files and the pinned cosign image are removed, Podman's settings never touched" si_uninstall
 # Installing again keeps a copy of the governor it replaces (task 30da149b), the newest ANI_KEEP_BACKUPS (3), and says so.
 A3="$H3/.local/share/ani"; L3="$H3/state/install.log"   # ANI_TEST_DEST puts the log in DEST/state
-copies() { ls -d "$A3"/governor-backup-* 2>/dev/null; }
+copies() { ls -d "$A3"/governor-backup-*-20*T* 2>/dev/null; }   # the installer's own copies only
+HAND="governor-backup-20261230-pre-0.3.4 governor-backup-mine"   # made by hand (trailblazer has the first): never touched
 si_backup() { sdownload; sinstall || return 1
   [ -z "$(copies)" ] || { echo "a copy on a first install"; return 1; }
   echo old > "$G3/marker"; KEEP_HOME=1 sinstall; rc=$?; [ "$rc" = 0 ] || { echo "reinstall rc $rc"; return 1; }
@@ -620,18 +621,25 @@ si_backup() { sdownload; sinstall || return 1
   case "$B1" in "$A3/governor-backup-$CURV-20"[0-9][0-9]*T*) ;; *) echo "name $B1"; return 1 ;; esac
   [ "$(cat "$B1/marker")" = old ] && [ -f "$B1/run_pod.sh" ] && [ -f "$B1/files.txt" ] || { echo "copy incomplete"; return 1; }
   grep -qF "kept a copy of the governor already installed (version $CURV) in $B1" "$L3" || { echo "not in the log"; return 1; }
+  for h in $HAND; do mkdir -p "$A3/$h" && echo mine > "$A3/$h/note"; done
   for i in 1 2 3; do KEEP_HOME=1 sinstall || return 1; done
   [ "$(copies | wc -l)" = 3 ] && [ ! -e "$B1" ] && grep -qF "removed an older governor copy, $B1" "$L3" || { echo "kept: $(copies)"; return 1; }
   rm -f "$G3/marker"   # not ANI's file: the uninstaller leaves unknown files, and with them the folder
   HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" sh "$PUB/uninstall.sh" > "$S/out" 2>&1
-  [ -z "$(copies)" ] && [ ! -e "$G3" ] || { echo "uninstall left: $(copies)"; return 1; }; }
-check "Install over an earlier ANI: a copy of the old governor is kept as governor-backup-<version>-<time> and named in the log, the newest 3 kept, uninstall removes them" si_backup
+  [ -z "$(copies)" ] && [ ! -e "$G3" ] || { echo "uninstall left: $(copies)"; return 1; }
+  for h in $HAND; do [ "$(cat "$A3/$h/note" 2>/dev/null)" = mine ] || { echo "hand copy $h removed"; return 1; }; done; }
+check "Install over an earlier ANI: a copy of the old governor is kept as governor-backup-<version>-<time> and named in the log, the newest 3 kept, uninstall removes them; copies made by hand under other names are never touched" si_backup
 si_backup_fail() { sdownload; sinstall || return 1
   echo old > "$G3/marker"; cp "$G3/run_pod.sh" "$S/run_pod.before"; echo "# old" >> "$G3/run_pod.sh"; chmod a-w "$A3"
   KEEP_HOME=1 sinstall; rc=$?; chmod u+w "$A3"
   [ "$rc" = 1 ] && grep -q "could not keep a copy of the version already installed, so nothing was replaced" "$S/out" &&
     tail -n 1 "$G3/run_pod.sh" | grep -qx "# old" && [ -z "$(copies)" ]; }
 check "Install over an earlier ANI where the copy cannot be made: stops before replacing anything" si_backup_fail
+si_backup_retry() { sdownload; sinstall || return 1
+  sed -i.bak 's/"version": *"[0-9.]*"/"version": "0.0.1"/' "$G3/manifest.json"; rm -f "$G3/manifest.json.bak"
+  for i in 1 2 3 4 5; do KEEP_HOME=1 sinstall || return 1; done
+  [ "$(copies | grep -c "/governor-backup-0.0.1-")" = 1 ] && [ "$(copies | wc -l)" = 4 ] || { echo "kept: $(copies)"; return 1; }; }
+check "Install of a new version tried again and again: the copy of the version before it is never the one removed" si_backup_retry
 # 18 or older (Phil 2026-12-24, task e4e794b8): asked once before anything changes, the answer kept on this computer.
 AF3="$H3/.config/ani/adult-confirmed"
 adult_install() {  # adult_install <answer typed, or "-" for no keyboard> : sinstall with the question really asked
