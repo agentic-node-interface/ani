@@ -294,5 +294,22 @@ check("an answer that was only a note goes with its question", governor.trimmed(
 src = open(governor.__file__, encoding="utf-8").read()
 check("a note the model already wrote is not added again", "if note and note not in answer:" in src)
 
+# --- UAT row 31: "You crashed" answered with the refusal to "Can you print something for me?" ten turns back
+CHAT = [{"role": "user", "content": "Can you print something for me?"},
+        {"role": "assistant", "content": "I am unable to print anything."}]
+for i in range(4):
+    CHAT += [{"role": "user", "content": "Tell me about topic number %d please?" % i},
+             {"role": "assistant", "content": "Topic %d is interesting." % i}]
+sent = governor.trimmed(CHAT + [{"role": "user", "content": "You crashed"}])
+check("a remark is sent with the last two exchanges only", len(sent) == 5 and "print" not in json.dumps(sent))
+sent = governor.trimmed(CHAT + [{"role": "user", "content": "Why did you say you cannot print?"}])
+check("a question still gets the whole chat", "print" in json.dumps(sent))
+check("a short question is not a remark", not governor.remark("What is your name?") and governor.remark("Thanks, Sam"))
+for said in ("what was my first question", "why did you say that earlier", "summarize our whole chat",
+             "repeat the first answer", "tell me again", "list everything we said"):
+    check("a question without its question mark is not a remark: %s" % said, not governor.remark(said))
+for said in ("You crashed", "ok thanks", "Thanks, Sam", "I like you", "nice one"):
+    check("still a remark: %s" % said, governor.remark(said))
+
 print("\n%s" % ("all passed" if not failed else "%d FAILED" % failed))
 sys.exit(1 if failed else 0)

@@ -1253,7 +1253,28 @@ def without_notes(text):
 
 
 # --- the chat -----------------------------------------------------------------------------------------------------
+REMARK_WORDS = 6        # a line this short with no question mark is a remark ("You crashed", "Thanks, Sam")
+REMARK_TURNS = 2        # the exchanges sent with a remark, before it
+
+
+# Typed chat drops the question mark: "what was my first question", "summarize our whole chat" ask about the chat and
+# need all of it (trailblazer review of 19c6550).
+_NOT_REMARK = re.compile(
+    r"^\W*(?:what|who|why|how|when|where|which|can|could|do|did|does|is|are|was|were|will|would|should|"
+    r"summari[sz]e|repeat|list|tell|show|explain|remind)\b|\b(?:earlier|before|first|whole|again|everything)\b", re.I)
+
+
+def remark(line):
+    """A short line that asks nothing: the model answers it from the last turns, not from older requests."""
+    line = (line or "").strip()
+    return bool(line) and "?" not in line and len(line.split()) <= REMARK_WORDS and not _NOT_REMARK.search(line)
+
+
 def trimmed(history):
+    # A remark is sent with the last REMARK_TURNS exchanges only: with the whole chat the model answered "You crashed"
+    # with its refusal to an older "Can you print something for me?" (UAT row 31, ten turns back; 5 of 11 replays).
+    if history and history[-1]["role"] == "user" and remark(history[-1]["content"]):
+        history = history[-(2 * REMARK_TURNS + 1):]
     kept, size = [], 0
     for m in reversed(history):
         size += len(m["content"])
