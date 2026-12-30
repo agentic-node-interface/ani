@@ -38,6 +38,12 @@ To remove it again, double-click `Uninstall_ANI` in the same folder. It removes 
 including ANI's memory of your chats and, on a Mac, the Podman virtual machine if the installer made it. A Podman
 (or Podman virtual machine) that was on your computer before ANI is left as it was.
 
+Installing again over an earlier ANI on Linux keeps a copy of the governor files it replaces, in
+`~/.local/share/ani/governor-backup-<version>-<time>` (the newest three; the install log names it). To go back,
+move `~/.local/share/ani/governor` aside, rename the copy to `governor`, and run
+`podman untag localhost/ani-governor:latest`; the next start fetches or builds the matching governor. Your memory is not in the copy and is
+not changed by an install. Uninstall removes the copies too.
+
 By the way, if you only want to install it and not open the chat yet, run `Start_ANI` with `--install-only`
 from a terminal. And once it is installed, the **ANI** icon on your desktop only opens the chat.
 

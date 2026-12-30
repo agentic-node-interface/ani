@@ -115,6 +115,8 @@ done
 rm -f "$GOVDIR/skip"
 # The version before the last upgrade, kept so it could come back (upgrade.sh), and what a cut-off upgrade left.
 for d in previous previous.new failed back; do rm -rf "$HOME/.local/share/ani/governor.$d"; done
+# The copies install.sh keeps of the governor it replaced (governor-backup-<version>-<time>, task 30da149b).
+rm -rf "$HOME/.local/share/ani"/governor-backup-*
 rmdir "$GOVDIR/tools" "$GOVDIR/searxng" "$GOVDIR" "$HOME/.local/share/ani" 2>/dev/null
 # The permissions the person set with ani-permissions.
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/ani/permissions"

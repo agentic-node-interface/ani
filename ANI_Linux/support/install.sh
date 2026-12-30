@@ -275,6 +275,26 @@ Download ANI again from https://github.com/agentic-node-interface/ani"
       || fail "This download has a file ANI's signed release does not ($f). Download ANI again."
   done
 fi
+# Installing again over an earlier ANI: keep a copy of the governor files in place first, so an install that fails or
+# is not wanted can be undone from disk (task 30da149b; an install over gonk's 12-30 governor left only the old image
+# tag). The copy is $GOVDIR's folder, beside it, as governor-backup-<old version>-<time>; the newest ANI_KEEP_BACKUPS
+# (3 by default) are kept. To go back: move governor away, rename the copy to governor, and `podman untag
+# localhost/ani-governor:latest`; the next start then pulls (signed, by the copy's governor.ref) or builds the
+# governor that matches the copy (run_pod.sh). Memory and key are never in it; they live in Podman volumes and are not
+# touched by an install. Uninstall removes the copies.
+KEEP_BACKUPS=${ANI_KEEP_BACKUPS:-3}
+case "$KEEP_BACKUPS" in ""|*[!0-9]*) KEEP_BACKUPS=3 ;; esac
+if [ -f "$GOVDIR/run_pod.sh" ]; then
+  BDIR=$(dirname "$GOVDIR"); OLDV=$(version_of "$GOVDIR/manifest.json" 2>/dev/null); OLDV=${OLDV:-unknown}
+  B="$BDIR/governor-backup-$OLDV-$(date +%Y%m%dT%H%M%S)"
+  if [ -e "$B" ]; then n=2; while [ -e "$B.$n" ]; do n=$((n+1)); done; B="$B.$n"; fi   # two installs in one second
+  cp -R "$GOVDIR" "$B" >> "$LOG" 2>&1 || { rm -rf "$B"; fail "ANI could not keep a copy of the version already installed, so nothing was replaced. Is the disk full?"; }
+  note "kept a copy of the governor already installed (version $OLDV) in $B"
+  # Newest first by the time in the name (fixed width, so a plain sort orders them, whatever the version); the rest go.
+  ls -d "$BDIR"/governor-backup-* 2>/dev/null | while read -r d; do echo "${d##*-} $d"; done | sort -r |
+    awk -v k="$KEEP_BACKUPS" 'NR > k { sub(/^[^ ]* /, ""); print }' | while read -r d; do
+      rm -rf "$d" && note "removed an older governor copy, $d (keeping the newest $KEEP_BACKUPS)"; done || true
+fi
 note "governor files into $GOVDIR"
 mkdir -p "$GOVDIR"
 for f in $GOV_FILES; do mkdir -p "$GOVDIR/$(dirname "$f")" && tr -d '\r' < "$HERE/governor/$f" > "$GOVDIR/$f" \

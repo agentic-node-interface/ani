@@ -569,7 +569,7 @@ sdownload() {  # sdownload [image version] : this version as a signed download i
   for f in uninstall.sh get_model.sh get_age.sh ani_chat.sh ani_chat.py chat_window.sh; do cp "$HERE/$f" "$PUB/"; done
 }
 sinstall() {  # runs the download's install.sh against the stand-in podman; HOME and DEST are $H3; output in $S/out
-  rm -rf "$H3"; mkdir -p "$H3"; rm -f "$S/calls"
+  [ -n "${KEEP_HOME:-}" ] || { rm -rf "$H3"; mkdir -p "$H3"; }; rm -f "$S/calls"   # KEEP_HOME=1: install again over it
   [ -n "${PRE_ADULT:-}" ] && mkdir -p "$H3/.config/ani" && echo confirmed=yes > "$H3/.config/ani/adult-confirmed"
   [ -n "${PRE_ASK:-}" ] && mkdir -p "$H3/.config/ani" && : > "$H3/.config/ani/ask-adult"
   HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" ANI_TEST_DEST="$H3" ANI_TEST_UNAME_S=Linux ANI_TEST_UNAME_M=x86_64 \
@@ -610,6 +610,28 @@ si_uninstall() { sdownload; sinstall || return 1
   HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" sh "$PUB/uninstall.sh" > "$S/out" 2>&1
   [ ! -e "$G3" ] && [ ! -e "$CFG3" ] && has "rmi $COSIGN"; }
 check "Uninstall after a signed install: the governor files and the pinned cosign image are removed, Podman's settings never touched" si_uninstall
+# Installing again keeps a copy of the governor it replaces (task 30da149b), the newest ANI_KEEP_BACKUPS (3), and says so.
+A3="$H3/.local/share/ani"; L3="$H3/state/install.log"   # ANI_TEST_DEST puts the log in DEST/state
+copies() { ls -d "$A3"/governor-backup-* 2>/dev/null; }
+si_backup() { sdownload; sinstall || return 1
+  [ -z "$(copies)" ] || { echo "a copy on a first install"; return 1; }
+  echo old > "$G3/marker"; KEEP_HOME=1 sinstall; rc=$?; [ "$rc" = 0 ] || { echo "reinstall rc $rc"; return 1; }
+  B1=$(copies); [ "$(echo "$B1" | wc -l)" = 1 ] || { echo "copies: $B1"; return 1; }
+  case "$B1" in "$A3/governor-backup-$CURV-20"[0-9][0-9]*T*) ;; *) echo "name $B1"; return 1 ;; esac
+  [ "$(cat "$B1/marker")" = old ] && [ -f "$B1/run_pod.sh" ] && [ -f "$B1/files.txt" ] || { echo "copy incomplete"; return 1; }
+  grep -qF "kept a copy of the governor already installed (version $CURV) in $B1" "$L3" || { echo "not in the log"; return 1; }
+  for i in 1 2 3; do KEEP_HOME=1 sinstall || return 1; done
+  [ "$(copies | wc -l)" = 3 ] && [ ! -e "$B1" ] && grep -qF "removed an older governor copy, $B1" "$L3" || { echo "kept: $(copies)"; return 1; }
+  rm -f "$G3/marker"   # not ANI's file: the uninstaller leaves unknown files, and with them the folder
+  HOME="$H3" S="$S" PATH="$T/lbin:$T/bin:$PATH" sh "$PUB/uninstall.sh" > "$S/out" 2>&1
+  [ -z "$(copies)" ] && [ ! -e "$G3" ] || { echo "uninstall left: $(copies)"; return 1; }; }
+check "Install over an earlier ANI: a copy of the old governor is kept as governor-backup-<version>-<time> and named in the log, the newest 3 kept, uninstall removes them" si_backup
+si_backup_fail() { sdownload; sinstall || return 1
+  echo old > "$G3/marker"; cp "$G3/run_pod.sh" "$S/run_pod.before"; echo "# old" >> "$G3/run_pod.sh"; chmod a-w "$A3"
+  KEEP_HOME=1 sinstall; rc=$?; chmod u+w "$A3"
+  [ "$rc" = 1 ] && grep -q "could not keep a copy of the version already installed, so nothing was replaced" "$S/out" &&
+    tail -n 1 "$G3/run_pod.sh" | grep -qx "# old" && [ -z "$(copies)" ]; }
+check "Install over an earlier ANI where the copy cannot be made: stops before replacing anything" si_backup_fail
 # 18 or older (Phil 2026-12-24, task e4e794b8): asked once before anything changes, the answer kept on this computer.
 AF3="$H3/.config/ani/adult-confirmed"
 adult_install() {  # adult_install <answer typed, or "-" for no keyboard> : sinstall with the question really asked
