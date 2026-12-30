@@ -54,8 +54,11 @@ ENTRY_CHARS = 220       # each of those lines is cut to this length
 NO_NAME = ("You do not know their name yet. If they ask, say they have not told you yet and that you will remember it if "
            "they tell you. Never say you are unable to store information about them.")
 # A miss is the worse error (the model then says it cannot store information); a false catch adds one line for one
-# turn. Probed on 28 should-catch and 16 plain lines (gonk review 6fc1b06f).
-ASKS_ABOUT_ME = re.compile(r"\bmy (?:\w+ )?names?\b(?! for\b)|\bwho(?:'m| am(?! i supposed\b)| is this| i am)\b|"
+# turn. Probed on 28 should-catch and 16 plain lines (gonk review 6fc1b06f). "my <word> name(s)" counts only with a
+# name word (real, full, first...) or on a question, so "my kids names are hard" is not a catch (gonk review ba867d98).
+_ASKS = r"(?:\?|^\W*(?:what|what's|whats|who|how|which|do|did|does|can|could|will|would|tell|say|remind)\b)"
+ASKS_ABOUT_ME = re.compile(r"\bmy (?:(?:real|full|first|last|middle|given|family|legal|actual|proper|own|user|screen|pet) )?"
+                           r"names?\b(?! for\b)|^(?=.*" + _ASKS + r").*\bmy \w+ names?\b(?! for\b)|\bwho(?:'m| am(?! i supposed\b)| is this| i am)\b|"
                            r"\bcall(?:ed)? me\b|\bi(?:'m| am) called\b(?! to\b)|\bam i called\b|"
                            r"\bwhat (?:did|have) i (?:tell|told|say|said)\b|\bhave we (?:met|talked|spoken|chatted)\b|"
                            r"\b(?:a|your) memory\b|\bmy (?:data|info|information|details|chats?)\b.{0,20}\b(?:stored|saved|kept)\b|"
