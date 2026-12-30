@@ -141,5 +141,18 @@ check("who made you is still ANI's own line", governor.own_answer("Who made you?
 for q in ("Where can I find the source code for Firefox?", "Is Linux open source?", "What license is GPL?",
           "how do I view page source", "where can I get my code reviewed", "what is the MIT license?"):
     check("not ANI's code: %r" % q, governor.own_answer(q, "en") is None, governor.own_answer(q, "en"))
+# Names array (task 898da257): with Bob on the list the scripted introduction says "I also go by Bob."; unasked, that
+# sentence goes with the introduction it follows, asked, it stays.
+_real_names = governor.identity.names
+governor.identity.names = lambda: ["ANI", "Bob"]
+try:
+    LONG = "I am ANI, a chatbot running on your computer. I also go by Bob. Paris is the capital of France."
+    got = run(LONG)
+    check("names: unasked, 'I also go by Bob.' goes with the introduction", got == "Paris is the capital of France.", got)
+    got = run("I am ANI, a chatbot running on your computer. I also go by Bob.", asked=True)
+    check("names: asked, 'I also go by Bob.' stays", got == "I am ANI, a chatbot running on your computer. I also go by "
+          "Bob.", got)
+finally:
+    governor.identity.names = _real_names
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

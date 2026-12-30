@@ -121,6 +121,11 @@ check("names: no 'From now on' / 'My name is' muddle", "From now on" not in out 
 check("names: no leftover one-turn note on the next turns", NOTE % "Bob" not in sysmsg(0) and NOTE % "Bob" not in sysmsg(1))
 check("names: the list is in array order, every turn after", all(
       "This is your list of names: ANI, Bob. Any of them is acceptable." in sysmsg(i) for i in (0, 1)), sysmsg(1)[:300])
+# Phil 12-28 20:46: asked its name, "I'm ANI, but I also go by Bob" (replay 12-30 row 24, task 898da257)
+check("names: the scripted introduction says the other names too", "I am ANI, a chatbot running on your computer. I also "
+      "go by Bob. What I can do" in sysmsg(1) and sysmsg(1).count("I also go by") == 1, sysmsg(1)[:900])
+check("names: one name, no 'also go by' line", governor.also_line(["ANI"]) == ""
+      and governor.also_line(["ANI", "Bob", "Sol"]) == "I also go by Bob and Sol.")
 check("names: 'I'll call you Bob' is not saved as a fact about the person",
       not any("Bob" in json.dumps(f) for f in gov.mem.facts), gov.mem.facts)
 

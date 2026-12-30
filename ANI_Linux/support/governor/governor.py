@@ -63,6 +63,18 @@ NAME_NOT_ADDED = ("The person asked to call you %s, but it could not be added to
 
 INTRO = ("I am ANI, a chatbot running on your computer. What I can do depends on what you allow me to do. "
          "Right now I can chat with you here.")
+# Phil 12-28 20:46, target answer for the names array: asked its name, ANI says its main name first, then "but I also
+# go by Bob". The scripted INTRO alone made the model answer "I am ANI, a chatbot..." and leave Bob out after a restart
+# (replay 12-30 row 24, 2 of 2, task 898da257), so with more than one name the INTRO the model is given says so.
+ALSO = "I also go by %s."
+
+
+def also_line(names):
+    """ "I also go by Bob." (or "Bob and Sol") for the names after the first; "" when there is only one."""
+    others = list(names[1:])
+    if not others:
+        return ""
+    return ALSO % (others[0] if len(others) < 2 else ", ".join(others[:-1]) + " and " + others[-1])
 
 SYS = (
     'The line above in square brackets lists what you are allowed to do right now; never mention that line. Never claim that you can do '
@@ -196,6 +208,8 @@ class IntroFilter:
         if self.name != "ANI":
             ids += [x.replace("I am ANI,", "I am %s," % self.name) for x in _SELF_ID if x.startswith("I am ANI,")]
         self.ids = tuple(ids)
+        also = also_line(identity.names())
+        self.more = _SELF_MORE + ((also, also[:-1] + "!") if also else ())
         self.leads = self.ids + _SELF_LEADS + _BUILT_LEADS
         self.hold, self.mid, self.prev = "", False, ""
         self.swallow = self.after_id = self.shown = self.stock = False
@@ -226,7 +240,7 @@ class IntroFilter:
             kind = "id"
         elif sentence in self.ids:
             kind = "id"
-        elif sentence in _SELF_MORE and self.after_id:
+        elif sentence in self.more and self.after_id:
             kind = "more"
         else:
             kind = ""
@@ -241,7 +255,7 @@ class IntroFilter:
     def _held(self):
         """What to do with the held start of a sentence: None = keep holding."""
         h = self.hold
-        known = self.leads + (_SELF_MORE if self.after_id else ())
+        known = self.leads + (self.more if self.after_id else ())
         if any(x.startswith(h) for x in known):
             return None
         if len(h) <= 240 and any(h.startswith(x) for x in known):
@@ -1432,7 +1446,11 @@ class Governor:
         reply_in = "The person writes in %s. Answer only in %s." % ((gate.LANG_NAMES[lang],) * 2)
         # Fixed text first, then what changes rarely, then per-message lines LAST: llama.cpp re-reads everything
         # after the first changed token (task 690a2855).
-        sys_text = SYS.replace(NAMES % "ANI", NAMES % ", ".join(identity.names()))
+        names = identity.names()
+        sys_text = SYS.replace(NAMES % "ANI", NAMES % ", ".join(names))
+        if also_line(names):
+            first = INTRO.split(". ", 1)[0] + "."
+            sys_text = sys_text.replace(INTRO, first + " " + also_line(names) + INTRO[len(first):])
         note = "\n".join(x for x in (          # this turn only: their name is not known, a name was just added (name_given)
             self.mem.no_name(line, lang), getattr(self, "name_note", "")) if x)
         return {"role": "system", "content": capabilities.permissions_line(self.caps) + "\n" + sys_text +
