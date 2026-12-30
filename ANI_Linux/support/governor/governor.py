@@ -1195,6 +1195,7 @@ def restated(line, prev=""):
 
 
 # The governor's own reasons for a refusal the model wrote about one of ANI's governed things (refusal.py, task 5d2d290b).
+NOT_WORKING = "not working right now: "      # capabilities.py's prefix; NET_WHY/FILES_WHY "other" already say "off right now"
 NET_WHY = {"off": "My internet is turned off. To turn it on, say: turn on the internet.",
            "owner": "My internet is turned off, and only the owner of this computer can turn it on.",
            "other": "My internet is off right now: %s.",
@@ -1553,6 +1554,7 @@ class Governor:
         """The governor's own reason and way forward about one of ANI's governed things, from its own state."""
         if kind == "internet":
             on, why = (tuple(self.net()) + ("",))[:2]
+            why = why[len(NOT_WORKING):] if why.startswith(NOT_WORKING) else why    # not "off right now: not working right now"
             if on:
                 return NET_WHY["on"]
             if why == "turned off":
@@ -1560,6 +1562,7 @@ class Governor:
             return NET_WHY["other"] % (why or "I could not check it")
         if kind == "files":
             on, why = (tuple(self.caps.get("files") or (False, "")) + ("",))[:2]
+            why = why[len(NOT_WORKING):] if why.startswith(NOT_WORKING) else why
             return FILES_WHY["on"] if on else FILES_WHY["off"] if why == "turned off" else FILES_WHY["other"] % (
                 why or "I could not check it")
         return COMPUTER_WHY

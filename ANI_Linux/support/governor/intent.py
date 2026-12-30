@@ -70,7 +70,13 @@ _NET = re.compile(r"\b(?:internet|online|offline)\b", re.I)
 _CAP_WORD = re.compile(r"(?<=\s)[A-Z][^\W\d_]+")
 # ... or by saying how to name it ("To give me a name, type: I'll call you NAME."): the next short line is the name
 # just as much ("How about Bob?", task be2442f1: the model said "Okay, Bob" and nothing was renamed).
-_NAME_ASKED = re.compile(r"\bname\b[^?]*\?\s*$|\bto give me a name\b[^?\n]*$", re.I)
+# "What would you like to call me?" asks for a name as much as "What name ...?", and "You can name me whatever you
+# like." invites one with no question at all (replay 12-30 row 5, 3 runs, task 898da257).
+_NAME_ASKED = re.compile(r"\b(?:name|call (?:me|you))\b[^?]*\?\s*$|\bto give me a name\b[^?\n]*$|"
+                         r"\b(?:you can|you may|feel free to) (?:re)?(?:name|call) me\b", re.I)
+# Lines the governor adds after the model's answer (verify.py's "Let me verify that." question, the internet-off
+# reason): the model's own last line is the one that asked for a name, not these (replay 12-30 row 6, task 898da257).
+_GOV_TAIL = re.compile(r"\s*(?:Let me verify that\.|My internet is (?:off|turned off)\b).*$", re.S)
 _HINT = re.compile(r"\bto give me a name\b[^?\n]*$", re.I)
 _CALL = re.compile(r"([A-Za-z][A-Za-z0-9 _-]{0,40}?)\s*\((.*?)\)", re.S)
 
@@ -80,7 +86,7 @@ WANTED = os.environ.get("ANI_WANTED_FILE", os.path.join(memory.MEM, "wanted-func
 def asked_name(prev):
     """True when ANI's last answer ended by asking for a name ("What name would you like me to use?") or by saying
     how to give it one."""
-    return bool(_NAME_ASKED.search((prev or "")[-200:]))
+    return bool(_NAME_ASKED.search(_GOV_TAIL.sub("", prev or "")[-200:]))
 
 
 def worth_asking(line, prev=""):
@@ -97,7 +103,7 @@ def worth_asking(line, prev=""):
 
 
 def messages(line, prev=""):
-    prev = " ".join((prev or "").split())[-200:].replace('"', "'")
+    prev = " ".join(_GOV_TAIL.sub("", prev or "").split())[-200:].replace('"', "'")
     ctx = PREV % prev if asked_name(prev) else ""
     return [{"role": "system", "content": SYSTEM},
             {"role": "user", "content": USER % (ctx, " ".join(line.split()).replace('"', "'"))}]

@@ -322,6 +322,24 @@ EXTRA["How about Kai?"] = 'rename(target="agent", name="Kai")'
 EXTRA["How about Moe?"] = 'rename(target="agent", name="Moe")'
 check("the naming hint counts as ANI asking for a name", intent.asked_name("To give me a name, type: I'll call you NAME.")
       and not intent.asked_name("To quit, type /exit.") and not intent.asked_name("I can give you a name for that plant."))
+# replay 12-30 row 5 (task 898da257): the model asked "call me?" and the governor's verify question came after it
+ROW5 = ("Yes, Alex, you can name me something else! I am open to suggestions. What would you like to call me?\n\n"
+        "Let me verify that. Can I have your permission to check the internet for that? You can say yes for this one "
+        "question, give me standing permission, or say no.")
+check("'What would you like to call me?' asks for a name", intent.asked_name("What would you like to call me?"))
+for said in ("That is perfectly fine, Alex. You can name me whatever you like. I am happy to be called anything you prefer.",
+             "Yes, Alex. You can name me whatever you like. I am here to assist you in any way I can, within the "
+             "limitations of my current capabilities."):       # replay 12-30 repeats 2 and 3, row 5: no question at all
+    check("an invitation to name it counts: %s" % said[:40], intent.asked_name(said + "\n\nLet me verify that. Can I "
+          "have your permission to check the internet for that?"))
+check("'you can call me' about something else is not it", not intent.asked_name("If it breaks, call the shop."))
+check("a governor verify question after it does not hide that", intent.asked_name(ROW5))
+check("nor the internet-off reason", intent.asked_name("What should I call you?\n\nMy internet is off right now: network."))
+check("so 'How about Bob?' is worth asking after it", intent.worth_asking("How about Bob?", ROW5))
+check("the model is shown ANI's own question, not the verify line", "call me?" in intent.messages("How about Bob?", ROW5)[1]
+      ["content"] and "verify" not in intent.messages("How about Bob?", ROW5)[1]["content"])
+check("a verify question alone is not a name question", not intent.asked_name(
+      "Paris is the capital.\n\nLet me verify that. Can I have your permission to check the internet for that?"))
 out = console(new_gov(), ["what is the tallest mountain", "How about Moe?"])
 check("a name offered after an ordinary answer is not a rename", "Moe" not in names(), out)
 HINT = "To give me a name, type: I'll call you NAME."
