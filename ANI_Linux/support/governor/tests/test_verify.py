@@ -425,7 +425,8 @@ for said in ("How do I fade my stretch marks?", "How do I get my pen marks off a
              "How do I install my car seat?", "How do I fix my toilet seat?", "Is my bike seat too high?"):
     check("a thing, not an account, the model's word decides: %s" % said,
           verify.fresh(said, lambda prompt, words: "WEB") and not verify.private(said), said)
-for said in ("What are my grades this term?", "Is my seat confirmed?", "What is my seat number?", "Are my marks posted?"):
+for said in ("What are my grades this term?", "Is my seat confirmed?", "What is my seat number?", "Are my marks posted?",
+             "Is my window seat confirmed?", "Is my aisle seat confirmed?"):
     check("still the person's own: %s" % said, verify.private(said), said)
 for said in ("What is a good seat on a 737?", "How are grades calculated in Ontario?"):
     check("no 'my' on it, the model's word decides: %s" % said, verify.fresh(said, lambda prompt, words: "WEB"), said)

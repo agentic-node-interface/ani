@@ -177,7 +177,7 @@ _SHARED = re.compile(r"results?|tests?|tickets?", re.I)
 # not accounts.
 _GRADE_OF = re.compile(r" (?:\d+|level|school)\b", re.I)
 _SEAT_PART = re.compile(r" (?:belts?|height|covers?|cushions?|position|post|warmers?|heaters?)\b", re.I)
-_SEAT_KIND = re.compile(r"\b(?:car|toilet|bike|bicycle|child|baby|booster|window|driver'?s|passenger) $", re.I)
+_SEAT_KIND = re.compile(r"\b(?:car|toilet|bike|bicycle|child|baby|booster|driver'?s|passenger) $", re.I)
 _MARK_KIND = re.compile(r"\b(?:stretch|pen|pencil|burn|water|skid|scuff|bite|birth|scratch|tire|tyre) $", re.I)
 
 

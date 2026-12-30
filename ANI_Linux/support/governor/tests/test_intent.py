@@ -359,9 +359,9 @@ ASK = "Can I name you something else?"
 NOQ = "Yes, of course. I am happy to help."      # an answer that says nothing about a name
 check("the person's own 'can I name you something else?' counts, whatever ANI said", intent.asked_name(NOQ, ASK)
       and intent.worth_asking("How about Bob?", NOQ, ASK) and "call" not in NOQ)
-for q in ("what should I call you?", "Could I call you something else?", "may I rename you?", "can i give... no. Can I call you by a different name?"):
+for q in ("can I name you something else?", "Could I call you something else?", "may I rename you?", "can i give... no. Can I call you by a different name?"):
     check("person asks to name ANI: %s" % q, intent.asked_name("", q))
-for q in ("can I call you later?", "can you call me Bob?", "Can I name my cat Bob?", "what should I call my dog?", ""):
+for q in ("what should I call you?", "What can I call you?", "Can I call you?", "can I call you later?", "can you call me Bob?", "Can I name my cat Bob?", "what should I call my dog?", ""):
     check("not a naming question: %r" % q, not intent.asked_name(NOQ, q))
 check("ANI's answer goes to the model when the person asked", "happy to help" in intent.messages("How about Bob?", NOQ, ASK)[1]["content"])
 check("'How about Bob?' read as the person's name still names ANI after the person asked",
@@ -420,5 +420,11 @@ check("ask-back does not stop 'my name is Phil'", intent.accept("rename", {"targ
       "I'm ANI. What's your name?", "What should I call you?") == ("rename", {"target": "user", "name": "Phil"}))
 check("ANI asking for its own name still counts", intent.asked_name("Sure. What would you like to call me?", "can I name you something else?")
       and intent.asked_name("What name would you like me to use?"))
+# "What should I call you?" asks ANI's name: nothing after it renames ANI, ask-back or not (gonk 0.3.8 re-check 5cc0f888).
+for said, line, nm in (("I'm ANI, a chatbot running on your computer. Nice to meet you!", "Phil", "Phil"),
+                       ("You can call me ANI.", "Thanks, Sam", "Sam")):
+    for tgt in ("user", "agent"):
+        check("'What should I call you?' -> %r -> %r as %s renames nothing" % (said, line, tgt),
+              intent.accept("rename", {"target": tgt, "name": nm}, line, said, "What should I call you?") is None)
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

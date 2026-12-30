@@ -85,9 +85,12 @@ _NAME_ASKED = re.compile(r"\b(?:name|call me)\b[^?]*\?\s*$|\bto give me a name\b
 # the next short line is the name, whatever ANI's answer said (trailblazer 12-30 run3 row 5: the answer had no
 # question and "How about Bob?" was taken as the person's name). Keyed on the person's words, not ANI's wording.
 _ASKS_TO_NAME = re.compile(
-    r"\b(?:can|could|may|should|shall) i (?:re)?(?:name|call) you"
-    r"(?: (?:something|anything)(?: else)?| (?:by )?(?:a |another |a different |a new )?name)?\s*\?\s*$|"
-    r"\bwhat (?:should|can|could|may|shall) i (?:re)?(?:name|call) you\b", re.I)
+    # Not a bare "what should I call you?" / "can I call you?": those mostly ASK ANI's name (or offer a phone call),
+    # and "Phil" / "Thanks, Sam" after ANI's "You can call me ANI." renamed ANI (gonk 0.3.8 re-check 5cc0f888).
+    r"\b(?:can|could|may|should|shall) i (?:"
+    r"rename you(?: (?:something|anything)(?: else)?| (?:by )?(?:a |another |a different |a new )?name)?|"
+    r"(?:name|call) you (?:(?:something|anything)(?: else)?|(?:by )?(?:a |another |a different |a new )?name))"
+    r"\s*\?\s*$", re.I)
 # ANI's answer ends by asking the PERSON's name back ("I'm ANI. What's your name?", "And you?"): the next short line
 # is the person's name, never ANI's, even when the person's own line was "What should I call you?" (which mostly
 # asks ANI's name, not to rename it; trailblazer review of f3b72d7, 12-30).
