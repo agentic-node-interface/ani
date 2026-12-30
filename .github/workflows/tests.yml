@@ -97,6 +97,9 @@ jobs:
       - name: ANI name pickup in the 14 languages
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_names.py
+      - name: A liking is saved only when stated outright (never the opposite of what was said)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_negated_facts.py
       - name: Rogue-AI hook (event log without chat text, host checker stops the model, report link)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_events.py

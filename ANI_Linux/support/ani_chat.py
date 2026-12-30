@@ -210,6 +210,31 @@ NOT_THESE = ("that", "it", "this", "that's", "it's")
 LIKE_RE = re.compile(r"\bi (?:really |also |do not |don't |don\u2019t |dont )?"
                      r"(?:like|love|prefer|enjoy|hate|dislike)\b[^.!?\n]{2,80}", re.I)
 KEEP_RE = re.compile(r"\bremember(?: that|:)\s+([^\n]{3,120})", re.I)
+# A liking is saved only when the person states it outright (task 9da6060f). The words before it in the same sentence
+# must not turn it round or hand it to someone else: "I don't think I like cold weather" was saved as "I like cold
+# weather", and so were "it's not that I like ...", "nobody thinks I like ..." and "my wife says I like ...".
+LIKE_LEAD_NO_RE = re.compile(r"n't\b|\b(?:not|never|nobody|no one|none|hardly|barely|dont|cant|wouldnt|think|thinks|"
+                             r"thought|say|says|said|saying|tell|tells|told|believe|believes|guess|suppose|doubt|"
+                             r"wonder|claim|claims|pretend|wish|if|whether|unless|used to|ask|asks|asked)\b", re.I)
+# "I hate it": what "it" was is not in the line, so the saved fact would mean nothing later.
+LIKE_BARE_RE = re.compile(r"(?:it|that|this|them|those|these|him|her|you)\W*", re.I)
+LIKE_VERB_RE = re.compile(r"\b(?:like|love|prefer|enjoy|hate|dislike)\b\s*", re.I)
+
+
+def find_like(text):
+    """The first liking or dislike the person states outright in `text`, or "". Skipped: one asked as a question,
+    one turned round or reported by the words before it, and one about a bare "it"."""
+    for m in LIKE_RE.finditer(text):
+        if text[m.end():m.end() + 1] == "?":
+            continue
+        lead = re.split(r"[.!?\n]", text[:m.start()])[-1]
+        if LIKE_LEAD_NO_RE.search(lead):
+            continue
+        said = m.group(0)
+        if LIKE_BARE_RE.fullmatch(said[LIKE_VERB_RE.search(said).end():].strip()):
+            continue
+        return said
+    return ""
 
 
 def rejected_name(text, wrong):
@@ -249,9 +274,8 @@ def find_facts(text):
     if m:
         found.append(("note", one_line(m.group(1)).rstrip(".!")))
     elif not text.strip().endswith("?"):
-        m = LIKE_RE.search(text)
-        if m:
-            said = one_line(m.group(0))
+        said = one_line(find_like(text))
+        if said:
             found.append(("note", said[:1].upper() + said[1:]))
     return found
 
