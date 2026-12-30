@@ -210,12 +210,19 @@ NOT_THESE = ("that", "it", "this", "that's", "it's")
 LIKE_RE = re.compile(r"\bi (?:really |also |do not |don't |don\u2019t |dont )?"
                      r"(?:like|love|prefer|enjoy|hate|dislike)\b[^.!?\n]{2,80}", re.I)
 KEEP_RE = re.compile(r"\bremember(?: that|:)\s+([^\n]{3,120})", re.I)
-# A liking is saved only when the person states it outright (task 9da6060f). The words before it in the same sentence
-# must not turn it round or hand it to someone else: "I don't think I like cold weather" was saved as "I like cold
-# weather", and so were "it's not that I like ...", "nobody thinks I like ..." and "my wife says I like ...".
-LIKE_LEAD_NO_RE = re.compile(r"n't\b|\b(?:not|never|nobody|no one|none|hardly|barely|dont|cant|wouldnt|think|thinks|"
-                             r"thought|say|says|said|saying|tell|tells|told|believe|believes|guess|suppose|doubt|"
-                             r"wonder|claim|claims|pretend|wish|if|whether|unless|used to|ask|asks|asked)\b", re.I)
+# A liking is saved only when the person states it outright (task 9da6060f). "I don't think I like cold weather" was
+# saved as "I like cold weather", and so were "it's not that I like ...", "nobody thinks I like ..." and "my wife says
+# I like ...". The rule (gonk's review): the liking must open its clause. After the last "but" or ";" of the sentence
+# only short openers may stand before it ("honestly", "well", "no,"). Words before an "and" or a comma are let through
+# when they carry none of the turning or reporting words below ("my sister is Ann and I like jazz").
+LIKE_OPENERS = frozenset("no yes yeah yep nope well oh ok okay and also honestly actually so now personally really "
+                         "frankly still plus anyway look listen hey hi hello lol".split())
+LIKE_CLAUSE_RE = re.compile(r";|\bbut\b", re.I)
+LIKE_JOIN_RE = re.compile(r",|\band\b", re.I)
+LIKE_LEAD_NO_RE = re.compile(r"n't\b|\b(?:not|never|nobody|no one|none|hardly|barely|dont|cant|wouldnt|isnt|think|"
+                             r"thinks|thought|say|says|said|saying|tell|tells|told|believe|believes|guess|suppose|"
+                             r"doubt|wonder|claim|claims|assume|assumes|pretend|wish|false|untrue|if|whether|unless|"
+                             r"used to|ask|asks|asked)\b", re.I)
 # "I hate it": what "it" was is not in the line, so the saved fact would mean nothing later.
 LIKE_BARE_RE = re.compile(r"(?:it|that|this|them|those|these|him|her|you)\W*", re.I)
 LIKE_VERB_RE = re.compile(r"\b(?:like|love|prefer|enjoy|hate|dislike)\b\s*", re.I)
@@ -223,12 +230,15 @@ LIKE_VERB_RE = re.compile(r"\b(?:like|love|prefer|enjoy|hate|dislike)\b\s*", re.
 
 def find_like(text):
     """The first liking or dislike the person states outright in `text`, or "". Skipped: one asked as a question,
-    one turned round or reported by the words before it, and one about a bare "it"."""
+    one that does not open its clause (turned round or reported by the words before it), and one about a bare "it"."""
+    text = text.replace("\u2019", "'")
     for m in LIKE_RE.finditer(text):
         if text[m.end():m.end() + 1] == "?":
             continue
-        lead = re.split(r"[.!?\n]", text[:m.start()])[-1]
-        if LIKE_LEAD_NO_RE.search(lead):
+        clause = LIKE_CLAUSE_RE.split(re.split(r"[.!?\n]", text[:m.start()])[-1])[-1]
+        parts = LIKE_JOIN_RE.split(clause)
+        before, opener = " ".join(parts[:-1]), parts[-1]
+        if LIKE_LEAD_NO_RE.search(before) or not set(re.findall(r"[^\W\d_]+", opener.lower())) <= LIKE_OPENERS:
             continue
         said = m.group(0)
         if LIKE_BARE_RE.fullmatch(said[LIKE_VERB_RE.search(said).end():].strip()):

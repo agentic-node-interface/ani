@@ -60,6 +60,13 @@ SAVED = [
     ("It rained. I hate cold weather", "I hate cold weather"),
     ("I never said that. I prefer tea", "I prefer tea"),
     ("I don't like cold weather, I like warm weather", "I don't like cold weather, I like warm weather"),
+    # a "but" starts a new clause: what stood before it no longer turns the liking round (gonk's review)
+    ("Nobody believes me, but I hate cold weather", "I hate cold weather"),
+    ("I'm not a morning person, but I love coffee", "I love coffee"),
+    ("I’m not a morning person but honestly I love coffee", "I love coffee"),
+    ("My wife says I am odd; I like winter", "I like winter"),
+    ("My sister is Ann, I like jazz", "I like jazz"),
+    ("Well, to be fair. Yes, I enjoy long walks", "I enjoy long walks"),
 ]
 # Turned round, reported, asked or about a bare "it": nothing is saved, and never the opposite.
 NOT_SAVED = [
@@ -76,6 +83,16 @@ NOT_SAVED = [
     "I never said I like cold weather",
     "I used to like cold weather but now I hate it",
     "It isn't true that I like cold weather",
+    "It isn’t that I like cold weather",          # curly apostrophe, as phones type it (gonk's review)
+    "It's false that I like cold weather",
+    "People assume I love snow",
+    "Everyone knows I love snow",                       # no turning word at all: it does not open its clause
+    "She said that, honestly, I like winter",
+    "My wife says, well, I like winter",
+    "She thinks, well, I like winter",
+    "They think, honestly, I like winter",
+    "She doesn’t agree that, honestly, I like winter",
+    "I don't think so, and I like to say I love snow",
     "We used to joke that I like the cold",
     "I hate it",
     "I love that!",
@@ -108,8 +125,9 @@ if os.name != "nt":
     check("the model is shown the dislike as said", "They told you: I hate cold weather" in shown, shown[:200])
     m.save_turn("I don't think I like cold weather", "OK.")
     shown = memory.Memory().for_model()
-    # Only the saved lines: the excerpt of the last chat below them repeats the person's own sentence word for word.
-    check("no opposite line joins it later", "They told you: I like cold weather" not in shown, shown[:300])
+    # the last chat's own words are shown too ("Person: I don't think I like ..."), so look at the fact lines only
+    check("no opposite fact joins it later", "They told you: I like cold weather" not in shown
+          and "They told you: I hate cold weather" in shown, shown[:300])
 
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
