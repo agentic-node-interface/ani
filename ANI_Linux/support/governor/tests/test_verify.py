@@ -448,5 +448,15 @@ for said in ("my bank's hours today", "Is my flight on strike?", "Is my car part
     check("the door on the noun itself still opens: %s" % said,
           verify.fresh(said, lambda prompt, words: "WEB") and not verify.fresh(said, lambda prompt, words: "PRIVATE"), said)
 
+# --- row 5, every 0.3.9 replay: a question about ANI's own name asked for internet permission
+for said in ("can I name you something else?", "Can I call you something else?", "What should I call you?",
+             "Can I rename you?", "What is your name?", "Who are you exactly?"):
+    check("about ANI, not the world: %s" % said, not verify.candidate(said), said)
+    check("never checked, whatever the model says: %s" % said, not verify.fresh(said, lambda prompt, words: "WEB"), said)
+for said in ("Who won the game last night?", "What is the name of the new pope?",
+             "What are you hearing about the transit strike in Toronto?", "What are you seeing for the Bitcoin price today?",
+             "Who are you picking to win the Super Bowl this year?", "Did the bank call you about the rate change today?"):
+    check("still a fact about the world: %s" % said, verify.candidate(said), said)
+
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

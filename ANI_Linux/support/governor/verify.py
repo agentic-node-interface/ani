@@ -107,9 +107,20 @@ this those to true up us was we were what when where which who whom whose why wi
 think said say says going ever""".split())
 
 
+# A question about ANI's own name is about ANI, not the world: "can I name you something else?" asked for internet
+# permission on every replay (row 5, 0.3.9).
+# "What are you hearing about the strike?" and "Did the bank call you?" stay world questions (trailblazer 7a82f59d).
+_ANIS_NAME = re.compile(
+    r"\b(?:(?:can|could|may|should|shall|will|would) (?:i|we) (?:\w+ ){0,2}?(?:name|call|rename) you\b|"
+    r"what (?:should|shall|do|can|could|may) (?:i|we) call you\b|"
+    r"\byour (?:own |real |new )?name\b|"
+    r"(?:who|what) are you(?: (?:exactly|really|anyway|called))?\s*(?:[.?!]|\Z))", re.I)
+
+
 def candidate(line):
     line = (line or "").strip()
-    return len(line.split()) >= 3 and not line.startswith("/") and not _WRITING.match(line)
+    return (len(line.split()) >= 3 and not line.startswith("/") and not _WRITING.match(line)
+            and not _ANIS_NAME.search(line))
 
 
 _NAME = re.compile(r"(?<=[^.!?\s] )(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b)[A-Z][a-z]")
