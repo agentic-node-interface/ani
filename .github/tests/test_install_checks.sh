@@ -349,6 +349,21 @@ gm_parts() { for d in ANI_Mac ANI_Windows; do cmp -s "$HERE/get_model.sh" "$ROOT
   grep -q -- '-e MORE="$MORE"' "$HERE/install.sh" && grep -q -- '-e MORE="$MORE"' "$ROOT/ANI_Mac/support/install.sh" &&
   grep -q -- '-e "MORE=$More"' "$ROOT/ANI_Windows/support/install.ps1"; }
 check "Split models: one get_model.sh for Linux, Mac and Windows, and every installer passes MORE to it" gm_parts
+# A model reused from an earlier install is checked like a download (gonk 2026-12-30): a damaged earlier copy is
+# downloaded again, never kept. get_model.sh runs here with /models and /old pointed at folders, and a stand-in wget.
+gm_old() {  # gm_old <old contents or ""> ; prints nothing, leaves $GM/m/model.gguf and $GM/calls
+  GM="$T/gm"; rm -rf "$GM"; mkdir -p "$GM/m" "$GM/o" "$GM/bin"
+  sed -e "s|/models|$GM/m|g" -e "s|/old/|$GM/o/|g" "$HERE/get_model.sh" > "$GM/get_model.sh"
+  printf 'good model\n' > "$GM/good"; [ -n "$1" ] && printf '%s\n' "$1" > "$GM/o/model.gguf"
+  printf '#!/bin/sh\necho "wget $*" >> "%s/calls"\nwhile [ $# -gt 1 ]; do [ "$1" = -O ] && cp "%s/good" "$2"; shift; done\n' "$GM" "$GM" > "$GM/bin/wget"
+  command -v sha256sum >/dev/null 2>&1 || printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' > "$GM/bin/sha256sum"
+  chmod +x "$GM/bin/"*
+  FILE=model.gguf URL=https://example.invalid/m SHA="$(if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$GM/good"; else shasum -a 256 < "$GM/good"; fi | cut -d" " -f1)" SIZE=11 MORE="" PATH="$GM/bin:$PATH" \
+    sh "$GM/get_model.sh" > "$GM/out" 2>&1; }
+gm_old_good() { gm_old "good model" && cmp -s "$GM/good" "$GM/m/model.gguf" && [ ! -e "$GM/calls" ] && [ ! -e "$GM/m/model.gguf.part" ]; }
+gm_old_bad() { gm_old "cut sho" && cmp -s "$GM/good" "$GM/m/model.gguf" && grep -q "^wget " "$GM/calls" && grep -q "did not check out" "$GM/out"; }
+check "Model from an earlier install, intact: reused, nothing downloaded" gm_old_good
+check "Model from an earlier install, damaged: not kept, a fresh copy is downloaded and checked" gm_old_bad
 up_engine() { publish 9.9.9; sed -i.bak 's|^image=.*|image=ghcr.io/ggml-org/llama.cpp:light-b99999|' "$PUB/latest.txt"; installed; upgrade yes &&
   has "pull -q ghcr.io/ggml-org/llama.cpp:light-b99999" && grep -q "IMAGE='ghcr.io/ggml-org/llama.cpp:light-b99999'" "$INST/ani-chat"; }
 check "A version with a new chat engine: the engine image is pulled and used" up_engine

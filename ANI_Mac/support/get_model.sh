@@ -18,7 +18,10 @@ fetch() {  # fetch <file> <url> <sha256> <bytes>
     return 0; fi
   if [ -f "/old/$F" ]; then
     echo "  Found the AI model from an earlier install, reusing it."
-    cp "/old/$F" "$F.part" && mv "$F.part" "$F"; return $?
+    # Checked like a download: a cut-short or damaged earlier copy would otherwise count as "already here" for good.
+    cp "/old/$F" "$F.part" || return 1
+    if echo "$H  $F.part" | sha256sum -c - >&2; then mv "$F.part" "$F"; return $?; fi
+    rm -f "$F.part"; echo "  The earlier copy did not check out, downloading a fresh one."
   fi
   (
     # -T: wget otherwise waits forever on a stalled connection. -c resumes on each retry.
