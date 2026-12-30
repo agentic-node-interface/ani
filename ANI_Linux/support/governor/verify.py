@@ -151,33 +151,49 @@ _TO_ME = re.compile(r"\b(?:e-?mail(?:ed)?|text(?:ed)?|messag(?:e|ed)|call(?:ed)?
                     r"\b(?:did|have|has|am|was|will) (?:i|we) (?:got(?:ten)? |get |been |be |being )?"
                     r"(?:paid|charged|billed|refunded|invoiced|approved|accepted|scheduled|booked)\b", re.I)
 # A changing public fact about something the person calls theirs is not their account: the veto steps aside and the
-# model's one word decides, as for any other line. Three narrow doors only (gonk re-review 735bb2e5: one whole-line
-# list let "What interest rate is on my mortgage?" and "Is my credit card account closed?" through):
-#   a fact of the world that no account holds ("weather for my flight to Paris", "tax rate on my salary");
-#   opening times of a place the person uses, and only when the "my" noun IS that place ("Is my bank open?");
-#   a timetable or score that belongs to a school, team or line, not to the person ("my team's score tonight").
-_WORLD = re.compile(r"\b(?:weather|forecast|strikes?|striking|outage|recall(?:ed)?|tax rates?)\b", re.I)
-_HOURS = re.compile(r"\b(?:open|opens|opening|closed?|closes|closing|hours|holidays?)\b", re.I)
+# model's one word decides, as for any other line. The veto is the rule and each door is tied to the "my" noun
+# itself, never to a word somewhere in the line (gonk re-reviews 735bb2e5, 0bb123a3: a line-wide word list let
+# "What interest rate is on my mortgage?" and "Did the outage lose my payment?" through). A line with the person as
+# the receiver ("Did anyone email me?") has no door at all. The doors:
+#   the noun is a place or service (bank, flight) and the public word sits right on it: "Is my bank open on Boxing
+#   Day?", "my bank's holiday hours", "outage at my bank", "weather for my flight to Paris", "my flight on strike";
+#   "tax rate on my salary": the rate is the country's, not the person's;
+#   a timetable owned by a school, team or line ("my kids' school schedule", "my bus schedule"); results, tests
+#   and tickets only when the owner is written as one ("my team's results"), since "my school results" are grades.
 _PLACE = re.compile(r"bank|flights?", re.I)
-_THEIRS = re.compile(r"\b(?:school|team|league|club|class|bus|train|transit|church|gym)(?:'s|s')?\b", re.I)
-_SHARED = re.compile(r"schedule|calendar|results?|tests?|tickets?|roster", re.I)
+_AFTER = re.compile(r"(?:'s)?(?: airline| branch)?(?: is| are| still| be| will be)* (?:(?:open|closed)(?! to\b)|opens|opening|"
+                    r"closes|closing|(?:holiday |opening |business )?hours|on strike|striking)\b", re.I)
+_BEFORE = re.compile(r"\b(?:hours|holidays?|outage|strikes?|weather|forecast) (?:of|at|for|on) $", re.I)
+_TAXED = re.compile(r"\btax rates? (?:on|for) $", re.I)
+_EARNED = re.compile(r"salary|wages", re.I)
+_OWNER = r"\b(?:school|team|league|club|class|bus|train|transit|church)"
+_THEIRS = re.compile(_OWNER + r"(?:'s|s')? $", re.I)
+_THEIRS_S = re.compile(_OWNER + r"(?:'s|s') $", re.I)
+_TIMES = re.compile(r"schedule|calendar|roster", re.I)
+_SHARED = re.compile(r"results?|tests?|tickets?", re.I)
+
+
+def _public(line, found):
+    """One "my <noun>" in the line, and whether it is about the world, not the person's own account."""
+    owner, noun = found.group(1), found.group(2)
+    before, after = line[:found.start()], line[found.end():]
+    if _PLACE.fullmatch(noun) and not owner:
+        return bool(_AFTER.match(after) or _BEFORE.search(before))
+    if _EARNED.fullmatch(noun) and not owner:
+        return bool(_TAXED.search(before))
+    if _TIMES.fullmatch(noun):
+        return bool(_THEIRS.search(owner))
+    if _SHARED.fullmatch(noun):
+        return bool(_THEIRS_S.search(owner))
+    return False
 
 
 def private(line):
     """True when the line asks about the person's own accounts ("Did my refund arrive?", "Did anyone email me?")."""
     line = line or ""
-    if _WORLD.search(line):
-        return False
     if _TO_ME.search(line):
         return True
-    for found in _MINE.finditer(line):
-        owner, noun = found.group(1), found.group(2)
-        if _PLACE.fullmatch(noun) and _HOURS.search(line):
-            continue
-        if _SHARED.fullmatch(noun) and _THEIRS.search(owner):
-            continue
-        return True
-    return False
+    return any(not _public(line, found) for found in _MINE.finditer(line))
 
 
 def fresh(line, choose):

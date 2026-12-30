@@ -415,5 +415,22 @@ for said in ("What is my team's score tonight?", "When does my kids' school sche
     check("not an account, the model's word decides: %s" % said,
           verify.fresh(said, lambda prompt, words: "WEB") and not verify.fresh(said, lambda prompt, words: "PRIVATE"), said)
 
+# --- gonk re-check 0bb123a3: every door is tied to the "my" noun, none to a word somewhere in the line
+for said in ("What is the tax rate on my last paycheque?", "Did my refund get held up by the postal strike?",
+             "Is my order delayed by the storm forecast?", "Was my flight refund affected by the recall?",
+             "Did the outage lose my payment?", "Is my account affected by the outage?",
+             "What tax rate did they charge on my invoice?", "Did the weather delay my package?",
+             "Is my prescription part of the recall?", "Is my flight confirmation still open?",
+             "Is my bank open to giving me a loan?", "What are my school results?", "What are my class test results?",
+             "Did my team tickets arrive?", "Is my gym membership schedule charged?", "Text me the weather forecast",
+             "Is my bank open and what is my balance?", "weather for my flight and is my refund in?"):
+    check("a public word elsewhere in the line opens no door: %s" % said,
+          not verify.fresh(said, lambda prompt, words: "WEB"), said)
+for said in ("my bank's hours today", "Is my flight on strike?", "Is my car part of the recall?",
+             "Is my bank closed for the holiday?", "Is there an outage at my bank?", "What are my team's results?",
+             "Is my bank still open?", "When is my bank branch closing today?"):
+    check("the door on the noun itself still opens: %s" % said,
+          verify.fresh(said, lambda prompt, words: "WEB") and not verify.fresh(said, lambda prompt, words: "PRIVATE"), said)
+
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
