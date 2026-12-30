@@ -1264,7 +1264,8 @@ _NOT_REMARK = re.compile(
     r"summari[sz]e|repeat|list|tell|show|explain|remind)\b|\b(?:earlier|before|first|whole|again|everything)\b", re.I)
 
 
-_PERSONAL = re.compile(r"\b(?:i|i'm|me|my|we|us|our|you|your|you're)\b", re.I)
+# "that", "this", "it" and thanks point at the chat itself ("that was wrong", "thanks a lot"), as I/you do.
+_PERSONAL = re.compile(r"\b(?:i|i'm|me|my|we|us|our|you|your|you're|that|that's|this|it|it's|thanks|thank)\b", re.I)
 
 
 def remark(line):

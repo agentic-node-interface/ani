@@ -124,11 +124,18 @@ _ANIS_NAME = re.compile(
 _PROPER_INSIDE = re.compile(r"(?<=[^.!?\s] )(?!I\b|I'|ANI\b|Ani\b)[A-Z]\w*")
 
 
+# The name itself is asked or stated, whoever else is named in the line: "Hey Bob, what is your name?" (ANI renamed
+# Bob and addressed by it), "My friend Dave asked what your name is". These stay ANI's own, not an internet check.
+_ASKS_NAME = re.compile(r"\bwhat(?:'s| is| was)? your (?:own |real |new )?name\b|"
+                        r"\byour (?:own |real |new )?name (?:is|was)\b(?! listed)|\btell (?:me|us|him|her|them) your\b", re.I)
+
+
 def about_anis_name(line):
     m = _ANIS_NAME.search(line)
     if not m:
         return False
-    if "your" in m.group(0).lower() and "name" in m.group(0).lower() and _PROPER_INSIDE.search(line[:m.start()]):
+    if ("your" in m.group(0).lower() and "name" in m.group(0).lower() and _PROPER_INSIDE.search(line[:m.start()])
+            and not _ASKS_NAME.search(line)):
         return False
     return True
 

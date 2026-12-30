@@ -310,7 +310,8 @@ for said in ("what was my first question", "why did you say that earlier", "summ
     check("a question without its question mark is not a remark: %s" % said, not governor.remark(said))
 for said in ("the weather in Paris", "bitcoin price today", "score of the leafs game"):
     check("a typed fact query is not a remark (gonk on 0.3.10): %s" % said, not governor.remark(said))
-for said in ("You crashed", "ok thanks", "Thanks, Sam", "I like you", "nice one"):
+for said in ("You crashed", "ok thanks", "Thanks, Sam", "I like you", "nice one", "that was wrong", "thanks a lot",
+             "it is not working"):
     check("still a remark: %s" % said, governor.remark(said))
 
 print("\n%s" % ("all passed" if not failed else "%d FAILED" % failed))

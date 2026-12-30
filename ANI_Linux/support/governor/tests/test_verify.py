@@ -454,7 +454,9 @@ for said in ("can I name you something else?", "Can I call you something else?",
              "what's your real name", "Did you change your name?",
              # trailblazer on 1f35cc4: typed lowercase, or asking what the name means
              "is your name bob", "why is your name ani", "What does your name mean?", "what does your name stand for",
-             "is your name short for something"):
+             "is your name short for something",
+             # trailblazer on 55c12ed: another name in the line, but the name itself is asked or stated
+             "Hey Bob, what is your name?", "My friend Dave asked what your name is", "So Phil says your name is Bob"):
     check("about ANI, not the world: %s" % said, not verify.candidate(said), said)
     check("never checked, whatever the model says: %s" % said, not verify.fresh(said, lambda prompt, words: "WEB"), said)
 for said in ("Who won the game last night?", "What is the name of the new pope?",
