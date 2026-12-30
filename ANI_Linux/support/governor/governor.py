@@ -1229,6 +1229,29 @@ INTENT_LINES = {"quit": "how can I quit?", "stop": "how can I stop your program?
 VERSION_ASK_LINE = "what version are you?"
 
 
+def _note_rule(text):
+    return re.escape(text).replace("%s", ".+")
+
+
+# A paragraph that is one of the governor's own notes, whole: the model is never sent these in its history, or it
+# writes them itself and the governor adds its own after (UAT 12-30 rows 20/21: "My internet is off right now: ..."
+# twice in one answer, task edc94d42). The model's own wording ("My internet is off, and I ...") is not one.
+_GOV_NOTE = re.compile("(?:%s)" % "|".join(_note_rule(t) for t in (
+    list(NET_WHY.values()) + list(FILES_WHY.values()) + [COMPUTER_WHY])), re.S)
+
+
+def without_notes(text):
+    """The text without whole paragraphs that are the governor's notes, and with no paragraph twice in a row."""
+    out = []
+    for p in (text or "").split("\n\n"):
+        if _GOV_NOTE.fullmatch(p.strip()) or p.strip() == CURRENCY_NOTE or p.strip().startswith(refusal.FALLBACK[:60]):
+            continue
+        if out and p.strip() and p.strip() == out[-1].strip():
+            continue
+        out.append(p)
+    return "\n\n".join(out)
+
+
 # --- the chat -----------------------------------------------------------------------------------------------------
 def trimmed(history):
     kept, size = [], 0
@@ -1246,6 +1269,9 @@ def trimmed(history):
             verify.own_words(m["content"]) != m["content"] else m for m in kept]
     kept = [dict(m, content=without_heading(m["content"])) if m["role"] == "assistant" and
             _HEAD_START in m["content"].lower() else m for m in kept]
+    # Nor the governor's notes after an answer (why_note, currency_note): it copies them too (task edc94d42).
+    kept = [dict(m, content=without_notes(m["content"])) if m["role"] == "assistant" and
+            without_notes(m["content"]) != m["content"] else m for m in kept]
     # An answer that was only the governor's lines (its search heading too: gonk review ba867d98) is left out with
     # its question, so the turns still alternate and the model is never sent an empty answer of its own.
     gone = {i for i, m in enumerate(kept) if m["role"] == "assistant" and not m["content"].strip()}
@@ -2920,7 +2946,8 @@ def _chat(gov):
                     answer = verify_answer(gov, line, answer, lang)     # "Let me verify that." (task 1250eded)
                     # "I can't look that up" needs no reason once the governor has looked, or asked to.
                     for note in (currency_note(answer), gov.why_note(answer, lang=lang, line=line) if answer == said else ""):
-                        if note:                    # a refusal always says why (why_note, task 5d2d290b)
+                        if note and note not in answer:      # a refusal always says why (why_note, task 5d2d290b),
+                            # once: not again when the model already wrote that very note (task edc94d42)
                             print("\n\n" + note, end="")
                             answer += "\n\n" + note
                 tool = getattr(gov, "last_tool", (None, ""))

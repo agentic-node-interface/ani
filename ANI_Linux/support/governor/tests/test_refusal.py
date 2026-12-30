@@ -272,5 +272,27 @@ for q in ("What are you built on?", "Which model are you?", "Are you Gemma?", "W
           "What model am I talking to?", "Which model is answering me?"):
     check("%r: the governor's own line" % q, governor.own_answer(q, "en") == "I am ANI, built on the Gemma model from Google.")
 
+# Task edc94d42 (UAT 12-30 rows 20/21): the governor's notes are never sent back to the model in its history, or it
+# copies them and the governor's own note follows, the same line twice in one answer.
+NET = "My internet is off right now: network: no answer within 2 seconds."
+ANS = "I cannot look that up.\n\n" + NET + "\n\nLet me verify that. I can't check the internet right now."
+check("without_notes drops the governor's internet note", governor.without_notes(ANS) ==
+      "I cannot look that up.\n\nLet me verify that. I can't check the internet right now.")
+check("and the other notes", governor.without_notes("Hi.\n\n" + governor.CURRENCY_NOTE + "\n\n" + governor.COMPUTER_WHY
+      + "\n\n" + governor.NET_WHY["off"] + "\n\n" + governor.FILES_WHY["other"] % "x" + "\n\n" + refusal.FALLBACK) == "Hi.")
+check("but keeps the model's own wording about it", governor.without_notes(
+      "I am unable to print anything. My internet is off, and I do not have a printer.") ==
+      "I am unable to print anything. My internet is off, and I do not have a printer.")
+check("and a note inside a paragraph of the model's", NET in governor.without_notes("So: " + NET + " Sorry."))
+check("a paragraph twice in a row is said once", governor.without_notes("A.\n\nB.\n\nB.\n\nC.") == "A.\n\nB.\n\nC.")
+HIST = [{"role": "user", "content": "how much do planners cost?"}, {"role": "assistant", "content": ANS},
+        {"role": "user", "content": "ok"}]
+check("trimmed() sends the model its answer without the note", NET not in json.dumps(governor.trimmed(HIST))
+      and "I cannot look that up." in json.dumps(governor.trimmed(HIST)))
+ONLY = [{"role": "user", "content": "q"}, {"role": "assistant", "content": NET}, {"role": "user", "content": "next"}]
+check("an answer that was only a note goes with its question", governor.trimmed(ONLY) == [ONLY[-1]])
+src = open(governor.__file__, encoding="utf-8").read()
+check("a note the model already wrote is not added again", "if note and note not in answer:" in src)
+
 print("\n%s" % ("all passed" if not failed else "%d FAILED" % failed))
 sys.exit(1 if failed else 0)
