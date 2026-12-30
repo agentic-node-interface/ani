@@ -73,7 +73,9 @@ _CAP_WORD = re.compile(r"(?<=\s)[A-Z][^\W\d_]+")
 # "What would you like to call me?" asks for a name as much as "What name ...?", and "You can name me whatever you
 # like." invites one with no question at all (replay 12-30 row 5, 3 runs, task 898da257).
 _NAME_ASKED = re.compile(r"\b(?:name|call (?:me|you))\b[^?]*\?\s*$|\bto give me a name\b[^?\n]*$|"
-                         r"\b(?:you can|you may|feel free to) (?:re)?(?:name|call) me\b", re.I)
+                         # not "You can call me ANI.": that tells its name, it does not ask for one (trailblazer 12-30)
+                         r"\b(?:you can|you may|feel free to) (?:re)?name me\b|"
+                         r"\bcall me (?:whatever|anything|what(?:ever)? you)\b", re.I)
 # Lines the governor adds after the model's answer (verify.py's "Let me verify that." question, the internet-off
 # reason): the model's own last line is the one that asked for a name, not these (replay 12-30 row 6, task 898da257).
 _GOV_TAIL = re.compile(r"\s*(?:Let me verify that\.|My internet is (?:off|turned off)\b).*$", re.S)

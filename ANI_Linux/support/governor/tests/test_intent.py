@@ -333,6 +333,9 @@ for said in ("That is perfectly fine, Alex. You can name me whatever you like. I
     check("an invitation to name it counts: %s" % said[:40], intent.asked_name(said + "\n\nLet me verify that. Can I "
           "have your permission to check the internet for that?"))
 check("'you can call me' about something else is not it", not intent.asked_name("If it breaks, call the shop."))
+check("'You can call me ANI.' tells its name, it does not ask", not intent.asked_name("You can call me ANI.")
+      and not intent.asked_name("Okay, you can call me Bob. I also go by ANI."))
+check("'call me whatever you like' asks", intent.asked_name("Sure. Call me whatever you like."))
 check("a governor verify question after it does not hide that", intent.asked_name(ROW5))
 check("nor the internet-off reason", intent.asked_name("What should I call you?\n\nMy internet is off right now: network."))
 check("so 'How about Bob?' is worth asking after it", intent.worth_asking("How about Bob?", ROW5))
