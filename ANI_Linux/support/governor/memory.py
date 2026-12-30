@@ -57,6 +57,11 @@ NO_NAME = ("You do not know their name yet. If they ask, say they have not told 
 # turn. Probed on 28 should-catch and 16 plain lines (gonk review 6fc1b06f). "my <word> name(s)" counts only with a
 # name word (real, full, first...) or on a question, so "my kids names are hard" is not a catch (gonk review ba867d98).
 _ASKS = r"(?:\?|^\W*(?:what|what's|whats|who|how|which|do|did|does|can|could|will|would|tell|say|remind)\b)"
+# A line about an earlier chat: the end of that chat is given to the model even in the middle of this one (for_model).
+EARLIER_ASKED = re.compile(r"\b(?:earlier|before|last time|yesterday|last night|this morning|the other day|previous(?:ly)?|"
+                           r"again|(?:left|leave) off|pick up where|we (?:talked|spoke|chatted|discussed)|you (?:said|told|mentioned|asked)|"
+                           r"(?:did|have) (?:we|i|you) (?:talk|speak|chat|discuss|say|tell|ask|mention)\w*)\b", re.I)
+
 ASKS_ABOUT_ME = re.compile(r"\bmy (?:(?:real|full|first|last|middle|given|family|legal|actual|proper|own|user|screen|pet) )?"
                            r"names?\b(?! for\b)|^(?=.*" + _ASKS + r").*\bmy \w+ names?\b(?! for\b)|\bwho(?:'m| am(?! i supposed\b)| is this| i am)\b|"
                            r"\bcall(?:ed)? me\b|\bi(?:'m| am) called\b(?! to\b)|\bam i called\b|"
@@ -1004,8 +1009,12 @@ class Memory:
             return ""
         return NO_NAME
 
-    def for_model(self):
-        """The part of memory the model is given: facts first, then the most recent day. Kept small."""
+    def for_model(self, in_chat=False, line=""):
+        """The part of memory the model is given: facts first, then the most recent day. Kept small.
+        in_chat: this chat already has turns of its own. Then the end of the earlier chat is left out unless the line
+        asks about earlier chats or the person (EARLIER_ASKED, ASKS_ABOUT_ME): given on every turn, its old ANI lines
+        were copied into new answers ("You crashed" got "I am unable to print" from an earlier chat, UAT row 31, task
+        741cdc04). Facts, the digest and an older chat the person asked for are still given."""
         if self.state == "locked":
             return ("\n\nYou have memories from earlier chats with this person, but you cannot open them right "
                     "now. If the person asks about anything from earlier chats, including their name, say that you "
@@ -1037,7 +1046,9 @@ class Memory:
             for l in said:
                 ts, who, text = parse(l)
                 out.append("- %s (%s)" % (text, local(ts)))
-        if tail:
+        if in_chat and not (EARLIER_ASKED.search(line or "") or ASKS_ABOUT_ME.search(line or "")):
+            shown = []
+        elif tail:
             shown = [(self.recent_day, tail, "The end of your most recent earlier chat with them")]
         else:       # nothing in the last 24 hours: the most recent day, as before
             shown = [(self.recent_day, self.recent[-RECENT_ENTRIES:], "Your most recent earlier chat with them")]

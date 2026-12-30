@@ -114,9 +114,10 @@ _ANIS_NAME = re.compile(
     r"\b(?:(?:can|could|may|should|shall|will|would) (?:i|we) (?:\w+ ){0,2}?(?:name|call|rename) you\b|"
     r"what (?:should|shall|do|can|could|may) (?:i|we) call you\b|"
     # "your name" is ANI's name unless a place or listing follows it ("Is your name on the list for the Raptors
-    # game?", "I saw your name in the Toronto Star"; gonk + trailblazer on 0.3.10). A proper noun before it is
+    # game?", "I saw your name in the Toronto Star"; gonk + trailblazer on 0.3.10). Bare on/in/at is still ANI's:
+    # "What is your name on Discord?", "How do you say your name in French?" (gonk on 0.3.11). A proper noun before it is
     # checked in candidate() ("Did Apple copy your name?"). People type lowercase: no capital-letter test here.
-    r"\byour (?:own |real |new )?name\b(?!\s+(?:on|in|at|is listed|was listed|listed|appears?|appeared|shows? up|showed up|came up|comes up)\b)|"
+    r"\byour (?:own |real |new )?name\b(?!\s+(?:(?:on|in|at) (?:the|a)|is listed|was listed|listed|appears?|appeared|shows? up|showed up|came up|comes up)\b)|"
     r"(?:who|what) are you(?: (?:exactly|really|anyway|called))?\s*(?:[.?!]|\Z))", re.I)
 
 

@@ -111,6 +111,15 @@ n = view.overlay(P.for_person("sam", SAM))
 check("overlay: the turn joins what the model is given, and its facts are known",
       n == 2 and view.name() == "Samira" and "I like figs" in view.for_model()
       and "Person: my name is Samira and I like figs" in view.for_model(), view.for_model())
+# row 31 (task 741cdc04): with turns of its own, a chat is not given the end of the earlier chat again; it was copied
+check("in a chat with turns: no earlier-chat lines for a remark, the facts stay",
+      "Hello Samira" not in view.for_model(True, "You crashed") and "Person: my name" not in view.for_model(True, "You crashed")
+      and "I like figs" in view.for_model(True, "You crashed"), view.for_model(True, "You crashed"))
+for asked in ("what did we talk about earlier?", "Where did we leave off?", "What did you say last time?",
+              "do you remember me?"):
+    check("in a chat with turns, a question about earlier gets the earlier chat: %s" % asked,
+          "Hello Samira" in view.for_model(True, asked), view.for_model(True, asked))
+check("first turn: the end of the earlier chat is given as before", "Hello Samira" in view.for_model(False, "You crashed"))
 check("overlay writes nothing: no file made or changed, the store unchanged",
       tree(MEM) == before and not os.path.exists(os.path.join(MEM, "users", "sam")) and P.lines() == [q, a, u1])
 check("overlay twice does not double a line", view.overlay(P.for_person("sam", SAM)) == 0
