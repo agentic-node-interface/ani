@@ -845,7 +845,7 @@ VERSION_REPLY = ("I can't check whether I am the latest version: I have no inter
                  "again and run its installer. Your saved memory is kept.")
 INTERNET_ON = "I can't reach the internet here, and that can't be switched on yet. For now I can only chat."
 INTERNET_OFF = "I am already offline: I can't reach the internet on this computer."
-NAME_SAVED = "Thanks, %s, I'll remember your name. It's saved encrypted on this computer."
+NAME_SAVED = "Okay, %s, I'll remember your name."   # short (Phil 12-29 15:46)
 
 
 def valid_name(word):
@@ -1116,7 +1116,7 @@ def show_memory(mem, arg):
 
 def heading(first):
     # One line only (Phil 2026-12-24): name plus how to quit.
-    print("\n  ANI - Agentic Node Interface. Type a question and press Enter; /exit to quit.\n", flush=True)
+    print("\n  ANI - Agentic Node Interface.\n", flush=True)   # no hints (Phil 12-29 15:45)
 
 
 def main():
@@ -1197,7 +1197,6 @@ def _chat(mem):
                     sys.stdout.write(".")
             except (OSError, KeyboardInterrupt):
                 pass
-        print('\n  Type a question and press Enter. Type /exit to quit.')
     transcript_turn(mem)
     if KEEPING[0]:
         print("\n" + TRANSCRIPT_NOTE)

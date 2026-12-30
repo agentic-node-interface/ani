@@ -151,6 +151,9 @@ jobs:
       - name: Every refusal says why and what to do instead, enforced in the governor (test_refusal.py)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_refusal.py
+      - name: A question about something that changes is checked after the answer, and corrected with its source (test_verify.py)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_verify.py
       - name: Phone page (only one of the pair and ask boxes shows, fits the visible height)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_chat_page.py
