@@ -135,30 +135,49 @@ def quoted(text, most=300):
 # The person's own accounts are never searched for, whatever the model's one word says: measured, it sent 2 of 19
 # PRIVATE/ACT lines to WEB (gonk review 586aed1c). Plain code, before the model is asked. Two shapes (gonk review
 # ba867d98): "my <account noun>" and the person as the receiver ("Did anyone email me?", "Did I get paid yet?").
-_MINE = re.compile(r"\b(?:my|our) (?:[\w'-]+ ){0,2}(?:refunds?|orders?|bookings?|reservations?|bank|accounts?|balance|"
+_MINE = re.compile(r"\b(?:my|our) ((?:[\w'-]+ ){0,2})(refunds?|orders?|bookings?|reservations?|bank|accounts?|balance|"
                    r"e-?mails?|inbox|messages?|texts?|voicemails?|appointments?|prescriptions?|results?|packages?|"
                    r"parcels?|deliver(?:y|ies)|payments?|pay(?:cheque|check|slip|stub)?|salary|wages|invoices?|bills?|"
                    r"statements?|cards?|passwords?|tickets?|flights?|subscriptions?|claims?|applications?|tax(?:es)?|"
-                   r"calendar|schedule|shifts?|roster|credit(?: score| rating| report)?|score|chequing|checking|savings|"
+                   r"calendar|schedule|shifts?|roster|credit(?: score| rating| report)?|chequing|checking|savings|"
                    r"mortgage|loans?|pension|benefits|lab ?work|bloodwork|blood work|tests?|scans?|x-?rays?|records?|"
                    r"files?|documents?|photos?|contacts?|notes|reminders?|to-?do list|deposits?|transfers?|"
                    r"transactions?|charges?|medical records?|health records?)\b", re.I)
 _TO_ME = re.compile(r"\b(?:e-?mail(?:ed)?|text(?:ed)?|messag(?:e|ed)|call(?:ed)?|phoned?|wr(?:ite|ote|itten) to|"
                     r"wr(?:ite|ote)|sen[dt]|repl(?:y|ied) to|pa(?:y|id)|owe[sd]?|invoiced?|billed|charged?|refund(?:ed)?) "
-                    r"(?:me|us)\b|\b(?:letters?|mail|post|packages?|parcels?|messages?|e-?mails?|voicemails?|"
+                    r"(?:me|us)\b(?! (?:an? (?:taxi|cab|ride|uber|lyft)|(?:this|that|the|an?) (?:link|video|article|page))\b)|"
+                    r"\b(?:letters?|mail|post|packages?|parcels?|messages?|e-?mails?|voicemails?|"
                     r"deliver(?:y|ies)|anything) (?:for|to|addressed to) (?:me|us)\b|"
                     r"\b(?:did|have|has|am|was|will) (?:i|we) (?:got(?:ten)? |get |been |be |being )?"
                     r"(?:paid|charged|billed|refunded|invoiced|approved|accepted|scheduled|booked)\b", re.I)
-# A changing public fact about something the person calls theirs ("Is my bank open on Boxing Day?") is not their
-# account: the veto steps aside and the model's one word decides, as for any other line.
-_PUBLIC = re.compile(r"\b(?:open|opens|opening|closed?|closes|closing|hours|holidays?|rates?|weather|forecast|strikes?|"
-                     r"striking|outage|recall(?:ed)?)\b", re.I)
+# A changing public fact about something the person calls theirs is not their account: the veto steps aside and the
+# model's one word decides, as for any other line. Three narrow doors only (gonk re-review 735bb2e5: one whole-line
+# list let "What interest rate is on my mortgage?" and "Is my credit card account closed?" through):
+#   a fact of the world that no account holds ("weather for my flight to Paris", "tax rate on my salary");
+#   opening times of a place the person uses, and only when the "my" noun IS that place ("Is my bank open?");
+#   a timetable or score that belongs to a school, team or line, not to the person ("my team's score tonight").
+_WORLD = re.compile(r"\b(?:weather|forecast|strikes?|striking|outage|recall(?:ed)?|tax rates?)\b", re.I)
+_HOURS = re.compile(r"\b(?:open|opens|opening|closed?|closes|closing|hours|holidays?)\b", re.I)
+_PLACE = re.compile(r"bank|flights?", re.I)
+_THEIRS = re.compile(r"\b(?:school|team|league|club|class|bus|train|transit|church|gym)(?:'s|s')?\b", re.I)
+_SHARED = re.compile(r"schedule|calendar|results?|tests?|tickets?|roster", re.I)
 
 
 def private(line):
     """True when the line asks about the person's own accounts ("Did my refund arrive?", "Did anyone email me?")."""
     line = line or ""
-    return bool((_MINE.search(line) or _TO_ME.search(line)) and not _PUBLIC.search(line))
+    if _WORLD.search(line):
+        return False
+    if _TO_ME.search(line):
+        return True
+    for found in _MINE.finditer(line):
+        owner, noun = found.group(1), found.group(2)
+        if _PLACE.fullmatch(noun) and _HOURS.search(line):
+            continue
+        if _SHARED.fullmatch(noun) and _THEIRS.search(owner):
+            continue
+        return True
+    return False
 
 
 def fresh(line, choose):

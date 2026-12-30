@@ -1,11 +1,11 @@
 # ANI version source. The launcher fetches this file to see whether a newer ANI exists. Regenerate it with:
 #   sh ANI_Linux/support/governor/upgrade.sh publish > ANI_Linux/support/latest.txt
-version=0.3.4
+version=0.3.5
 base=https://raw.githubusercontent.com/agentic-node-interface/ani/main/ANI_Linux/support/
 image=ghcr.io/ggml-org/llama.cpp:light-b12921@sha256:e267d0ad694b513ee0270ea4b5354ca1478975956464d660e590a3e5986f4936
 file governor/Containerfile 6545ed376346453965d955d88839d15e60a2e39aad7cbd1ddaf68618ae5ea1ba
-file governor/manifest.json 3de3c1bf0aed47f845ac988efd9caa27bcf8d4461706d9c62345cda022dfe845
-file governor/release.txt 1300513b83dbf71d881ae7bf8c745b751a4a4cc9b21197a1da99e75af9b6d0b3
+file governor/manifest.json ac6b1438766aa496df0082cbe2218ff7887694d498565f959d4f152c0ab74c87
+file governor/release.txt 6a1e1042f13e667778fc4a2545a1ffbc79c0bfee26ed0e869280bcb1c1204d73
 file governor/capabilities.py a15e7848a81dde27200168a58e72cab3c9bf780a0ed17ef653eb4be9f1cc926a
 file governor/gate.py e6828c25375ee10af48f823cb5e62864399a39b4546960fb686335e4b44d4e36
 file governor/memory.py 285c76556411e2ce496d54696cf98538d1d0910aadb68cffda59a2376da6c6ea
@@ -34,7 +34,7 @@ file governor/selfrestart.py f1c6b82621585136b54508847c0574006649508a84c7a931666
 file governor/typeahead.py 502abbf253d38b8d0990a2e3c41710541a4e8d899ef36aa673bc15dd736777a4
 file governor/status.py 9feb7b5a29f20fd2cd543f4dc8a6c04f9a3f3bcfa70aee7b82201cd4df51689d
 file governor/refusal.py b2a17bc6eebb61824aaea5efbff8eef7e475173fc377ddeb688f2ccf04b18f42
-file governor/verify.py b7cb3658150d546af901218b670798c4f7c4cea7e92b0c55da5ee83e3f217205
+file governor/verify.py 0e7f62828610a1b589fd2991d3c44356d78fe796d0ca13e9db09e75ffb3318c4
 file governor/sla.py f5ffbefc11e3d7e60b42063a1469433864c2131ff3b3c5f4ff85b89b311ca16f
 file governor/sla.json 3bcf4dbc0e48103991c44bfbaaaea410732bdf2e722701e02b6eddbf4a32a9ca
 file governor/causes.py 4781b63b9bd958b17f7610bd5db2385c44ca98334f342c3e05c059d6f04910f2

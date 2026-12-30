@@ -402,5 +402,18 @@ got = governor.trimmed([{"role": "user", "content": "gold?"},
 check("trimmed(): an answer that was only the search heading is left out with its question, never sent empty", got == [
     {"role": "user", "content": "second"}, {"role": "assistant", "content": OWN}], got)
 
+# --- gonk re-review 735bb2e5: a public word anywhere in the line no longer lifts the veto from an account question
+for said in ("What interest rate is on my mortgage?", "Is my credit card account closed?", "Why was my account closed?",
+             "What rate is my savings account paying?", "Is my store order closed out?", "Did my holiday booking go through?",
+             "What are my opening hours on my shift schedule?", "Is my bank account open?", "What rate is on my loan?",
+             "Did anyone email me about the holiday hours?", "Who sent me this email?", "Did the school email me?"):
+    check("an account question with a public word in it is still the person's own: %s" % said,
+          not verify.fresh(said, lambda prompt, words: "WEB"), said)
+for said in ("What is my team's score tonight?", "When does my kids' school schedule start back?",
+             "Who sent me this link about whales?", "Call me a taxi tonight", "Is my bank closed tomorrow?",
+             "What are my bank's holiday hours?", "When does my bus schedule change this week?"):
+    check("not an account, the model's word decides: %s" % said,
+          verify.fresh(said, lambda prompt, words: "WEB") and not verify.fresh(said, lambda prompt, words: "PRIVATE"), said)
+
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
