@@ -47,7 +47,7 @@ def run(out_path, cases_path=os.path.join(HERE, "testset.json")):
         if reply is not None:
             answer, sent, tool, fixed = reply, [{"role": "user", "content": c["text"]}], (None, ""), True
         else:
-            sysmsg = gov.system(lang)
+            sysmsg = gov.system(lang, c["text"])
             sysmsg = dict(sysmsg, content=sysmsg["content"] + gov.tool_result(c["text"]))
             sent = [sysmsg, {"role": "user", "content": c["text"]}]
             answer, tool, fixed = governor.ask(sent, show=False), getattr(gov, "last_tool", (None, "")), False

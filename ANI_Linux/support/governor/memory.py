@@ -51,6 +51,11 @@ MAX_NAMES = 12
 NOT_NAME = "not-name"   # find_facts: the person said this name (or, "", the last one learned) is not theirs
 SELF_RE = re.compile(r"(?<![^\W_])(?:i|i'm|i've|i'd|i'll|im|my|mine|myself)(?![^\W_])", re.I)
 ENTRY_CHARS = 220       # each of those lines is cut to this length
+NO_NAME = ("You do not know their name yet. If they ask, say they have not told you yet and that you will remember it if "
+           "they tell you. Never say you are unable to store information about them.")
+ASKS_ABOUT_ME = re.compile(r"\bmy (?:\w+ )?names?\b|\bwho(?:'m| am| is this| i am)\b|\bcall(?:ed)? me\b|\bi(?:'m| am) called\b|"
+                           r"\b(?:know|about|recogni[sz]e|remember|forget|forgot|store|save|keep)\b.{0,40}\b(?:me|my|i)\b|"
+                           r"\b(?:do|can|will|did|could) you (?:\w+ )?(?:remember|store|save|forget)\b", re.I)
 
 # Wake-up rule (Phil, DECISIONS 2026-12-23 18:57, task f836944a): capture first, attribute after. What ANI hears
 # before it knows who spoke is saved AT ONCE under this tag, in /memory/unresolved/ (no person's folder), and moved
@@ -946,6 +951,15 @@ class Memory:
         for f in self.files() + checked:
             os.replace(f, os.path.join(aside, os.path.basename(f)))
 
+    def no_name(self, line, lang="en"):
+        """What the model is told while the person's name is not known, only on a turn that asks about them or ANI's
+        memory. Given on every turn, it was recited after unrelated answers ("I have not told you your name yet...")
+        and "I have searched the web for..." followed, with nothing searched (task 2ee88b5c: 31 of 80 answers).
+        ASKS_ABOUT_ME is English only, so a chat in another language is told on every turn, as before."""
+        if self.state == "locked" or self.names() or (lang == "en" and not ASKS_ABOUT_ME.search(line or "")):
+            return ""
+        return NO_NAME
+
     def for_model(self):
         """The part of memory the model is given: facts first, then the most recent day. Kept small."""
         if self.state == "locked":
@@ -995,9 +1009,6 @@ class Memory:
         # ANI does keep memory (Phil 2026-12-24: it answered "I am designed to not store personal information").
         how = ("You do remember: your chats with this person are saved, encrypted, on this computer, and you learn "
                "facts such as their name when they tell you (for example \"my name is ...\" or \"remember that ...\"). ")
-        if not any(parse(l)[1] == "name" for l in self.facts):
-            how += ("You do not know their name yet. If they ask, say they have not told you yet and that you will "
-                    "remember it if they tell you. Never say you are unable to store information about them.")
         if not out:
             return "\n\n" + how
         return ("\n\n" + "\n".join(out) + "\n\n" + how + "\nUse what you remember only when it helps the answer. "
