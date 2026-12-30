@@ -1221,6 +1221,9 @@ def trimmed(history):
     while kept and kept[0]["role"] != "user":
         kept.pop(0)
     # The model is never sent the governor's search heading from an earlier answer: it copies it (task 940e3c65).
+    # Nor what it said around a check of an answer (verify.own_words, task adc19b6f).
+    kept = [dict(m, content=verify.own_words(m["content"])) if m["role"] == "assistant" and
+            verify.own_words(m["content"]) != m["content"] else m for m in kept]
     return [dict(m, content=without_heading(m["content"])) if m["role"] == "assistant" and
             _HEAD_START in m["content"].lower() else m for m in kept]
 
@@ -2429,10 +2432,15 @@ def forget_facts(mem, words, ask=None):
     if sure.rstrip("\r\n") != "yes":
         print("\nNothing was forgotten.")
         return
+    n = 0
     try:
-        n = (mem.forget(found) if found else 0) + (store.forget(checked) if checked else 0)
+        n += mem.forget(found) if found else 0
+        n += store.forget(checked) if checked else 0
     except OSError:
         log("forget failed")
+        if n:                               # the first file was changed, the second could not be
+            print("\nI forgot %d of these %d. I could not change the rest, so I still remember them." % (n, many))
+            return
         print("\nI could not change my memory, so nothing was forgotten.")
         return
     log("forget %d facts" % n)              # how many, never which: the log has no chat text

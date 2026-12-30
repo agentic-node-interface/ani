@@ -114,7 +114,8 @@ starts_pod() {
   grep -q "GOVDIR='\$GOVDIR'" "$HERE/install.sh" && grep -q 'tr -d .* < "$HERE/launch.sh"' "$HERE/install.sh" &&
   grep -q 'GOV_FILES=$(sh "$HERE/governor/upgrade.sh" files' "$HERE/install.sh" && sh "$HERE/governor/upgrade.sh" files | grep -qx run_pod.sh &&
   grep -q 'podman build .*GOV_IMAGE' "$HERE/install.sh" &&
-  grep -q '^Exec=$BIN/ani-chat$' "$HERE/install.sh"
+  grep -q '^Exec=$BIN/ani-chat-window$' "$HERE/install.sh" && grep -q '^  echo "CHAT=.$BIN/ani-chat.*"$' "$HERE/install.sh" &&
+  grep -q '"$CHAT"' "$HERE/chat_window.sh"
 }
 check "Desktop launcher runs ani-chat, which starts governor/run_pod.sh; install builds the governor image" starts_pod
 
@@ -565,7 +566,7 @@ check "run_pod.sh: a missing governor image of a signed install is pulled by its
 H3="$T/home3"; CFG3="$H3/.config/containers"; G3="$H3/.local/share/ani/governor"
 sdownload() {  # sdownload [image version] : this version as a signed download in $PUB
   spublish "$CURV" "${1:-$CURV}"
-  for f in uninstall.sh get_model.sh get_age.sh ani_chat.sh ani_chat.py; do cp "$HERE/$f" "$PUB/"; done
+  for f in uninstall.sh get_model.sh get_age.sh ani_chat.sh ani_chat.py chat_window.sh; do cp "$HERE/$f" "$PUB/"; done
 }
 sinstall() {  # runs the download's install.sh against the stand-in podman; HOME and DEST are $H3; output in $S/out
   rm -rf "$H3"; mkdir -p "$H3"; rm -f "$S/calls"

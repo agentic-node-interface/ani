@@ -952,6 +952,7 @@ class Memory:
             return ("\n\nYou have memories from earlier chats with this person, but you cannot open them right "
                     "now. If the person asks about anything from earlier chats, including their name, say that you "
                     "have memories from before but cannot open them right now. This chat will not be remembered.")
+        import verify                   # here, not at the top: verify.py imports this file
         out = []
         known = []
         names = self.names()
@@ -988,6 +989,8 @@ class Memory:
                 out.append("%s, on %s:" % (title, local(parse(lines[0])[0], "%d %b %Y")))
                 for l in lines:
                     ts, who, text = parse(l)
+                    if who != "YOU":
+                        text = verify.own_words(text)       # not the governor's lines around a check (task adc19b6f)
                     out.append("%s: %s" % ("Person" if who == "YOU" else "ANI", text[:ENTRY_CHARS]))
         # ANI does keep memory (Phil 2026-12-24: it answered "I am designed to not store personal information").
         how = ("You do remember: your chats with this person are saved, encrypted, on this computer, and you learn "

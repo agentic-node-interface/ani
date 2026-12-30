@@ -319,5 +319,57 @@ answer, _ = api.ask(Q, "owner")
 check("API: internet off is only turned on at ANI's own window; nothing waits for a yes",
       "chat window" in answer and api._Gov.get("owner").asking is None, answer)
 
+# --- 5. what the model is sent of an earlier checked answer (live pod 2026-12-29, task adc19b6f) --------------------
+OWN = "The prime minister is Ana Example."
+FIX = "Ben Example is the prime minister since 21 October 2025."
+for sep in ("\n\n", " "):                 # the chat's own history, and a day file line
+    tails = {"agreed": sep.join((verify.CHECKING, verify.AGREED + "\nSources:\n  1. " + SRC)),
+             "not settled": sep.join((verify.CHECKING, verify.NOT_SETTLED)), "asked": verify.ASK,
+             "no link": verify.NO_LINK, "from memory": verify.FROM_MEMORY + " Only the owner can turn it on.",
+             "from an earlier check": "Checked on 29 Dec 2026."}
+    for what, tail in tails.items():
+        got = verify.own_words(OWN + sep + tail)
+        check("sent to the model without the governor's lines: %s (%r)" % (what, sep), got == OWN, got)
+    got = verify.own_words(sep.join((OWN, verify.CHECKING, verify.CORRECTION % FIX + "\nSources:\n  1. " + SRC)))
+    check("a corrected answer is sent as the correction, not as the wrong answer (%r)" % sep, got == FIX, got)
+check("an answer with no check in it is sent as it is", verify.own_words(OWN + " Let me verify that. It is.") ==
+      OWN + " Let me verify that. It is.")
+got = governor.trimmed([{"role": "user", "content": Q},
+                        {"role": "assistant", "content": OWN + "\n\n" + verify.CHECKING + "\n\n" + verify.AGREED}])
+check("trimmed(): the chat's history goes through it, the person's words do not", got == [
+    {"role": "user", "content": Q}, {"role": "assistant", "content": OWN}], got)
+fresh_memory()
+m = memory.Memory()
+m.save_turn(Q, OWN + "\n\n" + verify.CHECKING + "\n\n" + verify.AGREED)
+got = memory.Memory().for_model()
+check("after a restart the memory given to the model has the answer, not the governor's lines",
+      OWN in got and verify.LEAD not in got and verify.AGREED not in got, got[-400:])
+
+# --- 6. /forget when the second of the two files cannot be changed -------------------------------------------------
+class Half:
+    """A memory that forgets its fact; the checked store then fails."""
+    dir, on, state, can_save = MEM, True, "", True
+    writable = staticmethod(lambda: True)
+    matching_facts = staticmethod(lambda words: ["2026-12-29T00:00:00Z | said | I like the Aldara"])
+    forget = staticmethod(lambda found: len(found))
+    path = staticmethod(lambda name: os.path.join(MEM, name + ".age"))
+
+
+rec = {"t": "2026-12-29T00:00:00Z", "q": Q, "fact": "Aldara sank", "source": SRC, "recheck": "2027-01-05T00:00:00Z"}
+real = verify.Store.matching, verify.Store.forget
+
+
+def cannot(self, records):
+    raise OSError("read-only")
+
+
+verify.Store.matching, verify.Store.forget = (lambda self, typed: [rec]), cannot
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    governor.forget_facts(Half(), "Aldara", ask=lambda prompt: "yes")
+verify.Store.matching, verify.Store.forget = real
+check("/forget: one of two forgotten is said as that, never as nothing forgotten",
+      "I forgot 1 of these 2." in out.getvalue() and "nothing was forgotten" not in out.getvalue(), out.getvalue())
+
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
