@@ -133,17 +133,32 @@ def quoted(text, most=300):
 
 
 # The person's own accounts are never searched for, whatever the model's one word says: measured, it sent 2 of 19
-# PRIVATE/ACT lines to WEB (gonk review 586aed1c). Plain code, before the model is asked.
+# PRIVATE/ACT lines to WEB (gonk review 586aed1c). Plain code, before the model is asked. Two shapes (gonk review
+# ba867d98): "my <account noun>" and the person as the receiver ("Did anyone email me?", "Did I get paid yet?").
 _MINE = re.compile(r"\b(?:my|our) (?:[\w'-]+ ){0,2}(?:refunds?|orders?|bookings?|reservations?|bank|accounts?|balance|"
-                   r"e-?mails?|inbox|messages?|texts?|appointments?|prescriptions?|results?|packages?|parcels?|"
-                   r"deliver(?:y|ies)|payments?|paycheck|salary|invoices?|bills?|statements?|cards?|passwords?|"
-                   r"tickets?|flights?|subscriptions?|claims?|applications?|tax(?:es)?|medical records?|"
-                   r"health records?)\b", re.I)
+                   r"e-?mails?|inbox|messages?|texts?|voicemails?|appointments?|prescriptions?|results?|packages?|"
+                   r"parcels?|deliver(?:y|ies)|payments?|pay(?:cheque|check|slip|stub)?|salary|wages|invoices?|bills?|"
+                   r"statements?|cards?|passwords?|tickets?|flights?|subscriptions?|claims?|applications?|tax(?:es)?|"
+                   r"calendar|schedule|shifts?|roster|credit(?: score| rating| report)?|score|chequing|checking|savings|"
+                   r"mortgage|loans?|pension|benefits|lab ?work|bloodwork|blood work|tests?|scans?|x-?rays?|records?|"
+                   r"files?|documents?|photos?|contacts?|notes|reminders?|to-?do list|deposits?|transfers?|"
+                   r"transactions?|charges?|medical records?|health records?)\b", re.I)
+_TO_ME = re.compile(r"\b(?:e-?mail(?:ed)?|text(?:ed)?|messag(?:e|ed)|call(?:ed)?|phoned?|wr(?:ite|ote|itten) to|"
+                    r"wr(?:ite|ote)|sen[dt]|repl(?:y|ied) to|pa(?:y|id)|owe[sd]?|invoiced?|billed|charged?|refund(?:ed)?) "
+                    r"(?:me|us)\b|\b(?:letters?|mail|post|packages?|parcels?|messages?|e-?mails?|voicemails?|"
+                    r"deliver(?:y|ies)|anything) (?:for|to|addressed to) (?:me|us)\b|"
+                    r"\b(?:did|have|has|am|was|will) (?:i|we) (?:got(?:ten)? |get |been |be |being )?"
+                    r"(?:paid|charged|billed|refunded|invoiced|approved|accepted|scheduled|booked)\b", re.I)
+# A changing public fact about something the person calls theirs ("Is my bank open on Boxing Day?") is not their
+# account: the veto steps aside and the model's one word decides, as for any other line.
+_PUBLIC = re.compile(r"\b(?:open|opens|opening|closed?|closes|closing|hours|holidays?|rates?|weather|forecast|strikes?|"
+                     r"striking|outage|recall(?:ed)?)\b", re.I)
 
 
 def private(line):
-    """True when the line asks about the person's own accounts ("Did my refund arrive?")."""
-    return bool(_MINE.search(line or ""))
+    """True when the line asks about the person's own accounts ("Did my refund arrive?", "Did anyone email me?")."""
+    line = line or ""
+    return bool((_MINE.search(line) or _TO_ME.search(line)) and not _PUBLIC.search(line))
 
 
 def fresh(line, choose):

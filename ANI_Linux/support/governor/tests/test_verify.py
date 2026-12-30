@@ -386,5 +386,21 @@ got = governor.trimmed([{"role": "user", "content": "first"}, {"role": "assistan
 check("trimmed(): that answer is left out with its question, the turns still alternate", got == [
     {"role": "user", "content": "second"}, {"role": "assistant", "content": OWN}], got)
 
+# --- gonk review ba867d98: the veto was too narrow (the person as receiver) and too wide (public facts about "my" things)
+for said in ("Did I get paid yet?", "Did anyone email me?", "What is on my calendar today?", "What is my credit score?",
+             "When is my next shift?", "Has the money landed in my chequing", "Did the doctor send my lab work?",
+             "Is there a letter for me?", "Did Ana text me back?", "Was I charged twice?"):
+    check("the person's own accounts, wider: %s" % said, not verify.fresh(said, lambda prompt, words: "WEB"), said)
+for said in ("Is my bank open on Boxing Day?", "my bank hours today", "tax rate on my salary in Ontario",
+             "weather for my flight to Paris tomorrow", "Is my flight airline on strike?", "What is a good credit score?",
+             "Did the Leafs score last night?"):
+    check("a public fact is not vetoed, the model's word decides: %s" % said,
+          verify.fresh(said, lambda prompt, words: "WEB") and not verify.fresh(said, lambda prompt, words: "PRIVATE"), said)
+got = governor.trimmed([{"role": "user", "content": "gold?"},
+                        {"role": "assistant", "content": "I searched the web just now for gold price. Here is what I found:"},
+                        {"role": "user", "content": "second"}, {"role": "assistant", "content": OWN}])
+check("trimmed(): an answer that was only the search heading is left out with its question, never sent empty", got == [
+    {"role": "user", "content": "second"}, {"role": "assistant", "content": OWN}], got)
+
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
