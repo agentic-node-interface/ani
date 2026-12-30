@@ -1197,10 +1197,15 @@ def model_intent(text):
     return word if word in gate.INTENTS else "chat"
 
 
-def restated(line, prev=""):
+def you_prev(history):
+    """The person's own line before ANI's last answer, else "" (intent.asked_name keys on it)."""
+    return history[-2]["content"] if len(history) >= 2 and history[-2].get("role") == "user" else ""
+
+
+def restated(line, prev="", asked=""):
     """The person's line restated by the model as one line of pseudocode from the governor's menu (intent.py, task
     15bfb51d). Text only: the governor reads it and decides, nothing in it is run. "" when the model gives none."""
-    body = {"messages": intent.messages(line, prev), "temperature": 0, "max_tokens": 24, "stream": False}
+    body = {"messages": intent.messages(line, prev, asked), "temperature": 0, "max_tokens": 24, "stream": False}
     try:
         with status.calling("deep_intent"), post(body) as r:  # "Checking more closely... Ns" (task 4f8f48b8)
             return str(json.loads(r.read())["choices"][0]["message"]["content"])
@@ -1475,7 +1480,7 @@ class Governor:
             log("names: name added or already listed")
         return name
 
-    def intent_reply(self, line, prev="", again=None, away=False):
+    def intent_reply(self, line, prev="", again=None, away=False, asked=""):
         """A line no fixed rule took, that may still be a command to ANI (intent.worth_asking): the model restates
         it as one function call, and a call the governor has (intent.REGISTRY) and that fits the person's own words
         (intent.accept) gets the governor's own fixed handler. Returns (reply, "fixed") or None for "answer as usual".
@@ -1485,7 +1490,7 @@ class Governor:
         functions, with the answers that path already gives: the person's name is left to the usual answer (memory
         is read-only there), and stopping, the version and updating get the wording for someone who is not at the
         window."""
-        fn, args = intent.read(restated(line, prev))
+        fn, args = intent.read(restated(line, prev, asked))
         if not fn:
             log("intent: no call read -> answer as usual")
             return None
@@ -1493,7 +1498,7 @@ class Governor:
             when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             log("intent: wanted function %s (%s) -> answer as usual" % (fn, "listed" if intent.want(fn, when) else "not listed"))
             return None
-        call = intent.accept(fn, args, line, prev)
+        call = intent.accept(fn, args, line, prev, asked)
         if call is None:
             log("intent: %s -> answer as usual" % fn)
             return None
@@ -2878,9 +2883,10 @@ def _chat(gov):
         if reply is None and lang == "en" and p in ("who are you", "what are you"):
             reply = INTRO if gov.ani_name() == "ANI" else INTRO.replace("I am ANI,", "I am %s, an ANI," % gov.ani_name())
         if (reply is None and lang == "en" and not gov.replay and getattr(gov, "forced", None) is None
-                and not gov.name_note and intent.worth_asking(line, history[-1]["content"] if history else "")):
+                and not gov.name_note and intent.worth_asking(line, history[-1]["content"] if history else "",
+                                                              you_prev(history))):
             # No fixed rule took it, and it may be a command to ANI in the person's own wording (task 15bfb51d).
-            got = gov.intent_reply(line, history[-1]["content"] if history else "", again)
+            got = gov.intent_reply(line, history[-1]["content"] if history else "", again, asked=you_prev(history))
             reply = got[0] if got else None
         if reply is not None:
             answer = safetext.clean(reply)

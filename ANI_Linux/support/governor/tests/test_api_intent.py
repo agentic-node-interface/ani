@@ -53,7 +53,7 @@ with open(os.path.join(HERE, "fixtures", "intent_recorded.jsonl"), encoding="utf
     ROWS = [json.loads(l) for l in f if l.strip() and not json.loads(l)["prev"]]   # the API has no line before
 RECORDED = {r["line"]: r["raw"] for r in ROWS}
 EXTRA = {}
-governor.restated = lambda line, prev="": EXTRA.get(line, RECORDED.get(line, "none()"))
+governor.restated = lambda line, prev="", asked="": EXTRA.get(line, RECORDED.get(line, "none()"))
 SENT = []
 governor.ask = lambda messages, **kw: SENT.append(messages) or "MODEL"
 governor.pick_tool = lambda text: "none"

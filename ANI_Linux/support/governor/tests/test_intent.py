@@ -54,7 +54,7 @@ EXTRA = {}          # answers for lines that are not in the recording
 MODEL = []          # every message list sent to the stand-in model for a normal answer
 
 
-def fake_restated(line, prev=""):
+def fake_restated(line, prev="", asked=""):
     ASKED.append(line)
     if line in EXTRA:
         return EXTRA[line]
@@ -310,7 +310,7 @@ MODEL.clear()
 out = console(new_gov(), ["please stop your music"])
 check("code from the model is only text: nothing runs, nothing is listed, the model answers", len(MODEL) == 1
       and len(open(os.environ["ANI_WANTED_FILE"]).read().splitlines()) == 1, out)
-governor.restated = lambda line, prev="": ""
+governor.restated = lambda line, prev="", asked="": ""
 MODEL.clear()
 out = console(new_gov(), ["I want your name to be Zed"])
 check("no answer from the model for the restating: 'I want your name to be Zed' is still caught by the governor's"
@@ -337,12 +337,42 @@ check("'You can call me ANI.' tells its name, it does not ask", not intent.asked
       and not intent.asked_name("Okay, you can call me Bob. I also go by ANI."))
 check("'call me whatever you like' asks", intent.asked_name("Sure. Call me whatever you like."))
 check("a governor verify question after it does not hide that", intent.asked_name(ROW5))
-check("nor the internet-off reason", intent.asked_name("What should I call you?\n\nMy internet is off right now: network."))
+check("nor the internet-off reason", intent.asked_name("What would you like to call me?\n\nMy internet is off right now: network."))
+for said, line in (("What should I call you?", "Phil"), ("Would you like me to call you a taxi?", "Yes, Sam"),
+                   ("I can't call you, I have no phone. Can I help otherwise?", "No thanks, Bob")):
+    check("ANI asking about the person is no name question: %s" % said[:30], not intent.asked_name(said)
+          and intent.accept("rename", {"target": "agent", "name": line.split()[-1]}, line, said) is None)
+check("the model's own 'My internet is off' keeps its later question (gonk 7b2aa896)", intent.asked_name(
+      "Sure. My internet is off right now, so I cannot look that up. What would you like to call me?"))
+check("and with the governor's paragraph after it too", intent.asked_name(
+      "Sure. My internet is off right now, so I cannot look that up. What would you like to call me?\n\n"
+      "My internet is off right now: network."))
 check("so 'How about Bob?' is worth asking after it", intent.worth_asking("How about Bob?", ROW5))
 check("the model is shown ANI's own question, not the verify line", "call me?" in intent.messages("How about Bob?", ROW5)[1]
       ["content"] and "verify" not in intent.messages("How about Bob?", ROW5)[1]["content"])
 check("a verify question alone is not a name question", not intent.asked_name(
       "Paris is the capital.\n\nLet me verify that. Can I have your permission to check the internet for that?"))
+RUN3 = ("Yes, you can! I am open to suggestions. Please let me know what you would like to call me. I will try my "
+        "best to respond accordingly.\n\nLet me verify that. Can I have your permission to check the internet for that?")
+check("'what you would like to call me' mid-answer asks (12-30 run3 row 5)", intent.asked_name(RUN3))
+ASK = "Can I name you something else?"
+NOQ = "Yes, of course. I am happy to help."      # an answer that says nothing about a name
+check("the person's own 'can I name you something else?' counts, whatever ANI said", intent.asked_name(NOQ, ASK)
+      and intent.worth_asking("How about Bob?", NOQ, ASK) and "call" not in NOQ)
+for q in ("what should I call you?", "Could I call you something else?", "may I rename you?", "can i give... no. Can I call you by a different name?"):
+    check("person asks to name ANI: %s" % q, intent.asked_name("", q))
+for q in ("can I call you later?", "can you call me Bob?", "Can I name my cat Bob?", "what should I call my dog?", ""):
+    check("not a naming question: %r" % q, not intent.asked_name(NOQ, q))
+check("ANI's answer goes to the model when the person asked", "happy to help" in intent.messages("How about Bob?", NOQ, ASK)[1]["content"])
+check("'How about Bob?' read as the person's name still names ANI after the person asked",
+      intent.accept("rename", {"target": "user", "name": "Bob"}, "How about Bob?", NOQ, ASK) == ("rename", {"target": "agent", "name": "Bob"}))
+check("but 'call me Bob' after it names the person", intent.accept("rename", {"target": "user", "name": "Bob"}, "call me Bob", NOQ, ASK)
+      == ("rename", {"target": "user", "name": "Bob"}))
+check("without the person's question 'How about Bob?' is not taken", intent.accept("rename", {"target": "user", "name": "Bob"},
+      "How about Bob?", NOQ) is None)
+check("governor.you_prev is the person's line before ANI's answer", governor.you_prev(
+      [{"role": "user", "content": ASK}, {"role": "assistant", "content": NOQ}]) == ASK and governor.you_prev([]) == ""
+      and governor.you_prev([{"role": "assistant", "content": NOQ}]) == "")
 out = console(new_gov(), ["what is the tallest mountain", "How about Moe?"])
 check("a name offered after an ordinary answer is not a rename", "Moe" not in names(), out)
 HINT = "To give me a name, type: I'll call you NAME."

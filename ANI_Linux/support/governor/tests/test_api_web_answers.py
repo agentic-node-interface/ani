@@ -81,7 +81,7 @@ situation.search_ready = lambda *a, **k: True
 governor.ask = fake_ask
 governor.pick_tool = lambda text: "none"
 governor.model_intent = lambda text: "chat"
-governor.restated = lambda line, prev="": "none()"
+governor.restated = lambda line, prev="", asked="": "none()"
 governor.capture.row = lambda *a, **kw: None
 governor.gate.classify = lambda line: "internet" if "weather.com" in line else "chat"
 governor.search_query = lambda line, prev: (ASKED.append((line, prev)) or "YNAB Mint price")

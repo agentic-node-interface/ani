@@ -72,41 +72,65 @@ _CAP_WORD = re.compile(r"(?<=\s)[A-Z][^\W\d_]+")
 # just as much ("How about Bob?", task be2442f1: the model said "Okay, Bob" and nothing was renamed).
 # "What would you like to call me?" asks for a name as much as "What name ...?", and "You can name me whatever you
 # like." invites one with no question at all (replay 12-30 row 5, 3 runs, task 898da257).
-_NAME_ASKED = re.compile(r"\b(?:name|call (?:me|you))\b[^?]*\?\s*$|\bto give me a name\b[^?\n]*$|"
+# "call me" only: "What should I call you?" is ANI asking the PERSON's name, and the next line ("Phil") must not
+# rename ANI (gonk 0.3.7 re-check 7b2aa896; also "Would you like me to call you a taxi?" -> "Yes, Sam").
+_NAME_ASKED = re.compile(r"\b(?:name|call me)\b[^?]*\?\s*$|\bto give me a name\b[^?\n]*$|"
                          # not "You can call me ANI.": that tells its name, it does not ask for one (trailblazer 12-30)
                          r"\b(?:you can|you may|feel free to) (?:re)?name me\b|"
-                         r"\bcall me (?:whatever|anything|what(?:ever)? you)\b", re.I)
+                         r"\bcall me (?:whatever|anything|what(?:ever)? you)\b|"
+                         # anywhere in the answer, not only its last sentence: "Please let me know what you would like
+                         # to call me. I will try my best ..." (trailblazer replay 12-30 run3 row 5)
+                         r"\bwhat (?:name )?you(?:'d| would) like to (?:call|name) me\b", re.I)
+# The person's own previous line asked to name ANI ("can I name you something else?", "what should I call you?"):
+# the next short line is the name, whatever ANI's answer said (trailblazer 12-30 run3 row 5: the answer had no
+# question and "How about Bob?" was taken as the person's name). Keyed on the person's words, not ANI's wording.
+_ASKS_TO_NAME = re.compile(
+    r"\b(?:can|could|may|should|shall) i (?:re)?(?:name|call) you"
+    r"(?: (?:something|anything)(?: else)?| (?:by )?(?:a |another |a different |a new )?name)?\s*\?\s*$|"
+    r"\bwhat (?:should|can|could|may|shall) i (?:re)?(?:name|call) you\b", re.I)
 # Lines the governor adds after the model's answer (verify.py's "Let me verify that." question, the internet-off
 # reason): the model's own last line is the one that asked for a name, not these (replay 12-30 row 6, task 898da257).
-_GOV_TAIL = re.compile(r"\s*(?:Let me verify that\.|My internet is (?:off|turned off)\b).*$", re.S)
+# Only the paragraphs the governor appends, from the end: a model answer that itself says "My internet is off right
+# now, so ... What would you like to call me?" keeps its question (gonk 7b2aa896).
+_GOV_PARA = re.compile(r"(?:Let me verify that\.|My internet is (?:off|turned off)\b)")
+
+
+def _own(prev):
+    """ANI's answer without the governor's trailing paragraphs."""
+    paras = (prev or "").rstrip().split("\n\n")
+    while len(paras) > 1 and _GOV_PARA.match(paras[-1].strip()):
+        paras.pop()
+    return "\n\n".join(paras)
 _HINT = re.compile(r"\bto give me a name\b[^?\n]*$", re.I)
 _CALL = re.compile(r"([A-Za-z][A-Za-z0-9 _-]{0,40}?)\s*\((.*?)\)", re.S)
 
 WANTED = os.environ.get("ANI_WANTED_FILE", os.path.join(memory.MEM, "wanted-functions.jsonl"))
 
 
-def asked_name(prev):
+def asked_name(prev, asked=""):
     """True when ANI's last answer ended by asking for a name ("What name would you like me to use?") or by saying
-    how to give it one."""
-    return bool(_NAME_ASKED.search(_GOV_TAIL.sub("", prev or "")[-200:]))
+    how to give it one, or when the person's own previous line (asked) asked to name ANI."""
+    return bool(_NAME_ASKED.search(_own(prev)[-200:])
+                or _ASKS_TO_NAME.search(" ".join((asked or "").split())))
 
 
-def worth_asking(line, prev=""):
+def worth_asking(line, prev="", asked=""):
     """True when the line may be a command to ANI itself, so the model is asked to restate it. Plain subject words,
     not wordings: which wording it is stays the model's work."""
     line = (line or "").strip()
     if not line or len(line) > MAX_LINE or "\n" in line or "://" in line:
         return False
-    if asked_name(prev) and len(line.split()) <= 4:
+    if asked_name(prev, asked) and len(line.split()) <= 4:
         return True
     if _SUBJECT.search(line):
         return True
     return bool(_YOU.search(line) and _CAP_WORD.search(line))       # "can you be Bob", "from now on you are Bob"
 
 
-def messages(line, prev=""):
-    prev = " ".join(_GOV_TAIL.sub("", prev or "").split())[-200:].replace('"', "'")
-    ctx = PREV % prev if asked_name(prev) else ""
+def messages(line, prev="", asked=""):
+    named = asked_name(prev, asked)
+    prev = " ".join(_own(prev).split())[-200:].replace('"', "'")
+    ctx = PREV % prev if named else ""
     return [{"role": "system", "content": SYSTEM},
             {"role": "user", "content": USER % (ctx, " ".join(line.split()).replace('"', "'"))}]
 
@@ -153,7 +177,7 @@ def _written(name, line):
     return m.group(0) if m else ""
 
 
-def accept(fn, args, line, prev=""):
+def accept(fn, args, line, prev="", asked=""):
     """The call the governor will act on, or None. (function, args) with the name checked against the person's own
     words. See the module text for the rules; every refusal here means "answer as usual"."""
     if fn not in REGISTRY or REGISTRY[fn]["handler"] is None:
@@ -167,10 +191,12 @@ def accept(fn, args, line, prev=""):
             name = person_name(written)         # "Dr. Bell", "Sam Smith": a person's name may be more than one word
         if not name:
             return None
-        answering = asked_name(prev) and len(line.split()) <= 4
-        # Right after ANI said how to give it a name, a short line that says nothing about the person names ANI,
-        # whichever target the model wrote (the hint's "I'll call you NAME" made it write "user"; task be2442f1).
-        if target == "user" and answering and _HINT.search((prev or "")[-200:]) and not _ME.search(line):
+        answering = asked_name(prev, asked) and len(line.split()) <= 4
+        # Right after ANI said how to give it a name, or the person asked to name ANI, a short line that says
+        # nothing about the person names ANI, whichever target the model wrote (the hint's "I'll call you NAME" made
+        # it write "user", task be2442f1; "How about Bob?" after "can I name you something else?", 12-30 run3).
+        if (target == "user" and answering and not _ME.search(line)
+                and (_HINT.search((prev or "")[-200:]) or _ASKS_TO_NAME.search(" ".join((asked or "").split())))):
             target = "agent"
         if target == "agent" and not (_YOU.search(line) or answering):
             return None

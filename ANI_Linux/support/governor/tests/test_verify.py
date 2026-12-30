@@ -92,7 +92,7 @@ situation.search_ready = lambda *a, **k: True
 governor.choose_word = choose
 governor.pick_tool = lambda text: "none"
 governor.model_intent = lambda text: "chat"
-governor.restated = lambda line, prev="": "none()"
+governor.restated = lambda line, prev="", asked="": "none()"
 governor.search_query = lambda line, prev: line
 governor.capture.row = lambda *a, **kw: None
 

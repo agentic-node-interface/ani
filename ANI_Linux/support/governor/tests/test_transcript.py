@@ -51,7 +51,7 @@ def fake_ask(messages, **kw):
 
 
 governor.ask = fake_ask
-governor.restated = lambda line, prev="": "none()"
+governor.restated = lambda line, prev="", asked="": "none()"
 governor.pick_tool = lambda text: "none"
 governor.model_intent = lambda text: "chat"
 CAPS = {n: (False, "off") for n in ("internet", "files", "computer")}
