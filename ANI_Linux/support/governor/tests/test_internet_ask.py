@@ -273,8 +273,12 @@ os.environ["ANI_GRANTS"] = os.path.join(VOL, "internet-grants.json")
 grants.put("owner", "standing")
 out = subprocess.run(["sh", TOOL, "show"], env=ENV, capture_output=True, text=True).stdout
 check("12: show says a standing permission was given in the chat", "standing permission in the chat" in out, out)
+check("12: and its first line says the internet is on, never off above the standing line (task fbc976ad)",
+      out.splitlines()[0].startswith("[permissions: internet=on ") and "internet=off" not in out, out)
 out = subprocess.run(["sh", TOOL, "revoke", "internet"], env=ENV, capture_output=True, text=True).stdout
 check("12: revoke internet removes it", not os.path.exists(grants.path()) and "standing permission" not in out, out)
+out = subprocess.run(["sh", TOOL, "show"], env=ENV, capture_output=True, text=True).stdout
+check("12: after the revoke, show says off again", out.splitlines()[0].startswith("[permissions: internet=off "), out)
 check("12: and ANI is off again at its next question", not net(new()))
 os.environ.pop("ANI_GRANTS")
 print("%d passed, %d failed" % (passed, failed))
