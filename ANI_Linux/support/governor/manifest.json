@@ -1,5 +1,5 @@
 {
-  "version": "0.3.2",
+  "version": "0.3.3",
   "formats": ["typed"],
   "images": {
     "model": "ghcr.io/ggml-org/llama.cpp:light-b12921@sha256:e267d0ad694b513ee0270ea4b5354ca1478975956464d660e590a3e5986f4936",

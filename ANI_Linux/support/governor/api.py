@@ -18,6 +18,7 @@ request body, so a program paired for sam cannot ask as the owner.
 import json
 import os
 import re
+import signal
 import urllib.parse
 import sys
 import threading
@@ -583,7 +584,15 @@ def _unlock(handler):
     return handler.send(200, {"state": "open", "held_saved": _unlocked()})
 
 
+def stop_at_once(*_):
+    """podman stop (the chat window closing, /exit): leave now. This is process 1 in its container, where a stop
+    signal nobody handles is ignored, so every exit waited out Podman's 10 seconds (Phil 2026-12-27, task 03717acf).
+    Nothing is lost: each turn is on disk before its answer is sent."""
+    raise SystemExit(0)
+
+
 def main():
+    signal.signal(signal.SIGTERM, stop_at_once)
     if not governor.events.writable():      # said at start, in podman logs: nothing over the API would be counted
         sys.stderr.write("ANI API: the event log %s cannot be written; warning signs seen over the API will be "
                          "lost\n" % governor.events.FILE)
