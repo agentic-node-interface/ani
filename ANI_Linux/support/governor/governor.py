@@ -161,7 +161,7 @@ def start_model_wait():
 
 # The slash commands _chat answers itself, with no model: these never wait for it.
 LOCAL_SLASH = [["pair"], ["paired"], ["unpair"], ["nodes"], ["user"], ["transcript"], ["memory"]]
-MODEL_WAIT_S = 300      # a held line waits at most this long for the model to come up, then the chat-engine line
+MODEL_WAIT_S = 300      # a held line waits at most this long for the model to come up, then "Still starting up" and the chat stays open
 
 
 def model_up(limit=MODEL_WAIT_S):
