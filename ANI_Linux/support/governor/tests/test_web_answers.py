@@ -194,7 +194,7 @@ def said(gov, answer, line="sure"):
 
 REAL_ASK = g.ask
 g.ask = lambda sent, show=True, sources=(), **k: "YNAB costs $109 a year."
-g.Governor.system = lambda self, lang: {"role": "system", "content": "s"}
+g.Governor.system = lambda self, lang, line="": {"role": "system", "content": "s"}
 CLAIM = "Okay. I'll search for budgeting apps and financial planning websites.\n\nMint is one."
 gov = governor()
 gov.last_tool = ("none", "")

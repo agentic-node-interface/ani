@@ -323,7 +323,7 @@ def _ask(text, uid=None):
         _REQ.keep = gov.ask_reply
         return gov.ask_reply, None
     block, sources = getattr(gov, "web_block", ""), list(getattr(gov, "sources", []))    # this request's, read at once
-    sysmsg = gov.system(lang)
+    sysmsg = gov.system(lang, text)
     sysmsg = dict(sysmsg, content=sysmsg["content"] + extra)
     sent = [sysmsg, {"role": "user", "content": text + block}]      # web results: a marked block, never the system message
     if getattr(gov, "say_instead", ""):         # a page that was not opened: the governor's own sentence, no model

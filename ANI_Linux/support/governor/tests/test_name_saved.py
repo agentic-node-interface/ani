@@ -64,15 +64,29 @@ governor.ask = no_model
 gov = governor.Governor(manifest={"version": "test"}, caps={})
 told = gov.mem.for_model()
 check("1: before a name, the model is told ANI keeps memory", "you do remember" in told.lower(), told)
-check("1: and that it does not know the name yet", "do not know their name yet" in told, told)
-check("1: and never to say it cannot store information", "never say you are unable to store" in told.lower(), told)
+CAPS = {n: (False, "turned off") for n in ("internet", "files", "computer")}
+gov.caps = dict(CAPS)
+for q in ("What is my name?", "what's my first name", "Who am I?", "Do you know me?", "Can you remember my name?",
+          "Do you store information about me?", "Did you forget who I am?", "Can you remember things?"):
+    told = gov.system("en", q)["content"]
+    check("1: asked %r, it is told it does not know the name, and never to say it cannot store" % q,
+          told.count("do not know their name yet") == 1 and "Never say you are unable to store" in told, told[-400:])
+for q in ("What does the word filibuster mean?", "Why do cats purr?", "I feel a bit tired today", "What is your name?",
+          "What is the name of the tallest mountain?", ""):
+    told = gov.system("en", q)["content"]
+    check("1: not told on %r: it was recited after such answers, then a search claimed (task 2ee88b5c)" % q,
+          "know their name" not in told, told[-400:])
+check("1: another language is told on every turn", "do not know their name yet" in gov.system("es", "hola")["content"])
+check("1: the start of the prompt is the same on both kinds of turn (llama.cpp's cache)",
+      gov.system("en", "What is my name?")["content"].startswith(gov.system("en", "x")["content"].split("\n\nThe person writes")[0]))
 out = console(gov, ["My name is Phil"])
 check("2: the name gets a short plain answer, no model (Phil 12-29 15:46)", "Okay, Phil, I'll remember your name." in out
       and "encrypted" not in out and "/forget" not in out, out)
 check("2: and is saved as a fact", gov.mem.name() == "Phil", gov.mem.facts)
 again = governor.Governor(manifest={"version": "test"}, caps={})
 check("3: a new start knows the name", again.mem.name() == "Phil", again.mem.facts)
-told = again.mem.for_model()
+again.caps = dict(CAPS)
+told = again.system("en", "What is my name?")["content"]
 check("3: the model is given the name", "Their name is Phil." in told and "do not know their name yet" not in told, told)
 check("4: a question with a name still goes to the model", governor.introduced("Do you remember me? My name is Phil") == "")
 check("4: 'I am tired' is not a name", governor.introduced("I am tired") == "")

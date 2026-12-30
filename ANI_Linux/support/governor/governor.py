@@ -1422,12 +1422,13 @@ class Governor:
                           "The code is shown there. Here, /pair NAME still pairs a program for someone else.")
         return found[0].id, None
 
-    def system(self, lang):
+    def system(self, lang, line=""):
         reply_in = "The person writes in %s. Answer only in %s." % ((gate.LANG_NAMES[lang],) * 2)
         # Fixed text first, then what changes rarely, then per-message lines LAST: llama.cpp re-reads everything
         # after the first changed token (task 690a2855).
         sys_text = SYS.replace(NAMES % "ANI", NAMES % ", ".join(identity.names()))
-        note = getattr(self, "name_note", "")            # this turn only: a name was just added (name_given)
+        note = "\n".join(x for x in (          # this turn only: their name is not known, a name was just added (name_given)
+            self.mem.no_name(line, lang), getattr(self, "name_note", "")) if x)
         return {"role": "system", "content": capabilities.permissions_line(self.caps) + "\n" + sys_text +
                 situation.facts(self.caps, self.mem) + self.mem.for_model() + "\n\n" + reply_in + situation.clock() +
                 ("\n" + note if note else "")}
@@ -2514,7 +2515,7 @@ def said_it_searched(gov, line, answer, lang, history, away=False):
         note, gov.say_instead = (SEARCH_REFUSED, "") if getattr(gov, "say_instead", "") == SEARCH_REFUSED else (NOT_SEARCHED, getattr(gov, "say_instead", ""))
         say("\n\n" + note, end="")
         return answer + "\n\n" + note
-    sysmsg = gov.system(lang)
+    sysmsg = gov.system(lang, line)
     sent = [dict(sysmsg, content=sysmsg["content"] + extra)] + trimmed(history + [{"role": "user", "content": line + block}])
     found = ask(sent, show=False, sources=sources)
     found = "\n\n".join(x for x in (found, currency_note(found)) if x)
@@ -2863,7 +2864,7 @@ def _chat(gov):
             print()
             try:
                 extra = gov.tool_result(line)  # may ask for the internet instead (gov.ask_reply), before any answer
-                sysmsg = gov.system(lang)      # Gemma's template takes one system message only: the result joins it
+                sysmsg = gov.system(lang, line)      # Gemma's template takes one system message only: the result joins it
                 sysmsg = dict(sysmsg, content=sysmsg["content"] + extra)
                 # Web results are the exception: they follow the person's message in their own marked block.
                 block, sources = getattr(gov, "web_block", ""), getattr(gov, "sources", [])
