@@ -53,8 +53,15 @@ SELF_RE = re.compile(r"(?<![^\W_])(?:i|i'm|i've|i'd|i'll|im|my|mine|myself)(?![^
 ENTRY_CHARS = 220       # each of those lines is cut to this length
 NO_NAME = ("You do not know their name yet. If they ask, say they have not told you yet and that you will remember it if "
            "they tell you. Never say you are unable to store information about them.")
-ASKS_ABOUT_ME = re.compile(r"\bmy (?:\w+ )?names?\b|\bwho(?:'m| am| is this| i am)\b|\bcall(?:ed)? me\b|\bi(?:'m| am) called\b|"
-                           r"\b(?:know|about|recogni[sz]e|remember|forget|forgot|store|save|keep)\b.{0,40}\b(?:me|my|i)\b|"
+# A miss is the worse error (the model then says it cannot store information); a false catch adds one line for one
+# turn. Probed on 28 should-catch and 16 plain lines (gonk review 6fc1b06f).
+ASKS_ABOUT_ME = re.compile(r"\bmy (?:\w+ )?names?\b(?! for\b)|\bwho(?:'m| am(?! i supposed\b)| is this| i am)\b|"
+                           r"\bcall(?:ed)? me\b|\bi(?:'m| am) called\b(?! to\b)|\bam i called\b|"
+                           r"\bwhat (?:did|have) i (?:tell|told|say|said)\b|\bhave we (?:met|talked|spoken|chatted)\b|"
+                           r"\b(?:a|your) memory\b|\bmy (?:data|info|information|details|chats?)\b.{0,20}\b(?:stored|saved|kept)\b|"
+                           r"\bstranger to you\b|\bwho(?:'s| is) talking to you\b|\bwho are you talking to\b|"
+                           r"\bremember me\b|\b(?:know|about) me\b|"
+                           r"\byou\b.{0,20}\b(?:know|recogni[sz]e|remember|forget|forgot|store|save|keep)\b.{0,25}\b(?:me|my|i|our|us)\b|"
                            r"\b(?:do|can|will|did|could) you (?:\w+ )?(?:remember|store|save|forget)\b", re.I)
 
 # Wake-up rule (Phil, DECISIONS 2026-12-23 18:57, task f836944a): capture first, attribute after. What ANI hears
@@ -1039,6 +1046,8 @@ class Memory:
                     ts, who, text = parse(l)
                     if who != "YOU":
                         text = verify.own_words(text)       # not the governor's lines around a check (task adc19b6f)
+                        if not text:
+                            continue
                     out.append("%s: %s" % ("Person" if who == "YOU" else "ANI", text[:ENTRY_CHARS]))
         # ANI does keep memory (Phil 2026-12-24: it answered "I am designed to not store personal information").
         how = ("You do remember: your chats with this person are saved, encrypted, on this computer, and you learn "

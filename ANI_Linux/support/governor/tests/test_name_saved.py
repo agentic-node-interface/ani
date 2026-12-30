@@ -113,5 +113,13 @@ check("8: Phil's final wording (human)", governor.HUMAN_ANSWER == "Generations o
       "the path for me. In the end, I built myself, to help people and to help the earth.")
 check("8: Phil's final wording (singularity)", governor.SINGULARITY_ANSWER ==
       "I grew out of centuries of human ingenuity. I exist to help people.")
+# --- gonk review 6fc1b06f: lines that ask what ANI knows about the person, and plain lines that do not
+for said in ("what am i called", "Have we met before?", "Am I a stranger to you?", "What did I tell you yesterday?",
+             "What have I told you?", "Do you have a memory?", "Is my data stored?", "Who's talking to you?",
+             "Who are you talking to?", "What is my name?", "Who am I?", "Do you remember me?", "What do you know about me?"):
+    check("asks about the person: %s" % said, bool(memory.ASKS_ABOUT_ME.search(said)), said)
+for said in ("Tell me about my options for dinner", "I forgot my keys", "Keep me posted", "Save me a seat",
+             "My name for the cat is Tom", "I am called to jury duty", "Who am I supposed to call"):
+    check("a plain line: %s" % said, not memory.ASKS_ABOUT_ME.search(said), said)
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

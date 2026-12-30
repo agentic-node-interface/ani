@@ -86,7 +86,9 @@ def own_words(text):
     if not around:
         return text
     fix = _CORRECTED.search(around.group())
-    return fix.group(1).strip() if fix else text[:around.start()].rstrip() or text
+    # "" when the model wrote nothing before the governor's lines: the caller leaves that answer out. Never the
+    # governor's lines themselves (gonk review 586aed1c).
+    return fix.group(1).strip() if fix else text[:around.start()].rstrip()
 
 
 RECHECK_DAYS = 7        # after this a stored correction is no longer used: the question is checked again
@@ -130,10 +132,24 @@ def quoted(text, most=300):
     return " ".join(safetext.clean(text or "").split())[:most].replace('"', "'")
 
 
+# The person's own accounts are never searched for, whatever the model's one word says: measured, it sent 2 of 19
+# PRIVATE/ACT lines to WEB (gonk review 586aed1c). Plain code, before the model is asked.
+_MINE = re.compile(r"\b(?:my|our) (?:[\w'-]+ ){0,2}(?:refunds?|orders?|bookings?|reservations?|bank|accounts?|balance|"
+                   r"e-?mails?|inbox|messages?|texts?|appointments?|prescriptions?|results?|packages?|parcels?|"
+                   r"deliver(?:y|ies)|payments?|paycheck|salary|invoices?|bills?|statements?|cards?|passwords?|"
+                   r"tickets?|flights?|subscriptions?|claims?|applications?|tax(?:es)?|medical records?|"
+                   r"health records?)\b", re.I)
+
+
+def private(line):
+    """True when the line asks about the person's own accounts ("Did my refund arrive?")."""
+    return bool(_MINE.search(line or ""))
+
+
 def fresh(line, choose):
     """True when the answer changes over time or with the place. choose(prompt, words) is the model's one-word
     pass; "" when it fails, and then nothing is checked."""
-    return candidate(line) and choose(KIND % quoted(line), ROUTES) == "WEB"
+    return candidate(line) and not private(line) and choose(KIND % quoted(line), ROUTES) == "WEB"
 
 
 def verdict(line, answer, block, choose):

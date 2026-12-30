@@ -209,15 +209,15 @@ check "Governor files missing: one plain line, nothing is started" no_govdir
 # Permissions (task 0150a93e): set by the person with ani-permissions (governor/permissions.sh), read by run_pod.sh.
 # Always with the stand-in podman: with the real one, these lines stopped an ANI Chat that was open on this computer and
 # removed its owner's standing internet permission (2026-12-27).
-PERM="env S=$S PATH=$T/lbin:$PATH sh $HERE/governor/permissions.sh"
+perm() { env S="$S" PATH="$T/lbin:$PATH" sh "$HERE/governor/permissions.sh" "$@"; }   # a function, not a string: a space in PATH or a folder name must not split it (gonk ea2a3a48)
 perm_mounts() { rm -f "$S/perms"; mkdir -p "$T/docs" "$T/My Notes"
-  $PERM allow files "$T/docs" && $PERM allow files "$T/My Notes" && $PERM revoke internet && launch yes yes &&
+  perm allow files "$T/docs" && perm allow files "$T/My Notes" && perm revoke internet && launch yes yes &&
   has "-e ANI_PERMISSIONS=internet=off files=on " && has "-v $T/docs:/files/docs:ro" &&
   has "-v $T/My Notes:/files/My_Notes:ro" && has "label=disable"; }
 check "Permissions file: internet off goes to the governor, each allowed folder is mounted read-only at /files" perm_mounts
 perm_none() { rm -f "$S/perms"; launch yes yes && has "-e ANI_PERMISSIONS=internet=off files=off " && ! has "/files/"; }
 check "No permissions set: internet off, files off, no folder mounted (off by default, DECISIONS 12-18 16:03)" perm_none
-perm_env() { rm -f "$S/perms"; $PERM allow files "$T/docs" >/dev/null && ANI_PERMISSIONS="internet=off" launch yes yes &&
+perm_env() { rm -f "$S/perms"; perm allow files "$T/docs" >/dev/null && ANI_PERMISSIONS="internet=off" launch yes yes &&
   has "-e ANI_PERMISSIONS=internet=off " && ! has "/files/"; }
 check "ANI_PERMISSIONS (test switch) overrides the permissions file" perm_env
 perm_restart() { rm -f "$S/perms"; : > "$S/changeperm"; launch yes yes 143 && [ "$(count "$GOV")" = 2 ] &&

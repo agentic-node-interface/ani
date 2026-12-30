@@ -371,5 +371,20 @@ verify.Store.matching, verify.Store.forget = real
 check("/forget: one of two forgotten is said as that, never as nothing forgotten",
       "I forgot 1 of these 2." in out.getvalue() and "nothing was forgotten" not in out.getvalue(), out.getvalue())
 
+# --- gonk review 586aed1c: a plain-code veto for the person's own accounts, and an answer that was only governor lines
+for said in ("Did my refund arrive?", "How much money is in my account?", "Where is my Amazon order?",
+             "Any new messages in my inbox?", "When is my next doctor's appointment?", "What's my bank balance"):
+    check("the person's own accounts are never checked, whatever the model says: %s" % said,
+          not verify.fresh(said, lambda prompt, words: "WEB"), said)
+for said in ("Is the bakery still open?", "Who is the mayor of Lyon?", "Will my town get snow tonight?"):
+    check("a question about the world is still checked: %s" % said, verify.fresh(said, lambda prompt, words: "WEB"), said)
+ONLY = verify.CHECKING + "\n\n" + verify.AGREED
+check("an answer that is only the governor's lines is sent as nothing, never as those lines", verify.own_words(ONLY) == "",
+      verify.own_words(ONLY))
+got = governor.trimmed([{"role": "user", "content": "first"}, {"role": "assistant", "content": ONLY},
+                        {"role": "user", "content": "second"}, {"role": "assistant", "content": OWN}])
+check("trimmed(): that answer is left out with its question, the turns still alternate", got == [
+    {"role": "user", "content": "second"}, {"role": "assistant", "content": OWN}], got)
+
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

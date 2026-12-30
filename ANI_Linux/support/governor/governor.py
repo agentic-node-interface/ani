@@ -1224,6 +1224,10 @@ def trimmed(history):
     # Nor what it said around a check of an answer (verify.own_words, task adc19b6f).
     kept = [dict(m, content=verify.own_words(m["content"])) if m["role"] == "assistant" and
             verify.own_words(m["content"]) != m["content"] else m for m in kept]
+    # An answer that was only the governor's lines is left out with its question, so the turns still alternate.
+    gone = {i for i, m in enumerate(kept) if m["role"] == "assistant" and not m["content"].strip()}
+    gone |= {i - 1 for i in gone if i and kept[i - 1]["role"] == "user"}
+    kept = [m for i, m in enumerate(kept) if i not in gone]
     return [dict(m, content=without_heading(m["content"])) if m["role"] == "assistant" and
             _HEAD_START in m["content"].lower() else m for m in kept]
 
