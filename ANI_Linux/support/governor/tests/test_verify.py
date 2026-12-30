@@ -419,6 +419,14 @@ for said in ("Is my school's results page showing my grades?", "Is my flight clo
              "Did my transcript arrive?", "What marks did I get on my report card?"):
     check("grades, marks, transcript, report card, seat are the person's own: %s" % said,
           not verify.fresh(said, lambda prompt, words: "WEB"), said)
+# --- gonk re-check 7b2aa896 of 0.3.7: the same words about a thing, not a school mark or a booked seat (0.3.8)
+for said in ("How do I fade my stretch marks?", "How do I get my pen marks off a desk?", "Help with my grade 10 math homework",
+             "What books suit my grade level?", "How do I adjust my seat height?", "Why is my seat belt light on?",
+             "How do I install my car seat?", "How do I fix my toilet seat?", "Is my bike seat too high?"):
+    check("a thing, not an account, the model's word decides: %s" % said,
+          verify.fresh(said, lambda prompt, words: "WEB") and not verify.private(said), said)
+for said in ("What are my grades this term?", "Is my seat confirmed?", "What is my seat number?", "Are my marks posted?"):
+    check("still the person's own: %s" % said, verify.private(said), said)
 for said in ("What is a good seat on a 737?", "How are grades calculated in Ontario?"):
     check("no 'my' on it, the model's word decides: %s" % said, verify.fresh(said, lambda prompt, words: "WEB"), said)
 

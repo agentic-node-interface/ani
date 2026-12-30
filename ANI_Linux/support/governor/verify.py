@@ -172,6 +172,13 @@ _THEIRS = re.compile(_OWNER + r"(?:'s|s')? $", re.I)
 _THEIRS_S = re.compile(_OWNER + r"(?:'s|s') $", re.I)
 _TIMES = re.compile(r"schedule|calendar|roster", re.I)
 _SHARED = re.compile(r"results?|tests?|tickets?", re.I)
+# Grades, marks and seats are the person's own only as school marks and a booked seat (gonk re-check 7b2aa896 of
+# 0.3.7): "my grade 10 math homework", "my grade level", "my seat belt light", "my car seat", "my stretch marks" are
+# not accounts.
+_GRADE_OF = re.compile(r" (?:\d+|level|school)\b", re.I)
+_SEAT_PART = re.compile(r" (?:belts?|height|covers?|cushions?|position|post|warmers?|heaters?)\b", re.I)
+_SEAT_KIND = re.compile(r"\b(?:car|toilet|bike|bicycle|child|baby|booster|window|driver'?s|passenger) $", re.I)
+_MARK_KIND = re.compile(r"\b(?:stretch|pen|pencil|burn|water|skid|scuff|bite|birth|scratch|tire|tyre) $", re.I)
 
 
 def _public(line, found):
@@ -186,6 +193,13 @@ def _public(line, found):
         return bool(_THEIRS.search(owner))
     if _SHARED.fullmatch(noun):
         return bool(_THEIRS_S.search(owner))
+    low = noun.lower()
+    if low.startswith("grade"):
+        return bool(_GRADE_OF.match(after))
+    if low.startswith("seat"):
+        return bool(_SEAT_PART.match(after) or _SEAT_KIND.search(owner))
+    if low == "marks":
+        return bool(_MARK_KIND.search(owner))
     return False
 
 
