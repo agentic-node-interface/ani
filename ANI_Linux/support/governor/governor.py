@@ -1509,10 +1509,12 @@ class Governor:
         if also_line(names):
             first = INTRO.split(". ", 1)[0] + "."
             sys_text = sys_text.replace(INTRO, first + " " + also_line(names) + INTRO[len(first):])
+        # The earlier-chat lines come and go within a chat (memory.for_model), so they sit late, before the clock.
+        mem_stable, mem_earlier = self.mem.for_model(bool(history), line, split=True)
         note = "\n".join(x for x in (          # this turn only: their name is not known, a name was just added (name_given)
             self.mem.no_name(line, lang), getattr(self, "name_note", "")) if x)
         return {"role": "system", "content": capabilities.permissions_line(self.caps) + "\n" + sys_text +
-                situation.facts(self.caps, self.mem) + self.mem.for_model(bool(history), line) + "\n\n" + reply_in + situation.clock() +
+                situation.facts(self.caps, self.mem) + mem_stable + "\n\n" + reply_in + mem_earlier + situation.clock() +
                 ("\n" + note if note else "")}
 
     def ani_name(self):
