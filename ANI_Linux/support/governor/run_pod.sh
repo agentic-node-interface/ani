@@ -445,10 +445,15 @@ while :; do
           -c 'import memory; memory.attach_waiting()' >/dev/null 2>&1 ) &
       AW=$!
     fi
-    ( i=0; until podman exec "$POD-api" test -S /sock/model.sock 2>/dev/null; do i=$((i+1)); [ $i -gt 60 ] && exit 0; sleep 5; done
-      # An answer is also the proof a version just installed by itself can work (server_upgrade.sh trial).
-      podman exec "$POD-api" python3 -c 'import api, governor, sys; a = api.ask("Hello, are you there?")[0]; sys.exit(0 if a and governor.wait_for_model(20) else 1)' >/dev/null 2>&1 &&
-        rm -f "$HERE.previous/unproven" "$HERE.previous/server-tries" ) &
+    # An answer is also the proof a version just installed by itself can work (server_upgrade.sh trial), so both the
+    # wait for the model and the question go on for as long as this API runs (task 7071979f): a slow computer still
+    # loading its model has not "never answered", and giving up after 5 minutes counted such a start against a
+    # version that works, until three of them put it back. Only a start whose API stops before any answer counts.
+    ( until podman exec "$POD-api" test -S /sock/model.sock 2>/dev/null; do
+        running "$POD-api" || exit 0; sleep "${ANI_SOCK_EVERY:-5}"; done
+      until podman exec "$POD-api" python3 -c 'import api, governor, sys; a = api.ask("Hello, are you there?")[0]; sys.exit(0 if a and governor.wait_for_model(20) else 1)' >/dev/null 2>&1; do
+        running "$POD-api" || exit 0; sleep "${ANI_PROOF_EVERY:-30}"; done
+      rm -f "$HERE.previous/unproven" "$HERE.previous/server-tries" ) &
     # A server keeps itself current (task 4b7a9496): signed versions, with automatic upgrades on, and never by
     # locking a memory that is open (server_upgrade.sh says when). Needs ANI_LAUNCHER and ANI_SERVER_SELF, set by
     # ani-server; without them there is no watcher, as before.

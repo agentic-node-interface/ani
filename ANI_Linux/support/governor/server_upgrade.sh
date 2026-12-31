@@ -6,7 +6,9 @@
 #                                            are on. Exit 10 = something changed, start ani-server again.
 #   sh server_upgrade.sh trial SERVER CHAT   run from GOVDIR.previous while a version just installed has not yet shown
 #                                            it can answer: after two starts without an answer the version before it
-#                                            is put back (exit 10 = start ani-server again).
+#                                            is put back (exit 10 = start ani-server again). run_pod.sh keeps asking
+#                                            for that answer for as long as the API runs, so a start counts against
+#                                            the version only when the API stopped first, never for a slow model load.
 #   sh server_upgrade.sh watch CHAT FLAG [UNLOCK]   while ANI runs (run_pod.sh starts it): looks every 6 hours. When a
 #                                            newer signed version is there and automatic upgrades are on, it writes
 #                                            FLAG and stops the API, and run_pod.sh installs it.

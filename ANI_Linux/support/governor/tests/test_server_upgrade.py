@@ -309,6 +309,72 @@ def test_run_pod_without_ani_server_has_no_watcher():
     assert "upgrade" not in calls(d) and "--name anitest-api" in calls(d), calls(d)
 
 
+# A slow computer (task 7071979f): the API runs from `run --name anitest-api` until `wait` returns; the model's socket
+# appears when the test makes D/sock, and a question is answered only once it makes D/answers.
+SLOW_PODMAN = PODMAN.replace('case "$*" in\n', r"""case "$*" in
+  "run "*"--name anitest-api "*) : > "$D/apirunning"; exit 0 ;;
+  "inspect -f {{.State.Running}} anitest-api") [ -e "$D/apirunning" ] && echo true || echo false; exit 0 ;;
+  "exec anitest-api test -S "*) [ -e "$D/sock" ]; exit $? ;;
+  "exec anitest-api python3 "*) echo ask >> "$D/asks"; [ -e "$D/answers" ]; exit $? ;;
+  "wait "*) i=0; while [ ! -e "$D/stopped" ] && [ $i -lt 300 ]; do i=$((i+1)); sleep 0.1; done
+            rm -f "$D/stopped" "$D/apirunning"; echo 137; exit 0 ;;
+""", 1)
+
+
+def slow_run_pod():
+    d, env = box()
+    put(d + "/bin/podman", SLOW_PODMAN, 0o755)
+    put(d + "/ani-server", '#!/bin/sh\necho "ani-server again" >> "$CALLS"\n', 0o755)
+    put(d + "/gov.previous/unproven", "9.9.9\n")
+    put(d + "/gov.previous/server-tries", "2\n")
+    env.update(ANI_SERVER="1", ANI_NO_KEYRING="1", ANI_KEY_MODE="person", ANI_EVENT_CHECK="0", MEMORY="anitest-memory",
+               IMAGE="img", FILE="model.gguf", VOLUME="v", KEYNAME="k", ANI_SOCK_EVERY="0.1", ANI_PROOF_EVERY="0.1")
+    for k in ("ANI_LAUNCHER", "ANI_SERVER_SELF"):
+        env.pop(k, None)                                     # no watcher: only the proof is under test
+    p = subprocess.Popen(["sh", d + "/gov/run_pod.sh"], env=env, stdin=subprocess.DEVNULL, stdout=open(d + "/out", "w"),
+                         stderr=subprocess.STDOUT)
+    return d, p
+
+
+def until(cond, seconds=20):
+    for _ in range(int(seconds * 10)):
+        if cond():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_a_slow_model_load_still_proves_the_new_version():
+    d, p = slow_run_pod()
+    try:
+        assert until(lambda: os.path.exists(d + "/apirunning")), read(d + "/out")
+        time.sleep(1.5)                                      # loading: no socket yet (the old wait gave up after 5 min)
+        assert os.path.exists(d + "/gov.previous/unproven") and not os.path.exists(d + "/asks")
+        put(d + "/sock", "")
+        assert until(lambda: (read(d + "/asks") or "").count("ask") >= 3), read(d + "/asks")   # socket up, no answer yet
+        assert os.path.exists(d + "/gov.previous/unproven")
+        put(d + "/answers", "")
+        assert until(lambda: not os.path.exists(d + "/gov.previous/unproven")), read(d + "/out")
+        assert not os.path.exists(d + "/gov.previous/server-tries")
+    finally:
+        put(d + "/stopped", "")
+        p.wait(timeout=30)
+
+
+def test_a_start_that_stops_before_any_answer_still_counts():
+    d, p = slow_run_pod()
+    assert until(lambda: os.path.exists(d + "/apirunning")), read(d + "/out")
+    put(d + "/sock", "")
+    assert until(lambda: os.path.exists(d + "/asks")), read(d + "/out")
+    put(d + "/stopped", "")                                  # the API stops without having answered
+    p.wait(timeout=30)
+    time.sleep(0.5)                                          # the proof's own loop notices and ends
+    n = (read(d + "/asks") or "").count("ask")
+    time.sleep(0.5)
+    assert (read(d + "/asks") or "").count("ask") == n, "the proof kept asking after the API stopped"
+    assert read(d + "/gov.previous/unproven") == "9.9.9\n" and read(d + "/gov.previous/server-tries") == "2\n"
+
+
 # upgrade.sh itself --------------------------------------------------------------------------------------------------
 def test_back_puts_the_version_before_this_one_back():
     d, env = box(real_upgrade=True)
