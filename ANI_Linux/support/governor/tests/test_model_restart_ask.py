@@ -102,5 +102,55 @@ check("restart asked, the server never comes back healthy: the call fails as bef
 got = run(["refused", "refused"], restart=True)
 check("asked again only once: a second failure fails", isinstance(got, OSError) and len(CALLS) == 2, (got, CALLS))
 
+# Failed outright before the alarm (live run 12-30: the model's box had stopped and the chat ended): with somewhere to
+# ask, the restart is asked for at once and the question asked again; never while loading, never where none can be.
+import causes  # noqa: E402
+ASKED = []
+real_available, real_health = modelrestart.available, causes._model_health
+
+
+def early(script, health, can_ask=True, healthy=True):
+    del ASKED[:]
+    modelrestart.available = lambda: can_ask
+    causes._model_health = lambda timeout: health
+    sla.model_restart = lambda: ASKED.append(1) or "fedcba9876543210"
+    try:
+        return run(script, restart=False, healthy=healthy)
+    finally:
+        modelrestart.available, causes._model_health, sla.model_restart = real_available, real_health, None
+
+
+got = early(["refused", ["Paris", " is the capital of France."]], "model server: ConnectionRefusedError")
+check("box stopped, nothing shown: restart asked at once, asked again, the whole answer comes",
+      got == "Paris is the capital of France." and len(CALLS) == 2 and ASKED == [1], (got, CALLS, ASKED))
+got = early(["refused"], "model server: ConnectionRefusedError", can_ask=False)
+check("box stopped, nowhere to ask (Mac/Windows, tests): fails as before, nothing asked",
+      isinstance(got, OSError) and len(CALLS) == 1 and ASKED == [], (got, CALLS, ASKED))
+got = early(["refused"], "model server: HTTP 503")
+check("loading (503): no restart asked, fails as before", isinstance(got, OSError) and ASKED == [], (got, ASKED))
+got = early(["refused"], None)
+check("health answers (the call failed for another reason): no restart asked",
+      isinstance(got, OSError) and ASKED == [], (got, ASKED))
+got = early(["refused", "refused"], "model server: ConnectionRefusedError")
+check("restart asked at once, second call fails too: fails, asked only once",
+      isinstance(got, OSError) and len(CALLS) == 2 and ASKED == [1], (got, CALLS, ASKED))
+got = early(["refused", ["never"]], "model server: ConnectionRefusedError", healthy=False)
+check("restart asked at once, never healthy: fails", isinstance(got, OSError) and ASKED == [1], (got, ASKED))
+
+# The stall line names the restart asked before the alarm: the unplug line once, not a second request.
+status.begin(status.CONSOLE)
+tid = status._clock()
+with sla._lock:
+    tt = sla._turns[tid]
+    tt.update(calls=1, alarmed=True, restart="0123456789abcdef", found={"model": "model server: ConnectionRefusedError"})
+    tt["t0"] -= 30
+del ASKED[:]
+sla.model_restart = lambda: ASKED.append(1) or "x"
+line = sla.stall_due(tid)
+sla.model_restart = None
+status.end(status.CONSOLE)
+check("stall line after an early restart: cause + unplug line, no second request",
+      line and "unplug" in line and ASKED == [], (line, ASKED))
+
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

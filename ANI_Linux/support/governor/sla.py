@@ -309,6 +309,23 @@ def restarting(turn):
         return t["restart"] if t is not None and t["restart"] and not t["replied"] else None
 
 
+def restart_now(turn):
+    """The model call failed outright before any word was shown (live run 12-30: the model's box had stopped, nothing
+    listened, and the chat ended with "close this window and start ANI again" though a restart could be asked for).
+    Ask for the restart now, without waiting for the alarm: once a question, as at the alarm. The id, or None."""
+    with _lock:
+        t = _turns.get(turn)
+        if t is None or t["replied"] or t["restart"] is not None:
+            return None
+        t["restart"] = False                    # asked once for a question, whatever the answer
+    rid = _restart()
+    with _lock:
+        t = _turns.get(turn)
+        if t is not None and rid:
+            t["restart"] = rid
+    return rid
+
+
 def restart_asked(turn):
     """Was a restart asked for this question (shown or not)? For the governor's plain line when words were cut."""
     with _lock:
@@ -347,6 +364,7 @@ def stall_due(turn, pick=None):
         cause, words = (None, "") if t["cause_said"] else _cause(t)
         if cause:
             t["cause_said"] = True              # the cause is said once for a question; after it the lines rotate
+        early = bool(t["restart"])              # already asked before the alarm (restart_now): said, not asked again
         restart = cause == "model" and words != LOADING and t["restart"] is None
         if restart:
             t["restart"] = False                # asked once for a question, whatever the answer
@@ -358,7 +376,7 @@ def stall_due(turn, pick=None):
                 t["restart"] = rid
         restart = bool(rid)
     if cause:
-        extra = CAUSE_LINES.get(cause) if cause != "model" or restart else ""
+        extra = CAUSE_LINES.get(cause) if cause != "model" or restart or (early and words != LOADING) else ""
         return " ".join(x for x in (STILL + "...", words, extra) if x)
     return stall_line(pick=pick)
 

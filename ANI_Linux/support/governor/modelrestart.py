@@ -70,6 +70,19 @@ def result(rid, timeout=10.0):
         time.sleep(POLL)
 
 
+def down(probe=None):
+    """Is the model server down (nothing answers /health, or it answers with an error other than 503 loading)? What
+    was seen, or "" when it is up or loading. For a call that failed outright before the alarm (live run 12-30)."""
+    if probe is None:
+        import causes
+        probe = causes._model_health
+    try:
+        got = probe(2.0)
+    except Exception:
+        return ""
+    return got if got and "HTTP 503" not in got else ""
+
+
 def wait_healthy(deadline, probe=None):
     """Wait until the model server's /health answers 2xx. A model that is loading (503) or not up yet is waited
     through; False at the deadline. probe(timeout) -> None when healthy, else a detail (causes._model_health)."""
