@@ -51,7 +51,9 @@
 # Restarting by itself (Phil 2026-12-24, task 1aa8882e; selfrestart.py and upgrade.sh): while the chat is open,
 # `upgrade.sh watch` looks for a newer ANI and tells the governor through a folder it can only read. When the person
 # says yes, the governor closes with 44 and the loop below upgrades (upgrade.sh checks everything itself) or starts
-# the same version again. Needs ANI_LAUNCHER, set by launch.sh; without it there is no watcher. Not in server mode.
+# the same version again. Needs ANI_LAUNCHER, set by launch.sh; without it there is no watcher. Not in server mode:
+# a server has no chat to ask in, so it takes signed versions by itself when automatic upgrades are on
+# (server_upgrade.sh, task 4b7a9496).
 HERE=$(cd "$(dirname "$0")" && pwd)
 POD=${POD:-ani}
 GOV_IMAGE=${GOV_IMAGE:-localhost/ani-governor:latest}
@@ -186,16 +188,16 @@ api_bind() {
 # answer), so a small server re-reads no fixed prompt text: about 10 s a message on one Arm core instead of 90.
 MODEL_ARGS="-c 4096"; [ "$SERVER" = 1 ] && MODEL_ARGS="-c 12288 -np 3 --swa-full"
 MODEL_ARGS=${ANI_MODEL_ARGS:-$MODEL_ARGS}
-RUN=""; WATCH=""; LOOK=""; AW=""; MCW=""; UNLOCK=""
+RUN=""; WATCH=""; LOOK=""; AW=""; MCW=""; UNLOCK=""; SLOOK=""
 cleanup() { trap "" HUP INT TERM   # a second signal must not cut the clean-up short
   [ -n "$LOOK" ] && { kill "$LOOK" 2>/dev/null; proven; }
   [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; [ -n "$AW" ] && kill "$AW" 2>/dev/null
-  [ -n "$MCW" ] && kill "$MCW" 2>/dev/null
+  [ -n "$MCW" ] && kill "$MCW" 2>/dev/null; [ -n "$SLOOK" ] && kill "$SLOOK" 2>/dev/null
   podman pod rm -f "$POD" >/dev/null 2>&1; podman rm -f "$POD-model" >/dev/null 2>&1
   podman rm -f "$POD-discovery" >/dev/null 2>&1   # one name per call: Podman 4.9 removes nothing if one is missing
   [ -n "$RUN" ] && { podman unshare rm -rf "$RUN/model" 2>/dev/null; rm -f "$RUN/key" "$RUN/searxng.yml" "$RUN/api.rc"
     [ -d "$RUN/restart" ] && rm -rf "$RUN/restart"; [ -d "$RUN/modelctl" ] && rm -rf "$RUN/modelctl"
-    rm -f "$RUN/unlock/key" "$RUN/unlock/key.try"; rmdir "$RUN/unlock" "$RUN" 2>/dev/null; }; }
+    rm -f "$RUN/unlock/key" "$RUN/unlock/key.try" "$RUN/server-upgrade"; rmdir "$RUN/unlock" "$RUN" 2>/dev/null; }; }
 # The version just installed can chat: the one before it is no longer needed to come back (upgrade.sh trial).
 proven() { [ -f "$RUN/restart/out/ready" ] && rm -f "$HERE.previous/unproven" "$RUN/restart/out/ready"; return 0; }
 mkrun() { [ -z "$RUN" ] && { RUN=$(mktemp -d "${XDG_RUNTIME_DIR:-/dev/shm}/ani.XXXXXX") || exit 1; chmod 700 "$RUN"; }; return 0; }
@@ -444,7 +446,17 @@ while :; do
       AW=$!
     fi
     ( i=0; until podman exec "$POD-api" test -S /sock/model.sock 2>/dev/null; do i=$((i+1)); [ $i -gt 60 ] && exit 0; sleep 5; done
-      podman exec "$POD-api" python3 -c 'import api; api.ask("Hello, are you there?")' >/dev/null 2>&1 ) &
+      # An answer is also the proof a version just installed by itself can work (server_upgrade.sh trial).
+      podman exec "$POD-api" python3 -c 'import api, governor, sys; a = api.ask("Hello, are you there?")[0]; sys.exit(0 if a and governor.wait_for_model(20) else 1)' >/dev/null 2>&1 &&
+        rm -f "$HERE.previous/unproven" "$HERE.previous/server-tries" ) &
+    # A server keeps itself current (task 4b7a9496): signed versions, with automatic upgrades on, and never by
+    # locking a memory that is open (server_upgrade.sh says when). Needs ANI_LAUNCHER and ANI_SERVER_SELF, set by
+    # ani-server; without them there is no watcher, as before.
+    rm -f "$RUN/server-upgrade"
+    if [ -n "${ANI_LAUNCHER:-}" ] && [ -n "${ANI_SERVER_SELF:-}" ] && [ -f "$HERE/server_upgrade.sh" ]; then
+      POD="$POD" GOV_IMAGE="$GOV_IMAGE" sh "$HERE/server_upgrade.sh" watch "$ANI_LAUNCHER" "$RUN/server-upgrade" "$UNLOCK" </dev/null &
+      SLOOK=$!
+    fi
     podman wait "$POD-api" > "$RUN/api.rc" 2>/dev/null &
     wait $!
     rc=$(head -n 1 "$RUN/api.rc" 2>/dev/null); case "$rc" in ''|*[!0-9]*) rc=1 ;; esac
@@ -463,6 +475,18 @@ while :; do
   [ -n "$WATCH" ] && { kill "$WATCH" 2>/dev/null; WATCH=""; }
   [ -n "$AW" ] && { kill "$AW" 2>/dev/null; AW=""; }
   [ -n "$MCW" ] && { kill "$MCW" 2>/dev/null; MCW=""; }
+  [ -n "$SLOOK" ] && { kill "$SLOOK" 2>/dev/null; SLOOK=""; }
+  # A server's own watcher stopped the API to install a newer signed version (it checked that no open memory and no
+  # held question is lost). upgrade.sh checks everything again; if nothing was installed, ANI starts as it was.
+  if [ "$SERVER" = 1 ] && [ -f "$RUN/server-upgrade" ]; then
+    rm -f "$RUN/server-upgrade"
+    POD="$POD" GOV_IMAGE="$GOV_IMAGE" ANI_SIGNED_ONLY=1 sh "$HERE/upgrade.sh" apply "$ANI_LAUNCHER" </dev/null
+    if [ $? = 10 ]; then
+      cleanup; trap - EXIT HUP INT TERM
+      exec "$ANI_SERVER_SELF"                      # ani-server: brings its settings up to date and starts the new version
+    fi
+    continue
+  fi
   [ -n "$LOOK" ] && { kill "$LOOK" 2>/dev/null; LOOK=""; proven; }
   # 44: the person said yes to a restart, or automatic upgrades are on (selfrestart.py).
   if [ "$rc" = 44 ]; then

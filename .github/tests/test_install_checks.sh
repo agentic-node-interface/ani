@@ -920,7 +920,9 @@ srv_files() { srv_install $BIG || return 1
   [ -x "$A" ] && sh -n "$A" && grep -q "^IMAGE='.*FILE='gemma-3n-E2B" "$A" && grep -q "^GOV_IMAGE=.*GOVDIR='$H4/.local/share/ani/governor'" "$A" &&
   grep -q 'ANI_SERVER=1 ANI_NO_KEYRING=1 ANI_KEY_MODE=person ANI_API_BIND="${ANI_API_BIND:-auto}"' "$A" && ! grep -q ANI_MODEL_MEMORY "$A" &&
   [ -f "$H4/.config/ani/key-with-person" ] && grep -q 'server_key.sh' "$A" &&
-  grep -q 'exec sh "$GOVDIR/run_pod.sh"' "$A" && grep -q "^ExecStart=$A$" "$U" && grep -q "^WantedBy=default.target$" "$U" &&
+  grep -q 'exec sh "$GOVDIR/run_pod.sh"' "$A" && grep -q "^SELF='$A'; CHAT='$H4/.local/bin/ani-chat'$" "$A" &&
+  grep -q 'sh "$GOVDIR/server_upgrade.sh" start "$SELF" "$CHAT"' "$A" && grep -q 'sh "$P/server_upgrade.sh" trial "$SELF" "$CHAT"' "$A" &&
+  [ -f "$H4/.local/share/ani/governor/server_upgrade.sh" ] && grep -q "^ExecStart=$A$" "$U" && grep -q "^WantedBy=default.target$" "$U" &&
   ! grep -q "^User=\|sudo" "$U"; }
 check "Server install: ani-server carries this install's settings, keeps the memory key with the person, the unit is the user's own (no root)" srv_files
 srv_caps() { srv_install 6000000 && grep -q 'ANI_MODEL_MEMORY:-3500m' "$H4/.local/bin/ani-server" &&

@@ -184,6 +184,9 @@ jobs:
       - name: Server mode keeps the memory key with the person (unlock from the owner's device, RAM only)
         if: runner.os != 'Windows'
         run: python3 ANI_Linux/support/governor/tests/test_server_key.py
+      - name: Server mode keeps itself current (signed, automatic on, never locks an open memory; a bad version is put back)
+        if: runner.os != 'Windows'
+        run: python3 ANI_Linux/support/governor/tests/test_server_upgrade.py
       - name: Linux installer run on Windows (Git Bash) gives the friendly message
         if: runner.os == 'Windows'
         shell: bash

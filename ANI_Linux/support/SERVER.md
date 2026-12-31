@@ -120,5 +120,13 @@ server or breaks into it finds only encrypted files.
 - **Is it running?** `systemctl --user status ani`. Its messages: `journalctl --user -u ani`.
 - **Stop it:** `systemctl --user stop ani`. **Start it:** `systemctl --user start ani`.
 - **A newer ANI:** paste the install line again. The model is not downloaded twice and ANI's memory is kept.
+- **Or let ANI keep itself current:** `~/.local/bin/ani-permissions allow upgrades`. ANI then looks for a newer
+  version every 6 hours and at every start, and installs it by itself. Only versions signed by ANI's release job
+  are taken, and your memory is kept. A start locks memory until your device opens it again, so ANI never
+  restarts for a new version while your memory is open or a question is waiting to be saved: the version then
+  installs at the next start, and `journalctl --user -u ani` says it is ready (`systemctl --user restart ani`
+  installs it at once). A new version that cannot answer is taken out again by itself after two starts.
+  Switch it off with `ani-permissions revoke upgrades`. A server installed before this was added gets it by
+  pasting the install line once more.
 - **Remove it:** `sh ani-main/ANI_Linux/Uninstall_ANI.sh`. It removes the service, the model and ANI's memory.
   The key is on your device; with the memory gone it opens nothing, and you can delete it there.

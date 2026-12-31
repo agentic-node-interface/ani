@@ -8,6 +8,7 @@
 #   sh upgrade.sh standing FOLDER  sets automatic upgrades on or off when the person said so in the chat (see below)
 #   sh upgrade.sh quiet            waits (2 minutes at most) until no question from a phone is being answered
 #   sh upgrade.sh trial LAUNCHER   starts the version just installed; if it cannot start, puts the one before it back
+#   sh upgrade.sh back LAUNCHER    puts the version before this one back, nothing else (a server: server_upgrade.sh)
 #   sh upgrade.sh publish          prints the version file (latest.txt) for the files in this download
 #   sh upgrade.sh files            lists the governor's files (paths under governor/), one per line
 #   sh upgrade.sh release          prints release.txt: the "file" lines for this download, baked into the image
@@ -67,7 +68,7 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 # Containerfile is published and installed with no other list to change (an upgrade whose build lacked files failed).
 PREV="${GOVDIR:-}.previous"
 PREV_IMAGE="localhost/ani-governor:previous"
-HOST_FILES="run_pod.sh server_key.sh upgrade.sh permissions.sh users.sh pair.sh memory.sh containment_check.sh event_check.sh model_restart.sh ani_verify.sh searxng/settings.yml"
+HOST_FILES="run_pod.sh server_key.sh server_upgrade.sh upgrade.sh permissions.sh users.sh pair.sh memory.sh containment_check.sh event_check.sh model_restart.sh ani_verify.sh searxng/settings.yml"
 gov_files() {
   echo Containerfile
   tr -d '\r' < "$HERE/Containerfile" | sed -n 's/^COPY  *\(.*\)  *[^ ]*$/\1/p' | tr ' ' '\n' | while read -r f; do
@@ -136,9 +137,11 @@ put_back() {
   rm -rf "$GOVDIR.failed"; rm -f "$PREV/unproven"
 }
 MODE=${1:-}; LAUNCHER=${2:-}
-case "$MODE" in check|look|apply|watch|trial) [ -n "$LAUNCHER" ] && [ -n "${GOVDIR:-}" ] ;; *) false ;; esac ||
+case "$MODE" in check|look|apply|watch|trial|back) [ -n "$LAUNCHER" ] && [ -n "${GOVDIR:-}" ] ;; *) false ;; esac ||
   { echo "usage: sh upgrade.sh check LAUNCHER | publish"; exit 2; }
 
+# back: 0 = the version before this one is in place again (and this one is in "skip", not offered again).
+if [ "$MODE" = back ]; then put_back; exit $?; fi
 if [ "$MODE" = trial ]; then
   shift 2
   ANI_UPGRADED=1 ANI_TRIAL=1 "$LAUNCHER" "$@"; rc=$?
@@ -220,6 +223,7 @@ if [ -n "$GREF" ]; then
   case "$d" in *[!0-9a-f]*) exit 0 ;; esac
   can_verify || exit 0
 elif [ -f "$GOVDIR/governor.ref" ]; then exit 0
+elif [ -n "${ANI_SIGNED_ONLY:-}" ]; then exit 0      # a server (server_upgrade.sh): never a version built from files
 fi
 [ -n "$CUR" ] || CUR=0
 # Signed install: once a day, have the installed checker vouch for this version file (its own signature, or the weekly

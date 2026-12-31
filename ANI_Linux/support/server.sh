@@ -7,7 +7,8 @@
 #
 # What it adds to the normal install (install.sh, which it runs first):
 #   ani-server   the program that starts ANI with no chat window (governor/run_pod.sh in server mode): the boxed
-#                model, the API and ANI's own page (PAIRING.md, API.md), running until stopped
+#                model, the API and ANI's own page (PAIRING.md, API.md), running until stopped. With automatic
+#                upgrades on it also installs newer signed versions by itself (governor/server_upgrade.sh)
 #   ani.service  a systemd unit of this user (no root), which starts ani-server now, after every restart of the
 #                server, and again if it stops; "linger" is switched on so it runs with nobody logged in
 #
@@ -69,6 +70,14 @@ grep -q "^IMAGE=.*KEYNAME=" "$BIN/ani-chat" && grep -q "^GOV_IMAGE=.*GOVDIR=" "$
   echo '[ "${1:-}" = key ] && { shift; exec sh "$GOVDIR/server_key.sh" "$@"; }'
   echo 'export ANI_SERVER=1 ANI_NO_KEYRING=1 ANI_KEY_MODE=person ANI_API_BIND="${ANI_API_BIND:-auto}"'
   [ -n "$CAP" ] && echo "export ANI_MODEL_MEMORY=\"\${ANI_MODEL_MEMORY:-$CAP}\""
+  # Keeping itself current (task 4b7a9496, governor/server_upgrade.sh): a newer SIGNED version installs by itself
+  # when automatic upgrades are on, before ANI starts (memory is locked then anyway) or while it runs with memory
+  # still locked. A version that was installed and never answers is put back, from the copy kept of the older one.
+  echo "SELF='$BIN/ani-server'; CHAT='$BIN/ani-chat'"
+  echo 'P="$GOVDIR.previous"'
+  echo 'if [ -f "$P/unproven" ] && [ -f "$P/server_upgrade.sh" ]; then sh "$P/server_upgrade.sh" trial "$SELF" "$CHAT"; [ $? != 10 ] || exec "$SELF"'
+  echo 'elif [ -f "$GOVDIR/server_upgrade.sh" ]; then sh "$GOVDIR/server_upgrade.sh" start "$SELF" "$CHAT"; [ $? != 10 ] || ANI_UPGRADED=1 exec "$SELF"; fi'
+  echo 'export ANI_LAUNCHER="$CHAT" ANI_SERVER_SELF="$SELF"'
   echo 'exec sh "$GOVDIR/run_pod.sh"'
 } > "$BIN/ani-server"
 chmod +x "$BIN/ani-server"
