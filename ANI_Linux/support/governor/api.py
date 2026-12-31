@@ -111,6 +111,23 @@ class _Held:
     turns = []                  # (uid, created, you, ani, time)
     lock = threading.Lock()
     said = False
+    # A file that is there while any turn is held (server mode: $RUN/unlock/held, RAM only, never the text), so a
+    # server never restarts for a new version while a question would be lost (server_upgrade.sh watch, task 2eb573d9).
+    path = os.environ.get("ANI_HELD_FILE", "")
+
+    @classmethod
+    def mark(cls):
+        """The file says what is true now: there while a turn is held, gone when none is. Called with cls.lock held,
+        and at the API's start, when a file left by an API that was stopped stands for turns that are gone."""
+        if not cls.path:
+            return
+        try:
+            if cls.turns:
+                open(cls.path, "w").close()
+            elif os.path.exists(cls.path):
+                os.remove(cls.path)
+        except OSError:
+            pass                        # the upgrade watcher then goes by the key alone; the turns themselves are kept
 
     @classmethod
     def count(cls, uid, created):
@@ -140,6 +157,13 @@ class _Held:
 
     @classmethod
     def _flush(cls):
+        try:
+            return cls._write()
+        finally:
+            cls.mark()                  # before the answer is sent: a question held is marked while it is held
+
+    @classmethod
+    def _write(cls):
         try:
             pending = memory.Pending()
             while cls.turns:
@@ -598,6 +622,7 @@ def main():
                          "lost\n" % governor.events.FILE)
         sys.stderr.flush()
     _Busy.step(0)                           # a file left by an API that was killed
+    _Held.mark()                            # likewise: nothing is held at a start
     governor.wait_for_model()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
 

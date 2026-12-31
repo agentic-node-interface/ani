@@ -232,6 +232,11 @@ api.ask("Hello, are you there?")
 check("the server's own warm-up question is never saved", len(P.lines()) == n_before)
 
 # memory stops working (the key is gone): held in the API process, said, never dropped; written when it works again
+HELD = os.path.join(T, "held")
+open(HELD, "w").close()
+api._Held.path = HELD                   # ANI_HELD_FILE, as run_pod.sh sets it in server mode (task 2eb573d9)
+api._Held.mark()
+check("a held file left by an API that stopped is taken away at the start (nothing is held)", not os.path.exists(HELD))
 os.rename(KEY, KEY + ".gone")
 real_err, sys.stderr = sys.stderr, io.StringIO()
 c1, g1 = call("/v1/ask", {"text": "remember that the spare key is under the blue pot"}, OWNER_TOK)
@@ -240,9 +245,12 @@ said, sys.stderr = sys.stderr.getvalue(), real_err
 check("memory cannot be written: the answer still comes, remembered is false, said once in the log, no text in it",
       (c1, c2) == (200, 200) and g1["remembered"] is False and g2["remembered"] is False
       and said.count("cannot be saved to memory right now") == 1 and "blue pot" not in said, (g1, g2, said))
+check("while turns are held the held file is there, with none of their text",
+      os.path.isfile(HELD) and os.path.getsize(HELD) == 0)
 os.rename(KEY + ".gone", KEY)
 del SENT[:]
 c3, g3 = call("/v1/ask", {"text": "where is the spare key"}, OWNER_TOK)
+check("once every held turn is written the held file is gone", not os.path.exists(HELD))
 check("held turns are known to the next question", SENT and "under the blue pot" in SENT[-1][0]["content"])
 texts = [memory.parse(l)[2] for l in P.for_person("owner") if memory.parse(l)[1].startswith("person ")]
 check("when memory works again every held turn is written, in order, none doubled; remembered is true",

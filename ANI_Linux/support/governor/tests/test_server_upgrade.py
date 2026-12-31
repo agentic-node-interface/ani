@@ -217,11 +217,18 @@ def test_watch_never_locks_an_open_memory_and_says_so_once():
 
 def test_watch_never_loses_a_question_held_in_ram():
     d, env = box()
-    put(d + "/apilog", "ANI API: questions cannot be saved to memory right now (OSError); they are held and written "
-        "when memory works\n")
+    put(d + "/unlock/held", "")                      # the API's file: a question is held (podman logs say nothing)
     rc, out = watch(d, env, SAYS="9.9.9 signed")
     assert rc is None and not os.path.exists(d + "/flag") and "podman stop" not in calls(d), (rc, out, calls(d))
-    assert out.count("is ready") == 1
+    assert out.count("is ready") == 1 and "podman logs" not in calls(d), calls(d)
+
+
+def test_watch_goes_by_the_held_file_not_the_api_messages():
+    d, env = box()                                   # the line said once, its turns saved since: nothing is held
+    put(d + "/apilog", "ANI API: questions cannot be saved to memory right now (OSError); they are held and written "
+        "when memory works\n")
+    rc, out = watch(d, env, seconds=20, SAYS="9.9.9 signed")
+    assert rc == 0 and read(d + "/flag").strip() == "9.9.9" and "podman logs" not in calls(d), (rc, out, calls(d))
 
 
 def test_watch_takes_nothing_unsigned_and_nothing_with_automatic_off():

@@ -22,6 +22,9 @@
 #     So while ANI runs, `watch` installs only when memory is still locked AND no question is being held; otherwise
 #     it says once (in the service's messages) that the version waits for the next start. At a start nothing is
 #     lost: memory is locked then anyway.
+#     Not closed: the last look and the stop of the API are a fraction of a second apart. A question that lands in
+#     that moment is cut off unanswered (the device can ask it again), and the owner's device opening memory in that
+#     moment finds it locked again at the start that follows (task 2eb573d9).
 # Needs, from ani-server: GOVDIR (and what upgrade.sh needs: IMAGE FILE VOLUME MEMORY KEYNAME, GOV_IMAGE optional).
 HERE=$(cd "$(dirname "$0")" && pwd)
 MODE=${1:-}
@@ -77,8 +80,9 @@ case "$MODE" in
   watch)
     CHAT=${2:-}; FLAG=${3:-}; UNLOCK=${4:-}; [ -n "$CHAT" ] && [ -n "$FLAG" ] || usage
     automatic() { [ "$(sh "$HERE/permissions.sh" upgrades 2>/dev/null)" = on ]; }
-    # Held in RAM: the API says so once on its own messages (api.py), and a restart would lose those questions.
-    held() { podman logs "$POD-api" 2>&1 | grep -q "they are held"; }
+    # Held in RAM: while any question is, the API keeps a file in the unlock folder (api.py _Held.mark, written
+    # before the answer is sent and removed once every held turn is saved), and a restart would lose those questions.
+    held() { [ -f "$UNLOCK/held" ]; }
     told=""
     sleep "${ANI_LOOK_FIRST:-600}" || exit 0
     while :; do

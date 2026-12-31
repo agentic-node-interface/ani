@@ -125,7 +125,10 @@ server or breaks into it finds only encrypted files.
   are taken, and your memory is kept. A start locks memory until your device opens it again, so ANI never
   restarts for a new version while your memory is open or a question is waiting to be saved: the version then
   installs at the next start, and `journalctl --user -u ani` says it is ready (`systemctl --user restart ani`
-  installs it at once). A new version that cannot answer is taken out again by itself after two starts.
+  installs it at once). One exception, a fraction of a second wide: ANI looks once more just before it stops for
+  the new version, and a question that arrives in that moment is cut off unanswered (ask it again), and your device
+  opening memory in that moment has to open it again after the start. A new version that cannot answer is taken
+  out again by itself after two starts.
   Switch it off with `ani-permissions revoke upgrades`. A server installed before this was added gets it by
   pasting the install line once more.
 - **Remove it:** `sh ani-main/ANI_Linux/Uninstall_ANI.sh`. It removes the service, the model and ANI's memory.

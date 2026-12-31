@@ -259,7 +259,7 @@ while :; do
     elif [ "$SERVER" = 1 ]; then
       # RAM only, empty at every start of the service; kept across the permission-change restarts below.
       mkrun; UNLOCK="$RUN/unlock"; mkdir -p "$UNLOCK" && chmod 700 "$UNLOCK" || exit 1
-      MOUNT="-v $UNLOCK:/run/ani-unlock:z -e ANI_KEY_MODE=person -e ANI_KEY_FILE=/run/ani-unlock/key"
+      MOUNT="-v $UNLOCK:/run/ani-unlock:z -e ANI_KEY_MODE=person -e ANI_KEY_FILE=/run/ani-unlock/key -e ANI_HELD_FILE=/run/ani-unlock/held"
     elif [ -z "$RUN" ] || [ ! -f "$RUN/key" ]; then
       ask_key
     fi
