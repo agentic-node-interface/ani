@@ -59,7 +59,8 @@ NO_NAME = ("You do not know their name yet. If they ask, say they have not told 
 _ASKS = r"(?:\?|^\W*(?:what|what's|whats|who|how|which|do|did|does|can|could|will|would|tell|say|remind)\b)"
 # A line about an earlier chat: the end of that chat is given to the model even in the middle of this one (for_model).
 EARLIER_ASKED = re.compile(r"\b(?:earlier|before|last time|yesterday|last night|this morning|the other day|previous(?:ly)?|"
-                           r"again|(?:left|leave) off|pick up where|we (?:talked|spoke|chatted|discussed)|you (?:said|told|mentioned|asked)|"
+                           r"again|(?:left|leave) off|pick up where|where were we|remember (?:what|when|that|how)|i (?:told|said to|asked) you|"
+                           r"we (?:talked|spoke|chatted|discussed)|you (?:said|told|mentioned|asked)|"
                            r"(?:did|have) (?:we|i|you) (?:talk|speak|chat|discuss|say|tell|ask|mention)\w*)\b", re.I)
 
 ASKS_ABOUT_ME = re.compile(r"\bmy (?:(?:real|full|first|last|middle|given|family|legal|actual|proper|own|user|screen|pet) )?"
@@ -1009,16 +1010,20 @@ class Memory:
             return ""
         return NO_NAME
 
-    def for_model(self, in_chat=False, line=""):
+    def for_model(self, in_chat=False, line="", split=False):
         """The part of memory the model is given: facts first, then the most recent day. Kept small.
         in_chat: this chat already has turns of its own. Then the end of the earlier chat is left out unless the line
         asks about earlier chats or the person (EARLIER_ASKED, ASKS_ABOUT_ME): given on every turn, its old ANI lines
         were copied into new answers ("You crashed" got "I am unable to print" from an earlier chat, UAT row 31, task
-        741cdc04). Facts, the digest and an older chat the person asked for are still given."""
+        741cdc04). Facts, the digest and an older chat the person asked for are still given.
+        split: (the part that stays the same all chat, the earlier-chat lines) instead of one text, so the governor
+        can put the lines that come and go late in the prompt: llama.cpp re-reads everything after the first changed
+        token, and a toggle early on re-read the whole history (gonk on 0.3.12, task bbc31e67)."""
         if self.state == "locked":
-            return ("\n\nYou have memories from earlier chats with this person, but you cannot open them right "
+            locked = ("\n\nYou have memories from earlier chats with this person, but you cannot open them right "
                     "now. If the person asks about anything from earlier chats, including their name, say that you "
                     "have memories from before but cannot open them right now. This chat will not be remembered.")
+            return (locked, "") if split else locked
         import verify                   # here, not at the top: verify.py imports this file
         out = []
         known = []
@@ -1053,23 +1058,30 @@ class Memory:
         else:       # nothing in the last 24 hours: the most recent day, as before
             shown = [(self.recent_day, self.recent[-RECENT_ENTRIES:], "Your most recent earlier chat with them")]
         shown += [(d, ls[-RECENT_ENTRIES:], "An older chat they asked about") for d, ls in self.asked[-1:]]
+        prior = []
         for day, lines, title in shown:
             if lines:
-                out.append("%s, on %s:" % (title, local(parse(lines[0])[0], "%d %b %Y")))
+                prior.append("%s, on %s:" % (title, local(parse(lines[0])[0], "%d %b %Y")))
                 for l in lines:
                     ts, who, text = parse(l)
                     if who != "YOU":
                         text = verify.own_words(text)       # not the governor's lines around a check (task adc19b6f)
                         if not text:
                             continue
-                    out.append("%s: %s" % ("Person" if who == "YOU" else "ANI", text[:ENTRY_CHARS]))
+                    prior.append("%s: %s" % ("Person" if who == "YOU" else "ANI", text[:ENTRY_CHARS]))
         # ANI does keep memory (Phil 2026-12-24: it answered "I am designed to not store personal information").
         how = ("You do remember: your chats with this person are saved, encrypted, on this computer, and you learn "
                "facts such as their name when they tell you (for example \"my name is ...\" or \"remember that ...\"). ")
-        if not out:
-            return "\n\n" + how
-        return ("\n\n" + "\n".join(out) + "\n\n" + how + "\nUse what you remember only when it helps the answer. "
-                "Do not recite it. If you know the person's name, you may use it.")
+        use = ("\nUse what you remember only when it helps the answer. "
+               "Do not recite it. If you know the person's name, you may use it.") if out or prior else ""
+        if split:
+            # The "Use what you remember" sentence stays in the stable part only when facts keep it there all chat;
+            # with no facts it rides with the earlier-chat lines, so it does not toggle early (trailblazer review).
+            earlier = "\n\n" + "\n".join(prior) if prior else ""
+            if out:
+                return "\n\n" + "\n".join(out) + "\n\n" + how + use, earlier
+            return "\n\n" + how, earlier + use
+        return ("\n\n" + "\n".join(out + prior) if out or prior else "") + "\n\n" + how + use
 
 
 # --- the transcript: every question and answer of a chat, only when the person turned it on (task 66d69bc8) --------
